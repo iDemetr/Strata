@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "StrataCLI (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "StrataCLI (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
