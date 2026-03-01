@@ -13,8 +13,7 @@ internal class Candidate
     internal required string Path { get; set; }
     internal string? Version { get; set; }
     internal string? Branch { get; set; }
-    internal int Score{ get; set; }
-
+    internal int Score { get; set; }
 }
 
 internal class FileSystemScanner
@@ -28,6 +27,8 @@ internal class FileSystemScanner
     /// Фабрика сканеров приложений
     /// </summary>
     internal ScannerFactory AppScannerFactory { get; init; }
+    internal DetectorsChain AppDetector { get; init; }
+
 
     /// <summary>
     /// 
@@ -36,32 +37,34 @@ internal class FileSystemScanner
     internal FileSystemScanner(Config conf)
     {
         Config = conf;
+
         AppScannerFactory = new();
+        AppDetector = new();
 
         AppScannerFactory.SetScanner(new WindowsAppsScanner());
         AppScannerFactory.SetScanner(new SourceScanner());
 
-        DetectorsChain.SetDetector(new PatternDetector(
+        AppDetector.SetDetector(new PatternDetector(
             new List<DetectionPattern>(){
                 Patterns.WinStorePattern
-            }, 40, "WindowsApps\\"
+            }, 40, targetRoot: "WindowsApps\\"
         ));
-        DetectorsChain.SetDetector(new PatternDetector(
+        AppDetector.SetDetector(new PatternDetector(
             new List<DetectionPattern>() {
                 Patterns.LibSteamPattern,
-            }, 50, "steamapps\\common"
+            }, 50, targetRoot: "steamapps\\common"
         ));
-        DetectorsChain.SetDetector(new PatternDetector(
+        AppDetector.SetDetector(new PatternDetector(
             new List<DetectionPattern>() {
                 Patterns.LibEGSPattern,
             }, 50
         ));
-        DetectorsChain.SetDetector(new PatternDetector(
+        AppDetector.SetDetector(new PatternDetector(
             new List<DetectionPattern>() {
                 Patterns.GamePattern,
             }, 60
         ));
-        DetectorsChain.SetDetector(new AppDetector(
+        AppDetector.SetDetector(new PatternDetector(
             new List<DetectionPattern>() {
                 Patterns.InstallDirPattern,
                 Patterns.CompiledDirPattern,
@@ -85,6 +88,7 @@ internal class FileSystemScanner
     /// <summary>
     /// 
     /// </summary>
+    /// <param name="not_handled"></param>
     /// <returns></returns>
     internal List<Candidate> ScanSource(out List<string> not_handled)
     {
@@ -98,7 +102,7 @@ internal class FileSystemScanner
         }
 
         var gameRepos = Config.GetGamesSource();
-        if (gameRepos is null) 
+        if (gameRepos is null)
             return collection;
 
         foreach (var dir in gameRepos)
@@ -107,76 +111,88 @@ internal class FileSystemScanner
             not_handled.AddRange(tmp);
         }
 
+        Console.WriteLine(string.Join("\n", not_handled));
+        Console.WriteLine("=============================================================");
+        Console.WriteLine(string.Join("\n", collection.Select(x => x.Path)));
+
         return collection;
     }
 
     /// <summary>
     /// 
     /// </summary>
-    /// <param name="dir"></param>
+    /// <param name="root"></param>
+    /// <param name="notDetected"></param>
     /// <returns></returns>
-    internal List<Candidate> SearchApps(string repo, out List<string> not_handled)
+    internal List<Candidate> SearchApps(string root, out List<string> notDetected)
     {
-        not_handled = new List<string>();
-        var scores = new Dictionary<string, int>();
-        var collection = new List<Candidate>();
-        var queue = new PriorityQueue<string, int>();
-        queue.Enqueue(repo, 0);
-
-        while (queue.TryDequeue(out var path, out var depth))
-        {
-            var scaner = AppScannerFactory.Get(path);
-            foreach (var dir in scaner.Scan(path))
-            {
-                var detector = DetectorsChain.Get(dir, out int score);
-                if (detector is not null)
-                {
-                    scores.Add(dir, score);
-                    var info = detector.GetInfo(dir);
-                    info.Score = score;
-                    //info.Path = dir;
-                    collection.Add(info);
-                }
-                else if (AppScannerFactory.Get(dir) != null && depth < 3)
-                {
-                    queue.Enqueue(dir, depth + 1);
-                }
-                else 
-                    not_handled.Add(dir);
-            }
-        }
-        return collection;
+        return ScanRepo(root, AppScannerFactory, AppDetector, out notDetected);
     }
 
     /// <summary>
-    /// Выполняет рекурсивный поиск кандидатов по предустановленным детекторам
+    /// Выполняет рекурсивный поиск кандидатов по правилам детекторов
     /// </summary>
-    /// <param name="dir"></param>
-    /// <returns></returns>
-    internal List<Candidate> ScanRepo(string dir, out List<string> not_handled)
+    /// <param name="root">Стартовая директория сканирования</param>
+    /// <param name="scanners">Фабрика сканеров - определяет допустимые пути для сканирования</param>
+    /// <param name="detectors">Цепочка детекторов - определяет набор правил детекции сущностей</param>
+    /// <param name="notDetected">Список просканнированных директорий, для которых не сработал ни один детектор</param>
+    /// <returns>Список кандидатов, сгенеренных детекторами</returns>
+    internal List<Candidate> ScanRepo(string root, ScannerFactory scanners, DetectorsChain detectors, out List<string> notDetected)
     {
-        throw new NotImplementedException();
+        var results = new List<Candidate>();
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var notDetectedRecurv = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        //var scaner = ScannerFactory.Get(dir);
-        //var collection = new List<Candidate>();
-        //not_handled = new List<string>();
+        bool ScanNode(string path, int depth)
+        {
+            if (!visited.Add(path))
+                return false;
 
-        //foreach (var path in scaner.Scan(dir))
-        //{
-        //    var detector = DetectorsChain.Get(path);
-        //    if (detector is not null)
-        //    {
-        //        var info = detector.GetInfo(path);
-        //        //info.Path = path;
-        //        collection.Add(info);
-        //    }
-        //    else
-        //    {
-        //        not_handled.Add(dir);
-        //        Console.WriteLine("Not handled: {0}", path);
-        //    }
-        //}
+            var isDetectedInSubtree = false;
+            var notDetectedSubtree = new List<string>();
 
-        //return collection;
+            var scanner = scanners.Get(path);
+            if (scanner is null)
+                return false;
+
+            foreach (var dir in scanner.Scan(path))
+            {
+                var detector = detectors.Get(dir, out int score);
+                if (detector != null)
+                {
+                    var info = detector.GetInfo(dir);
+                    info.Score = score;
+                    results.Add(info);
+
+                    isDetectedInSubtree = true;
+                }
+                else
+                {
+                    notDetectedSubtree.Add(dir);
+                }
+            }
+
+            if (depth < 2) foreach (var dir in notDetectedSubtree.ToArray())
+            {
+                if (ScanNode(dir, depth + 1))
+                {
+                    isDetectedInSubtree = true;
+                    notDetectedSubtree.Remove(dir);
+                }
+            }
+
+            if (isDetectedInSubtree)
+            {
+                notDetectedSubtree.ForEach(x => notDetectedRecurv.Add(x));
+            }
+
+            return isDetectedInSubtree;
+        }
+
+        ScanNode(root, 0);
+
+        notDetected = notDetectedRecurv.ToList();
+        return results;
     }
+
 }

@@ -156,4 +156,42 @@ internal class Helpers
             else break;
         }
     }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="path"></param>
+    /// <param name="patterns"></param>
+    /// <returns></returns>
+    public static IEnumerable<string> EnumirateMath(string path, List<string>? patterns)
+    {
+        if (patterns != null)
+        {
+            foreach (var pattern in patterns)
+            {
+                return GetEntriesByAdvansedPattern(path, pattern);
+            }
+        }
+        return Enumerable.Empty<string>();
+    }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="path"></param>
+    /// <param name="patterns"></param>
+    /// <returns></returns>
+    public static int UniqMath(string path, List<string>? patterns)
+    {
+        var score = 0;
+        if (patterns != null)
+        {
+            foreach (var pattern in patterns)
+            {
+                if (GetEntriesByAdvansedPattern(path, pattern).Any())
+                    score++;
+            }
+        }
+        return score;
+    }
 }

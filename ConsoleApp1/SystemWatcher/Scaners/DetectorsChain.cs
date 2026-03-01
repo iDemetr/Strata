@@ -5,17 +5,17 @@ using System.Text.RegularExpressions;
 
 namespace ConsoleApp1.SystemWatcher.Scaners.Factory;
 
-internal static class DetectorsChain
+internal class DetectorsChain
 {
-    static List<ADetector> Detectors { get; } = new List<ADetector>();
+    List<ADetector> Detectors { get; } = new List<ADetector>();
 
-    static Dictionary<string, ADetector> CacheDectors { get; } = new();
+    Dictionary<string, ADetector> CacheDectors { get; } = new();
 
     /// <summary>
     /// 
     /// </summary>
     /// <param name="scanner"></param>
-    static internal void SetDetector(ADetector scanner)
+    internal void SetDetector(ADetector scanner)
     {
         Detectors.Add(scanner);
         // Сортируем по приоритету
@@ -27,7 +27,7 @@ internal static class DetectorsChain
     /// </summary>
     /// <param name="path"></param>
     /// <returns></returns>
-    static internal ADetector? Get(string path, out int score)
+    internal ADetector? Get(string path, out int score)
     {
         score = 0;
 
@@ -52,13 +52,10 @@ internal static class DetectorsChain
 
 internal class PatternDetector : ADetector
 {
-    Dictionary<string, DetectionPattern> CasheDetection { get; init; } = new();
-
-    internal PatternDetector(List<DetectionPattern> patterns, int priority, string? targetRoot = null)
+    internal PatternDetector(List<DetectionPattern> patterns, int priority, int scoreTrashold = 100, string? targetRoot = null) 
+        : base(priority, scoreTrashold, targetRoot ?? "\\")
     {
         Patterns = patterns;
-        Priority = priority;
-        TargetRoot = targetRoot ?? "\\";
     }
 
     internal override bool Can_Handle(string path)
@@ -67,173 +64,16 @@ internal class PatternDetector : ADetector
         // Возможно, стоит пройтись по шаблонам.
         return path.Contains(TargetRoot);
     }
+
     internal override bool IsDetected(string path, out int score)
     {
         score = 0;
-        if (CasheDetection.ContainsKey(path))
-            return true;
-
-        foreach (var pattern in Patterns)
-        {
-            if (MathPattern(path, pattern))
-            {
-                CasheDetection.Add(path, pattern);
-                score = ScoreTrashold;
-                return true;
-            }
-        }
-        return false;
-    }
-    internal override string GetAppName(string path)
-    {
-        var pattern = CasheDetection[path];
-        if (pattern.NamePatterns is not null)
-        {
-            foreach (var str_regex in pattern.NamePatterns)
-            {
-                var res = Regex.Match(path, str_regex);
-                if (res.Success)
-                {
-                    return res.Value;
-                }
-            }
-        }
-        return "";
-    }
-    internal override string GetBranch(string path)
-    {
-        var pattern = CasheDetection[path];
-        if (pattern.BranchPatterns is not null)
-        {
-            foreach (var str_regex in pattern.BranchPatterns)
-            {
-                var res = Regex.Match(path, str_regex);
-                if (res.Success)
-                {
-                    return res.Value;
-                }
-            }
-        }
-        return "";
-    }
-    internal override string GetDomenName(string path)
-    {
-        var pattern = CasheDetection[path];
-        if (pattern.DomenPatterns is not null)
-        {
-            foreach (var str_regex in pattern.DomenPatterns)
-            {
-                var res = Regex.Match(path, str_regex);
-                if (res.Success)
-                {
-                    return res.Value;
-                }
-            }
-        }
-        return "";
-    }
-    internal override string GetVersion(string path)
-    {
-        var pattern = CasheDetection[path];
-        //foreach (var str_regex in )
-        if (pattern.VersionFilePattern is not null)
-        {
-            var res = Regex.Match(path, pattern.VersionFilePattern);
-            if (res.Success)
-            {
-                return res.Value;
-            }
-        }
-        return "";
-    }
-    internal override Candidate GetInfo(string path)
-    {
-        return new Candidate()
-        {
-            AppName = GetAppName(path),
-            Branch = GetBranch(path),
-            Version = GetVersion(path),
-            Domen = GetDomenName(path),
-            Path = path
-        };
-    }
-
-    bool MathPattern(string path, DetectionPattern patterns)
-    {
-        if (patterns.RequiredItems is not null)
-        {
-            var matches = UniqMath(path, patterns.RequiredItems);
-            var assert = matches == patterns.RequiredItems.Count;
-            if (assert)
-                return true;
-        }
-
-        if (patterns.AnyRequiredItems is not null)
-        {
-            var matches = UniqMath(path, patterns.AnyRequiredItems);
-            var assert = matches > 0;
-            if (assert)
-                return true;
-        }
-
-        if (patterns.OptionalItems is not null)
-        {
-            double matches = UniqMath(path, patterns.OptionalItems);
-            var assert = matches / patterns.OptionalItems.Count > 0.5;
-            if (assert)
-                return true;
-        }
-
-        return false;
-    }
-}
-
-internal class AppDetector : ADetector
-{
-    Dictionary<string, List<DetectionPattern>> CacheDetection = new();
-
-    internal AppDetector(List<DetectionPattern> patterns, int priority, string? workingRoot = null)
-    {
-        Patterns = patterns;
-        Priority = priority;
-        TargetRoot = workingRoot ?? "\\";
-        ScoreTrashold = 100;
-    }
-
-    internal override bool Can_Handle(string path)
-    {
-        // TODO: временно, нужно проверять наперед (что внутри пути) а не сам путь?
-        // Возможно, стоит пройтись по шаблонам.
-        return path.Contains(TargetRoot);
-    }
-
-    internal override bool IsDetected(string path, out int score)
-    {
-        if (CacheDetection.ContainsKey(path))
-        {
-            score = ScoreTrashold;
-            return true;
-        }
-
         var name = Path.GetFileNameWithoutExtension(path);
-        score = 0;
-        foreach (var pattern in Patterns)
+        if (Helpers.TryEnumerateFileSystemEntries(path, "*", out var entryes, SearchOption.TopDirectoryOnly))
         {
-            var match_score = MathPattern(path, pattern, name);
-            if (match_score > 0)
-            {
-                if (!CacheDetection.ContainsKey(path))
-                    CacheDetection.Add(path, new());
-
-                score += match_score;
-                CacheDetection[path].Add(pattern);
-            }
-
-            if (score > ScoreTrashold)
-                return true;
+            score = MathPatterns(entryes);
         }
-
-        return false;
+        return score > ScoreTrashold;
     }
 
     internal override string GetAppName(string path)
@@ -264,40 +104,27 @@ internal class AppDetector : ADetector
         };
     }
 
-    int MathPattern(string path, DetectionPattern patterns, string name)
+    int MathPatterns(IEnumerable<string> entryes)
     {
         int score = 0;
-        if (patterns.RequiredItems is not null)
+        foreach (var entry in entryes)
         {
-            var matches = UniqMath(path, patterns.RequiredItems);
-            var assert = matches == patterns.RequiredItems.Count;
-            if (assert)
-                score += 100;
+            foreach (var pattern in Patterns)
+            {
+                int target = pattern.RequiredItems?.Count ?? 0;
+                int matches = pattern.RequiredItems?.Count(x => Regex.IsMatch(entry, x, RegexOptions.IgnoreCase)) ?? 0;
+                if (matches == target && target != 0)
+                    score += 100;
+
+                if (pattern.AnyRequiredItems?.Any(x => Regex.IsMatch(entry, x, RegexOptions.IgnoreCase)) ?? false)
+                    score += 100;
+
+                target = pattern.OptionalItems?.Count ?? 0;
+                matches = pattern.OptionalItems?.Count(x => Regex.IsMatch(entry, x, RegexOptions.IgnoreCase)) ?? 0;
+                if (target != 0)
+                    score += (int)(100 * matches / target);
+            }
         }
-
-        if (patterns.AnyRequiredItems is not null)
-        {
-            var assert = EnumirateMath(path, patterns.AnyRequiredItems).Any();
-            if (assert)
-                score += 70;
-        }
-
-        if (patterns.OptionalItems is not null)
-        {
-            double matches = UniqMath(path, patterns.OptionalItems);
-            double percents = matches / patterns.OptionalItems.Count;
-            score += (int)(100 * percents);
-        }
-
-        //try
-        //{
-        //    if (Directory.EnumerateFiles(path, $"*{name}*", SearchOption.AllDirectories).Any())
-        //        score += 300;
-        //}
-        //catch (Exception e)
-        //{
-        //}
-
         return score;
     }
 }

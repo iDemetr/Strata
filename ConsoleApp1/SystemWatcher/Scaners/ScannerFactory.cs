@@ -41,18 +41,13 @@ internal class WindowsAppsScanner : AScanner
 
     internal override bool Can_Handle(string path)
     {
-        return false;
+        //return false;
         var res = Regex.IsMatch(path, $@"\\{Repo}$") ||
             Regex.IsMatch(path, $@"\\ModifiableWindowsApps$") ||
             Regex.IsMatch(path, $@"\\{Repo}\\Deleted$") ||
             Regex.IsMatch(path, $@"\\{Repo}\\MovedPackage$") ||
             Regex.IsMatch(path, $@"\\{Repo}\\Mutable$") ||
             Regex.IsMatch(path, $@"\\{Repo}\\MutableBackup$");
-
-        if (res)
-        {
-            
-        }
 
         return res;
     }
@@ -69,10 +64,13 @@ internal class WindowsAppsScanner : AScanner
 
 internal class SourceScanner : AScanner
 {
-    string[] Blacklist = ["Microsoft SDK", "Windows Kits", "WindowsApps", "Reference Assemblies"];
+    string[] Blacklist;
+
     internal SourceScanner() : base("\\")
     {
-
+        Blacklist = ["Common Files", "Microsoft SDK", "WindowsPowerShell", 
+            "Microsoft SDKs", "microsoft shared", "Microsoft Shared", 
+            "Windows Kits", "WindowsApps", "Reference Assemblies"];
     }
 
     internal override bool Can_Handle(string path)
@@ -80,9 +78,6 @@ internal class SourceScanner : AScanner
         var name = Path.GetFileName(path);
         if (Blacklist.Contains(name))
             return false;
-
-        //if (name.Contains("Windows") || name.Contains("Microsoft"))
-            //return false;
 
         return path.Contains(Repo);
     }

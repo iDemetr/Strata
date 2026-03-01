@@ -27,22 +27,22 @@ internal abstract class AScanner(string repo)
 /// 
 /// </summary>
 /// <param name="repo"></param>
-internal abstract class ADetector()
+internal abstract class ADetector(int priopity, int scoreTrashold, string targetRoot)
 {
     /// <summary>
     /// Приоритет сканера, для продвижения в выдаче
     /// </summary>
-    internal int Priority { get; init; }
-    
-    /// <summary>
-    /// 
-    /// </summary>
-    internal int ScoreTrashold{ get; init; }
+    internal int Priority { get; init; } = priopity;
 
     /// <summary>
     /// 
     /// </summary>
-    internal string TargetRoot { get; init; }
+    internal int ScoreTrashold { get; init; } = scoreTrashold;
+
+    /// <summary>
+    /// 
+    /// </summary>
+    internal string TargetRoot { get; init; } = targetRoot;
 
     /// <summary>
     /// Набор правил, по которым может работать детектор программ
@@ -93,42 +93,4 @@ internal abstract class ADetector()
     /// <param name="path"></param>
     /// <returns></returns>
     internal abstract bool IsDetected(string path, out int score);
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="path"></param>
-    /// <param name="patterns"></param>
-    /// <returns></returns>
-    protected IEnumerable<string> EnumirateMath(string path, List<string>? patterns)
-    {
-        if (patterns != null)
-        {
-            foreach (var pattern in patterns)
-            {
-                return Helpers.GetEntriesByAdvansedPattern(path, pattern);
-            }
-        }
-        return Enumerable.Empty<string>();
-    }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="path"></param>
-    /// <param name="patterns"></param>
-    /// <returns></returns>
-    protected int UniqMath(string path, List<string>? patterns)
-    {
-        var score = 0;
-        if (patterns != null)
-        {
-            foreach (var pattern in patterns)
-            {
-                if (Helpers.GetEntriesByAdvansedPattern(path, pattern).Any())
-                    score++;
-            }
-        }
-        return score;
-    }
 }

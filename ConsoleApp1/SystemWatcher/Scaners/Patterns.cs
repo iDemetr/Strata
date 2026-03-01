@@ -58,13 +58,13 @@ internal static class Patterns
     {
         RequiredItems = new()
         {
-            "AppxSignature*",
-            "AppxBlockMap*"
+            "AppxSignature.*",
+            "AppxBlockMap.*"
         },
         AnyRequiredItems = new()
         {
-            "AppxManifest*",
-            "AppxMetadata*",
+            "AppxManifest.*",
+            "AppxMetadata.*",
         },
 
         PatternIdentifier = "Windows Store",
@@ -78,11 +78,11 @@ internal static class Patterns
     {
         AnyRequiredItems = new()
         {
-            "?ackage",
-            "?ack?",
-            ".cat",
-            ".inf",
-            "*nuget*",
+            @"package",
+            @"pack$",
+            @"\.cat",
+            @"\.inf",
+            @"nuget",
         },
     };
 
@@ -90,10 +90,10 @@ internal static class Patterns
     {
         AnyRequiredItems = new()
         {
-            "*.exe",
-            "*.msi",
-            "*.bat",
-            "*.ps1",
+            @"\.exe",
+            @"\.msi",
+            @"\.bat",
+            @"\.ps1",
         },
     };
 
@@ -101,8 +101,7 @@ internal static class Patterns
     {
         RequiredItems = new()
         {
-            "?pdate*",
-            //"*\\?pdate*",
+            "update",
         },
     };
 
@@ -110,7 +109,7 @@ internal static class Patterns
     {
         RequiredItems = new()
         {
-            "?nis*|?ninstal*",
+            "(unis)|(uninstal)",
         },
     };
 
@@ -118,12 +117,12 @@ internal static class Patterns
     {
         RequiredItems = new()
         {
-            "*.dll",
+            @"\.dll",
         },
         AnyRequiredItems = new()
         { 
-            "lib|Lib",
-            "include|Include",
+            @"lib",
+            @"include",
         }
     };
 
@@ -131,10 +130,12 @@ internal static class Patterns
     {
         AnyRequiredItems = new()
         {
-            "?ata",
-            "?esources",
-            "?icense",
-            "?ocal|?ocalization|??-??",
+            "data",
+            "resources",
+            "license",
+            "(local)|(localization)",
+            @"^[a-z]{2}-[a-z]{2}$",
+            @"^[a-z][a-z]$"
         }
     };
 
@@ -142,20 +143,15 @@ internal static class Patterns
     {
         RequiredItems = new()
         {
-            "?in??",
-        },
-        AnyRequiredItems = new()
-        {
-            "Bin??",
-            "bin??",
+            @"^bin\d*?",
         },
         OptionalItems = new()
         {
-            "?ettings",
-            "?og",
-            "?onfig",
-            "?eports",
-            "?etup*|?nstal*",
+            "settings",
+            "log",
+            "config",
+            "report",
+            "(setup)|(.nstal)",
         },
 
         NamePatterns = new() { @"\\([^\\]+?)(?=\s+\d+)" },
@@ -168,20 +164,21 @@ internal static class Patterns
     {
         RequiredItems = new()
         {
-            "?in??",
+            @"^bin\d*?",
         },
         AnyRequiredItems = new()
         {
-            "?ib",
-            "?nclude",
+            "lib",
+            "include",
         },
-        OptionalItems = new()
-        {
-            "?ettings",
-            "?og",
-            "?onfig",
-            "?eports",
-        },
+        //OptionalItems = new()
+        //{
+        //    "settings",
+        //    "log",
+        //    "config",
+        //    "reports",
+        //    "setup.*|.nstal.*",
+        //},
 
         NamePatterns = new() { @"\\([^\\]+?)(?=\s+\d+)" },
         //DomenPatterns = new() { @"\\([^\\]+?)\." },
@@ -193,16 +190,18 @@ internal static class Patterns
     {
         RequiredItems = new()
         {
-            "steam_api??.dll",
+            @"steam_api\d+\d+\.dll",
         },
         AnyRequiredItems = new()
         {
-            "?Data",
-            "?inaries|?in",
-            "?ngine",
-            "?esources",
-            "?icense",
-            "?ocal|?ocalization|??-??",
+            @".*data",
+            @"^bin\d*?",
+            "engine",
+            "resources",
+            "license",
+            "local|localization",
+            @"^[a-z]{2}-[a-z]{2}$",
+            @"^[a-z][a-z]$"
         }
     };
 
@@ -210,16 +209,18 @@ internal static class Patterns
     {
         RequiredItems = new()
         {
-            ".egstore",
+            @".egstore",
         },
         AnyRequiredItems = new()
         {
-            "?Data",
-            "?inaries|?in",
-            "?ngine",
-            "?esources",
-            "?icense",
-            "?ocal|?ocalization|??-??",
+            @".*data",
+            @"^bin\d*?",
+            "engine",
+            "resources",
+            "license",
+            "local|localization",
+            @"^[a-z]{2}-[a-z]{2}$",
+            @"^[a-z][a-z]$"
         }
     };
 
@@ -227,13 +228,15 @@ internal static class Patterns
     {
         AnyRequiredItems = new()
         {
-            "?Data",
-            "steam_api??.dll",
-            "?inaries|?in",
-            "?ngine",
-            "?esources",
-            "?icense",
-            "?ocal|?ocalization|??-??",
+            @"steam_api\d+\d+\.dll",
+            @".*data",
+            @"^bin\d*?",
+            "engine",
+            "resources",
+            "license",
+            "local|localization",
+            @"^[a-z]{2}-[a-z]{2}$",
+            @"^[a-z][a-z]$"
         }
     };
 

@@ -26,10 +26,10 @@ namespace ConsoleApp1
                 Envairment.CommonFiles,
                 Envairment.CommonFiles86
             });
-            //DefaultPath.Add(ESourceType.WinAppsDir, new()
-            //{
-            //    Envairment.ProgramFiles+"\\WindowsApps"
-            //});
+            DefaultPath.Add(ESourceType.WinAppsDir, new()
+            {
+                Envairment.ProgramFiles+"\\WindowsApps"
+            });
             DefaultPath.Add(ESourceType.AppData, new()
             {
                 Envairment.AppDataLocal, 

@@ -3,9 +3,12 @@ using ConsoleApp1.SystemWatcher;
 using ConsoleApp1.SystemWatcher.Scaners;
 using System.Collections;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 Console.WriteLine("Hello, World!");
+
+var test = Regex.IsMatch("фывыфвbinывфывв", @"bin\w*?", RegexOptions.IgnoreCase);
 
 var conf = new Config();
 var watcher = new SystemWatcher(conf);
