@@ -1,9 +1,10 @@
-﻿using ConsoleApp1.SystemWatcher.Scaners;
+﻿using ConsoleApp1.SystemWatcher.Interfaces;
+using ConsoleApp1.SystemWatcher.Scaners;
 using System.Text.RegularExpressions;
 
 namespace ConsoleApp1.SystemWatcher.Indexer;
 
-internal class Indexer : IndexerBase
+internal sealed class Indexer : IndexerBase
 {
     internal Indexer(SystemStat systemStat, Config config) : base(systemStat, config)
     {
@@ -71,7 +72,36 @@ internal class Indexer : IndexerBase
     }
 
 }
-internal class AppIndexer : IndexerBase
+
+internal sealed class ShallowIndexer
+{
+    public DirectorySnapshot Build(string root, int maxDepth = 2)
+    {
+        var files = new List<string>();
+        var dirs = new List<string>();
+
+        void Traverse(string path, int depth)
+        {
+            if (depth > maxDepth)
+                return;
+
+            foreach (var dir in Directory.EnumerateDirectories(path))
+            {
+                dirs.Add(dir);
+                Traverse(dir, depth + 1);
+            }
+
+            foreach (var file in Directory.EnumerateFiles(path))
+                files.Add(file);
+        }
+
+        Traverse(root, 0);
+
+        return new DirectorySnapshot(root, files, dirs);
+    }
+}
+
+internal sealed class AppIndexer : IndexerBase
 {
     internal AppIndexer(SystemStat systemStat, Config config) : base(systemStat, config)
     {
