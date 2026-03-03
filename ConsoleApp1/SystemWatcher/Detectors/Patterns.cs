@@ -3,7 +3,12 @@ using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace ConsoleApp1.SystemWatcher.Scaners.Factory;
+namespace ConsoleApp1.SystemWatcher.Detectors;
+
+internal enum TypeDetection
+{
+    Repos, Application, Install, Data, UserData, Config, Updaters, Uninstaller, Binaries, Executers, Cache, Package, SDK, Logs, Salt, Temp, Unknow, Version, Branch
+}
 
 internal record struct DetectionPattern(string PatternIdentifier)
 {
@@ -11,7 +16,10 @@ internal record struct DetectionPattern(string PatternIdentifier)
     /// Идентификатор паттерна
     /// </summary>
     internal string PatternIdentifier { get; init; } = PatternIdentifier;
-
+    /// <summary>
+    /// Тип детектора
+    /// </summary>
+    internal TypeDetection Type { get; init; }
     /// <summary>
     /// Опциональное требование к пути дирректори
     /// </summary>
@@ -27,9 +35,10 @@ internal record struct DetectionPattern(string PatternIdentifier)
     /// </summary>
     internal List<string>? AnyRequiredItems;
     /// <summary>
-    /// Опциональные компоненты для детекции
+    /// Опциональные компоненты для детекции - больше детектов - лучше
     /// </summary>
     internal List<string>? OptionalItems;
+
     /// <summary>
     /// Регулярные выражения, для определения имени
     /// </summary>
@@ -54,8 +63,10 @@ internal record struct DetectionPattern(string PatternIdentifier)
 
 internal static class Patterns
 {
-    static internal DetectionPattern WinStorePattern = new()
+    static internal DetectionPattern WinStorePattern = new("Windows Store")
     {
+        Type = TypeDetection.Application,
+
         RequiredItems = new()
         {
             "AppxSignature.*",
@@ -67,7 +78,6 @@ internal static class Patterns
             "AppxMetadata.*",
         },
 
-        PatternIdentifier = "Windows Store",
         NamePatterns = new() { @"\.([^\\_]+?)(?=_\d+(?:\.\d+)+_)" },
         DomenPatterns = new() { @"\\([^\\]+?)\." },
         BranchPatterns = new() { @"\.([^_]+)(?=_\d+)" },
@@ -76,10 +86,11 @@ internal static class Patterns
 
     static internal DetectionPattern PackagePattern = new("Package")
     {
+        Type = TypeDetection.Package,
+
         AnyRequiredItems = new()
         {
-            @"package",
-            @"pack$",
+            @"package|pack$",
             @"\.cat",
             @"\.inf",
             @"nuget",
@@ -88,6 +99,8 @@ internal static class Patterns
 
     static internal DetectionPattern ExecutersPattern = new("Executers")
     {
+        Type = TypeDetection.Executers,
+
         AnyRequiredItems = new()
         {
             @"\.exe",
@@ -99,6 +112,8 @@ internal static class Patterns
 
     static internal DetectionPattern UpdaterPattern = new("Updater")
     {
+        Type = TypeDetection.Updaters,
+
         RequiredItems = new()
         {
             "update",
@@ -107,27 +122,28 @@ internal static class Patterns
 
     static internal DetectionPattern UninstallerPattern = new("Uninstaller")
     {
+        Type = TypeDetection.Uninstaller,
+
         RequiredItems = new()
         {
-            "(unis)|(uninstal)",
+            "(unis)|(unins)",
         },
     };
 
     static internal DetectionPattern BinaryDirPattern = new("Binary")
     {
+        Type = TypeDetection.Binaries,
+
         RequiredItems = new()
         {
             @"\.dll",
-        },
-        AnyRequiredItems = new()
-        { 
-            @"lib",
-            @"include",
         }
     };
 
     static internal DetectionPattern DataDirPattern = new("DataDir")
     {
+        Type = TypeDetection.Data,
+
         AnyRequiredItems = new()
         {
             "data",
@@ -141,9 +157,11 @@ internal static class Patterns
 
     static internal DetectionPattern InstallDirPattern = new("InstallDir")
     {
+        Type = TypeDetection.Install,
+
         RequiredItems = new()
         {
-            @"^bin\d*?",
+            @"(bin\d*?)|(win\d*?)",
         },
         OptionalItems = new()
         {
@@ -151,10 +169,10 @@ internal static class Patterns
             "log",
             "config",
             "report",
-            "(setup)|(.nstal)",
+            "(setup)|(instal)",
         },
 
-        NamePatterns = new() { @"\\([^\\]+?)(?=\s+\d+)" },
+        //NamePatterns = new() { @"\\([^\\]+?)(?=\s+\d+)" },
         //DomenPatterns = new() { @"\\([^\\]+?)\." },
         //BranchPatterns = new() { @"\.([^_]+)(?=_\d+)" },
         //VersionPattern = @"(\d+(?:\.\d+)*)"
@@ -162,91 +180,100 @@ internal static class Patterns
 
     static internal DetectionPattern CompiledDirPattern = new("CompiledDir")
     {
+        Type = TypeDetection.Install,
+
         RequiredItems = new()
         {
-            @"^bin\d*?",
+            @"(bin\d*?)|(win\d*?)",
         },
         AnyRequiredItems = new()
         {
             "lib",
             "include",
-        },
-        //OptionalItems = new()
-        //{
-        //    "settings",
-        //    "log",
-        //    "config",
-        //    "reports",
-        //    "setup.*|.nstal.*",
-        //},
-
-        NamePatterns = new() { @"\\([^\\]+?)(?=\s+\d+)" },
-        //DomenPatterns = new() { @"\\([^\\]+?)\." },
-        //BranchPatterns = new() { @"\.([^_]+)(?=_\d+)" },
-        //VersionPattern = @"(\d+(?:\.\d+)*)"
+        }
     };
 
-    static internal DetectionPattern LibSteamPattern = new()
+    static internal DetectionPattern SDKPattern = new("SDK")
     {
+        Type = TypeDetection.SDK,
+
+        RequiredRoot = "sdk",
+
+        RequiredItems = new()
+        {
+            @"bin\d*?",
+        },
+        AnyRequiredItems = new()
+        {
+            "lib",
+            "include",
+        }
+    };
+
+    static internal DetectionPattern LibSteamPattern = new("Library Steam")
+    {
+        Type = TypeDetection.Install,
+
         RequiredItems = new()
         {
             @"steam_api\d+\d+\.dll",
         },
         AnyRequiredItems = new()
         {
-            @".*data",
-            @"^bin\d*?",
+            @"bin\d*?",
             "engine",
-            "resources",
-            "license",
-            "local|localization",
-            @"^[a-z]{2}-[a-z]{2}$",
-            @"^[a-z][a-z]$"
         }
     };
 
-    static internal DetectionPattern LibEGSPattern = new()
+    static internal DetectionPattern LibEGSPattern = new("Library EGS")
     {
+        Type = TypeDetection.Install,
+
+        RequiredRoot = "game",
+
         RequiredItems = new()
         {
             @".egstore",
         },
         AnyRequiredItems = new()
         {
-            @".*data",
-            @"^bin\d*?",
+            @"bin\d*?",
             "engine",
-            "resources",
-            "license",
-            "local|localization",
-            @"^[a-z]{2}-[a-z]{2}$",
-            @"^[a-z][a-z]$"
+            "launcher",
+            "movies",
         }
     };
 
-    static internal DetectionPattern GamePattern = new()
+    static internal DetectionPattern GamePattern = new("Game")
     {
+        Type = TypeDetection.Install,
+
+        RequiredRoot = "game",
+
         AnyRequiredItems = new()
         {
             @"steam_api\d+\d+\.dll",
-            @".*data",
-            @"^bin\d*?",
+            @"bin\d*?",
             "engine",
-            "resources",
-            "license",
-            "local|localization",
-            @"^[a-z]{2}-[a-z]{2}$",
-            @"^[a-z][a-z]$"
+            "userdata",
+            "launcher",
+            "movies",
         }
     };
 
-    static internal DetectionPattern DataPattern = new()
+    static internal DetectionPattern VersionDetector = new()
     {
-
+        Type = TypeDetection.Version,
+        AnyRequiredItems = new() { @"(\d+(?:\.\d+)*)" }
     };
 
-    static internal DetectionPattern BrowserPattern = new()
+    static internal DetectionPattern BranchDetector = new()
     {
-
+        Type = TypeDetection.Branch,
+        AnyRequiredItems = new()
+        {
+            "branch", "stable", "demo", "preview", "insider", "alfa", "beta", "latest", "release", "dev", "test"
+        },
     };
+
 }

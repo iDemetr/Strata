@@ -1,92 +1,22 @@
-﻿
-using ConsoleApp1.SystemWatcher.Scaners;
+﻿using ConsoleApp1.SystemWatcher.Scaners;
 using System.Text.RegularExpressions;
 
-namespace ConsoleApp1.SystemWatcher;
+namespace ConsoleApp1.SystemWatcher.Indexer;
 
-internal class FileEntry
+internal class Indexer : IndexerBase
 {
-    public string Path { get; init; }
-    public long Size { get; init; }
-    public DateTime LastWriteTimeUtc { get; init; }
-    public FileAttributes Attributes { get; init; }
-    //public string? Hash { get; init; }          // опционально
-    public string? Extension { get; init; }
-}
-
-/// <summary>
-/// Индекс конкретной директории в системе, включая подпапки
-/// </summary>
-internal class Index
-{
-    /// <summary>
-    /// Полный путь
-    /// </summary>
-    public string Path { get; init; }
-    /// <summary>
-    /// Оригинальное имя папки
-    /// </summary>
-    public string Name { get; init; }
-
-    /// <summary>
-    /// Нормализованые имена дочерних элементов
-    /// Здесь могут вхождения имен любого уровня вложенности
-    /// </summary>
-    internal HashSet<string> ChildNames { get; init; }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    internal Index? Parent = null;
-    /// <summary>
-    /// Дочерние индексы вложенных папок
-    /// </summary>
-    internal List<Index> Childs = new();
-
-    internal Index(string name, string path, HashSet<string> names)
+    internal Indexer(SystemStat systemStat, Config config) : base(systemStat, config)
     {
-        Path = path;
-        Name = name;
-        ChildNames = names;
-    }
-}
-
-internal abstract class ABS_Indexer
-{
-    //internal HeuristicMatcher Matcher { get; init; }
-    internal SystemStat SystemStat { get; init; }
-    internal short MaxDepth { get; init; } = 16;
-
-    internal HashSet<string> IngnoreEntries { get; init; } = null;
-
-    internal Dictionary<string, Index> Indexes { get; init; } = new();
-
-    internal ABS_Indexer(SystemStat systemStat)
-    {
-        SystemStat = systemStat;
-    }
-}
-
-internal class Indexer : ABS_Indexer
-{
-    internal Indexer(SystemStat systemStat) : base(systemStat)
-    {
-        MaxDepth = 6;
+        MaxDepth = Config.MaxAppIndexerDepth;
         IngnoreEntries = new() { "cache", "stats", "dump" ,
-            "localization", "local(?=es)", "translation", "lang", 
+            "localization", "local(?=es)", "translation", "lang",
             "config", "(log)s{0,1}"
         };
     }
 
-    internal void Build(List<Candidate> candidates)
+    internal void Build(string path)
     {
-        foreach (var entry in candidates)
-        {
-            var path = entry.Path;
-            var index = BuildLazyIndex(path, 3);
-            if (!Indexes.TryAdd(path, index))
-                Indexes[path] = index;
-        }
+
     }
 
     internal IEnumerable<FileEntry> BuildIndex(string root)
@@ -137,6 +67,29 @@ internal class Indexer : ABS_Indexer
                     };
                 }
             }
+        }
+    }
+
+}
+internal class AppIndexer : IndexerBase
+{
+    internal AppIndexer(SystemStat systemStat, Config config) : base(systemStat, config)
+    {
+        MaxDepth = Config.MaxAppIndexerDepth;
+        IngnoreEntries = new() { "cache", "stats", "dump",
+            "localization", "local(?=es)", "translation", "lang", 
+            "config", "(log)s{0,1}"
+        };
+    }
+
+    internal void Build(List<Candidate> candidates)
+    {
+        foreach (var entry in candidates)
+        {
+            var path = entry.Path;
+            var index = BuildLazyIndex(path, 3);
+            if (!Indexes.TryAdd(path, index))
+                Indexes[path] = index;
         }
     }
 

@@ -1,8 +1,8 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Text;
+using System.Collections.Generic;
+using Index = ConsoleApp1.SystemWatcher.Indexer.Index;
 
-using ConsoleApp1.SystemWatcher;
 namespace ConsoleApp1
 {
     internal enum TypeDir
@@ -15,17 +15,22 @@ namespace ConsoleApp1
         /// <summary>
         /// 
         /// </summary>
-        internal string Name { get; private set; }
+        internal string Name { get; init; }
         
         /// <summary>
-        /// 
+        /// Домен \ Компания \ Вендор - некий общий индетификатор для объединения в единое целое
         /// </summary>
-        internal string Company { get; private set; }
+        internal string Domen { get; set; }
         
         /// <summary>
-        /// 
+        /// Версия приложения, если обнаружена
         /// </summary>
-        internal string Version{ get; private set; }
+        internal string? Version { get; set; }
+        
+        /// <summary>
+        /// Версия сборки, если обнаружена
+        /// </summary>
+        internal string? Branch { get; set; }
 
         /// <summary>
         /// Путь до основной директории приложения
@@ -33,7 +38,7 @@ namespace ConsoleApp1
         internal string InstallDir { get; private set; }
 
         /// <summary>
-        /// Путь до данных - кешей и логов
+        /// Главный путь до данных - кешей и логов
         /// </summary>
         internal string DataDir { get; private set; }
 
@@ -55,7 +60,12 @@ namespace ConsoleApp1
         /// <summary>
         /// Индекс приложения - все синонимы и домены на основе исполняемых файлов и папок
         /// </summary>
-        //internal AppIndex Index { get; set; }
+        internal Index Fingerprint { get; set; }
+
+        /// <summary>
+        /// Связанные модули приложения - обновляторы, и прочее
+        /// </summary>
+        internal Dictionary<string, AppModule> Modules { get; } = new();
 
         /// <summary>
         /// Карта занимаемого объема, где ключ - путь, значение - размер байт
@@ -102,6 +112,9 @@ namespace ConsoleApp1
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine(Name);
+            sb.AppendLine("V:" + Version);
+            sb.AppendLine("Domen:" + Domen);
+            sb.AppendLine("Branch:" + Branch);
             //sb.Append("Alliases:" + string.Join(",", Alliases));
             //sb.AppendLine();
             //sb.AppendLine("Size:" + Size);
@@ -115,27 +128,62 @@ namespace ConsoleApp1
         }
     }
 
+    internal class AppModule
+    {
+        /// <summary>
+        /// Название модуля приложения
+        /// </summary>
+        internal string Name { get; private set; }
+
+        /// <summary>
+        /// Название основного приложения
+        /// </summary>
+        internal string Parent { get; private set; }
+
+        /// <summary>
+        /// Версия модуля
+        /// </summary>
+        internal string? Version { get; private set; }
+
+        /// <summary>
+        /// 
+        /// </summary>
+        internal string? Branch { get; init; }
+
+        /// <summary>
+        /// Путь до основной директории модуля
+        /// </summary>
+        internal string InstallDir { get; private set; }
+
+        /// <summary>
+        /// Легкий индекс модуля
+        /// </summary>
+        internal Index Index { get; private set; }
+    }
+
     internal class AppLibrary
     {
         internal Dictionary<string, App> library { get; } = new();
 
-        internal AppLibrary()
-        {
+        internal AppLibrary() { }
 
+        internal void Append(App app)
+        {
+            library.TryAdd(app.Name, app);
         }
 
-        internal App Set(string AppName, TypeDir type, string value)
+        internal App Set(string appName, TypeDir type, string value)
         {
-            App app = Get(AppName) ?? new App(AppName);
+            App app = Get(appName) ?? new App(appName);
             app.SetDir(type, value);
-            library.TryAdd(AppName, app);
+            library.TryAdd(appName, app);
             return app;
         }
 
-        internal App? Get(string AppName)
+        internal App? Get(string appName)
         {
             var test = library.FirstOrDefault(app =>
-                app.Key == AppName || app.Value.Alliases.Contains(AppName)
+                app.Key == appName || app.Value.Alliases.Contains(appName)
             );
 
             return test.Value ?? null;

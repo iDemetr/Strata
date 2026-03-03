@@ -4,13 +4,13 @@ namespace ConsoleApp1.SystemWatcher.Scaners.Factory;
 
 internal class ScannerFactory
 {
-    List<AScanner> Scaners { get; } = new();
+    List<ScannerBase> Scaners { get; } = new();
 
     /// <summary>
     /// 
     /// </summary>
     /// <param name="scanner"></param>
-    internal void SetScanner(AScanner scanner)
+    internal void SetScanner(ScannerBase scanner)
     {
         Scaners.Add(scanner);
     }
@@ -20,7 +20,7 @@ internal class ScannerFactory
     /// </summary>
     /// <param name="path"></param>
     /// <returns></returns>
-    internal AScanner? Get(string path)
+    internal ScannerBase? Get(string path)
     {
         foreach (var scanner in Scaners)
         {
@@ -35,7 +35,7 @@ internal class ScannerFactory
 /// <summary>
 /// Легкий сканер репозиториев WindowsStore
 /// </summary>
-internal class WindowsAppsScanner : AScanner
+internal class WindowsAppsScanner : ScannerBase
 {
     internal WindowsAppsScanner() : base("WindowsApps") { }
 
@@ -62,7 +62,7 @@ internal class WindowsAppsScanner : AScanner
     }
 }
 
-internal class SourceScanner : AScanner
+internal class SourceScanner : ScannerBase
 {
     string[] Blacklist;
 

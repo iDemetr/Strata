@@ -10,6 +10,7 @@
     <File Path="InstallDir templates.txt" />
     <File Path="output.txt" />
     <File Path="output2.txt" />
+    <File Path="output3.txt" />
     <File Path="Path.md" />
     <File Path="promt.md" />
   </Folder>

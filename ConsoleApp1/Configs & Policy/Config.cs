@@ -16,6 +16,8 @@ namespace ConsoleApp1
         internal Dictionary<ESourceType, List<string>> DefaultPath { get; } = new();
 
         internal SystemVariables Envairment { get; } = new SystemVariables();
+        internal int MaxScanDepth { get; set; } = 2;
+        internal short MaxAppIndexerDepth { get; set; } = 2;
 
         internal Config() {
 
