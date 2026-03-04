@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 Console.WriteLine("Hello, World!");
-var test = Regex.Match(@"C:\Program Files\AMD\CIM\Bin64", @"(bin\d*)|(win\d*)", RegexOptions.IgnoreCase);
+var test = Regex.Match(@"uninstall000.exe", @"^(?!.*(?:unins\w*)\.exe$).*\.exe$", RegexOptions.IgnoreCase);
 
 var conf = new Config();
 var watcher = new SystemWatcher(conf);

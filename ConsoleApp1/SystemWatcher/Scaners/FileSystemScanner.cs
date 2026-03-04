@@ -1,8 +1,12 @@
-﻿using System;
+﻿
+using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 
+using ConsoleApp1.SystemWatcher.Entities;
+using ConsoleApp1.SystemWatcher.Interfaces;
 using ConsoleApp1.SystemWatcher.Detectors;
+using ConsoleApp1.SystemWatcher.Detectors.Rules;
 using ConsoleApp1.SystemWatcher.Scaners.Factory;
 
 namespace ConsoleApp1.SystemWatcher.Scaners;
@@ -27,7 +31,7 @@ internal class FileSystemScanner
     /// Фабрика сканеров приложений
     /// </summary>
     internal ScannerFactory AppScannerFactory { get; init; }
-    internal DetectorsChain AppDetector { get; init; }
+    internal DetectionEngine DetectorEngine { get; init; }
 
     /// <summary>
     /// 
@@ -38,42 +42,15 @@ internal class FileSystemScanner
         Config = conf;
 
         AppScannerFactory = new();
-        AppDetector = new();
-
         AppScannerFactory.SetScanner(new WindowsAppsScanner());
         AppScannerFactory.SetScanner(new SourceScanner());
 
-        AppDetector.SetDetector(new AppDetector(
-            new List<DetectionPattern>(){
-                Patterns.WinStorePattern
-            }, 40, targetRoot: "WindowsApps\\"
-        ));
-        AppDetector.SetDetector(new AppDetector(
-            new List<DetectionPattern>() {
-                Patterns.LibSteamPattern,
-            }, 50, targetRoot: "steamapps\\common"
-        ));
-        AppDetector.SetDetector(new AppDetector(
-            new List<DetectionPattern>() {
-                Patterns.LibEGSPattern,
-                Patterns.GamePattern,
-                Patterns.DataDirPattern,
-                Patterns.UninstallerPattern,
-                Patterns.ExecutersPattern,
-            }, 50
-        ));
-        AppDetector.SetDetector(new AppDetector(
-            new List<DetectionPattern>() {
-                Patterns.InstallDirPattern,
-                Patterns.CompiledDirPattern,
-                Patterns.BinaryDirPattern,
-                Patterns.DataDirPattern,
-                Patterns.UninstallerPattern,
-                Patterns.UpdaterPattern,
-                Patterns.ExecutersPattern,
-                //Patterns.PackagePattern
-            }, 70
-        ));
+        DetectorEngine = new DetectionEngine();
+        DetectorEngine.Register(DetectionRules.DetectorWindowsApp);
+        DetectorEngine.Register(DetectionRules.DetectorSteamGame);
+        DetectorEngine.Register(DetectionRules.DetectorEGSGame);
+        DetectorEngine.Register(DetectionRules.DetectorGame);
+        DetectorEngine.Register(DetectionRules.DetectorInstallDir);
     }
 
     /// <summary>
@@ -119,7 +96,7 @@ internal class FileSystemScanner
     /// <returns></returns>
     internal List<Candidate> SearchApps(string root, out List<string> notDetected)
     {
-        return ScanRepo(root, AppScannerFactory, AppDetector, out notDetected);
+        return ScanRepo(root, AppScannerFactory, out notDetected);
     }
 
     /// <summary>
@@ -130,11 +107,12 @@ internal class FileSystemScanner
     /// <param name="detectors">Цепочка детекторов - определяет набор правил детекции сущностей</param>
     /// <param name="notDetected">Список просканнированных директорий, для которых не сработал ни один детектор</param>
     /// <returns>Список кандидатов, сгенеренных детекторами</returns>
-    internal List<Candidate> ScanRepo(string root, ScannerFactory scanners, DetectorsChain detectors, out List<string> notDetected)
+    internal List<Candidate> ScanRepo(string root, ScannerFactory scanners, out List<string> notDetected)
     {
         var results = new List<Candidate>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var notDetectedRecurv = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var detections = new List<(DirectoryEvidence, DetectionResult)>();
 
         bool ScanNode(string path, int depth)
         {
@@ -150,17 +128,27 @@ internal class FileSystemScanner
 
             foreach (var dir in scanner.Scan(path))
             {
-                var detector = detectors.Get(dir, out int score);
-                if (detector != null)
+                if (!Helpers.TryEnumerateFileSystemEntries(dir, "*", out var entries, SearchOption.TopDirectoryOnly))
+                    continue;
+
+                var evidence = new DirectoryEvidence(dir, entries);
+                var result = DetectorEngine.Evaluate(evidence, depth <= 2
+                        ? ExecutionPhase.Shallow
+                        : ExecutionPhase.Deep
+                );
+
+                if (result != null)
                 {
+                    Console.WriteLine(dir+":"+ result.EntityId+" "+ result.Type+" " + result.Score);
                     results.Add(new Candidate()
                     {
                         AppName = Path.GetFileName(dir) ?? "",
                         RelativePath = Path.GetRelativePath(root, dir),
                         Root = root,
-                        Score = score
+                        Score = (int)(result.Score * 100)
                     });
 
+                    detections.Add((evidence, result));
                     isDetectedInSubtree = true;
                 }
                 else
@@ -187,6 +175,16 @@ internal class FileSystemScanner
         }
 
         ScanNode(root, 0);
+
+        //var builder = new EntityGraphBuilder();
+        //var graph = builder.Build(detections);
+
+        //// временный debug
+        //Console.WriteLine("==================== Applications ====================");
+        //foreach (var app in graph.OfKind(EntityKind.Application))
+        //{
+        //    Console.WriteLine(app.Name);
+        //}
 
         notDetected = notDetectedRecurv.ToList();
         return results;

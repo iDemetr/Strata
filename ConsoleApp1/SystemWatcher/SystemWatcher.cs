@@ -1,5 +1,5 @@
 ﻿using System;
-using ConsoleApp1.SystemWatcher.Detectors;
+
 using ConsoleApp1.SystemWatcher.Indexer;
 using ConsoleApp1.SystemWatcher.Scaners;
 
@@ -50,17 +50,12 @@ internal class SystemWatcher
         Config = config;
         FSScanner = new(Config);
         Indexer = new(Stats, Config);
-        AppBuilder = new(Library,
-        [
-            Patterns.VersionDetector,
-            Patterns.BranchDetector,
-            Patterns.UpdaterPattern,
-            Patterns.UninstallerPattern,
-        ]);
+        
     }
 
     internal void Refresh()
     {
+        // 171 vs 373
         var candidates = FSScanner.ScanSource(out var notDetected);
         Indexer.Build(candidates);
 
@@ -71,9 +66,9 @@ internal class SystemWatcher
                 Index = dindex,
                 Candidate = candidates.Find(x=>x.Path==path)
             };
-            var app = AppBuilder.Build(raw);
+            //var app = AppBuilder.Build(raw);
 
-            Library.Append(app);
+            //Library.Append(app);
             //Console.WriteLine(dindex.Name);
             //Console.WriteLine(string.Join(", ", dindex.ChildNames));
         }

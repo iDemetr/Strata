@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
-using ConsoleApp1.SystemWatcher.Detectors;
 using ConsoleApp1.SystemWatcher.Scaners;
 
 using Index = ConsoleApp1.SystemWatcher.Indexer.Index;
@@ -18,10 +17,10 @@ internal class RawAppCandidate
 
 internal class AppBuilder
 {
-    List<DetectionPattern> Patterns;
+    List<string> Patterns;
     AppLibrary AppLibrary { get; init; }
 
-    internal AppBuilder(AppLibrary library, List<DetectionPattern> patterns)
+    internal AppBuilder(AppLibrary library, List<string> patterns)
     {
         Patterns = patterns;
         AppLibrary = library;
@@ -40,21 +39,21 @@ internal class AppBuilder
         {
             foreach ((var type, var pattern, var item) in MathPatterns(pathItems))
             {
-                if (type == TypeDetection.Version)
-                {
-                    var match = Regex.Match(item, pattern, RegexOptions.IgnoreCase);
-                    version = match.Value;
-                    var namePart = item.Replace(version, "").TrimEnd('-', '_', '.', ' ');
+                //if (type == TypeDetection.Version)
+                //{
+                //    var match = Regex.Match(item, pattern, RegexOptions.IgnoreCase);
+                //    version = match.Value;
+                //    var namePart = item.Replace(version, "").TrimEnd('-', '_', '.', ' ');
 
-                    pathItems = pathItems.Where(x => x != item);
-                    if (!string.IsNullOrEmpty(namePart))
-                        pathItems = pathItems.Append(namePart);
-                }
-                if (type == TypeDetection.Branch)
-                {
-                    branch = pattern ?? "";
-                    pathItems = pathItems.Where(x => x != item);
-                }
+                //    pathItems = pathItems.Where(x => x != item);
+                //    if (!string.IsNullOrEmpty(namePart))
+                //        pathItems = pathItems.Append(namePart);
+                //}
+                //if (type == TypeDetection.Branch)
+                //{
+                //    branch = pattern ?? "";
+                //    pathItems = pathItems.Where(x => x != item);
+                //}
             }
 
             if (pathItems.Count() > 1)
@@ -73,16 +72,17 @@ internal class AppBuilder
         return app;
     }
 
-    IEnumerable<(TypeDetection, string, string)> MathPatterns(IEnumerable<string> dir)
+    IEnumerable<(string, string, string)> MathPatterns(IEnumerable<string> dir)
     {
         foreach (var item in dir)
         {
             foreach (var pattern in Patterns)
             {
-                var math = pattern.AnyRequiredItems?.Find(x => Regex.IsMatch(item, x, RegexOptions.IgnoreCase));
-                if (math is not null)
-                    yield return (pattern.Type, math, item);
+                //var math = pattern.AnyRequiredItems?.Find(x => Regex.IsMatch(item, x, RegexOptions.IgnoreCase));
+                //if (math is not null)
+                //    yield return (pattern.Type, math, item);
             }
         }
+        yield break;
     }
 }

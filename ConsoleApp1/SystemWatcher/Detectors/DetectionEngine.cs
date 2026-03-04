@@ -1,0 +1,71 @@
+﻿
+using ConsoleApp1.SystemWatcher.Detectors.Rules;
+using ConsoleApp1.SystemWatcher.Interfaces;
+
+namespace ConsoleApp1.SystemWatcher.Detectors;
+
+internal sealed class DetectionEngine
+{
+    readonly List<EntityRules> Rules = new();
+
+    public void Register(EntityRules set) => Rules.Add(set);
+
+    public DetectionResult? Evaluate(DirectoryEvidence evidence, ExecutionPhase phase)
+    {
+        var context = new RuleContext
+        {
+            Evidence = evidence,
+            Phase = phase
+        };
+
+        var results = new List<DetectionResult>();
+
+        foreach (var set in Rules)
+        {
+            var r = set.Evaluate(context);
+            if (r != null)
+                results.Add(r);
+        }
+
+        return ConflictResolver.Resolve(results);
+    }
+}
+
+internal static class ConflictResolver
+{
+    static readonly HashSet<(TypeDetection, TypeDetection)> Compatible =
+    [
+        (TypeDetection.Install, TypeDetection.Data),
+        (TypeDetection.Install, TypeDetection.Binaries),
+        (TypeDetection.Install, TypeDetection.Executers)
+    ];
+
+    public static DetectionResult? Resolve(IEnumerable<DetectionResult> results)
+    {
+        var ordered = results
+            .OrderByDescending(r => r.Priority)
+            .ThenByDescending(r => r.Score)
+            .ToList();
+
+        if (ordered.Count == 0)
+            return null;
+
+        var top = ordered[0];
+
+        // если приоритет одинаковый — сравниваем score
+        var samePriority = ordered
+            .Where(r => r.Priority == top.Priority)
+            .ToList();
+
+        if (samePriority.Count == 1)
+            return top;
+
+        var best = samePriority[0];
+        var second = samePriority[1];
+
+        if (Math.Abs(best.Score - second.Score) < 0.1)
+            return null;
+
+        return best;
+    }
+}
