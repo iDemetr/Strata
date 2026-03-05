@@ -62,6 +62,8 @@ internal class SystemWatcher
         // 175 vs 52
         // 187 vs 70
         // 198 vs 74
+        // 244 vs 300 - windows apps only with executables
+        // 337 vs 176 - windows apps soft search
         var candidates = FSScanner.ScanSource(out var notDetected);
         Indexer.Build(candidates);
 

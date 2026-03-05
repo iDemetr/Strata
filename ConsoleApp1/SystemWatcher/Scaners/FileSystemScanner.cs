@@ -1,12 +1,10 @@
 ﻿
 using System;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 
 using ConsoleApp1.SystemWatcher.Entities;
 using ConsoleApp1.SystemWatcher.Interfaces;
 using ConsoleApp1.SystemWatcher.Detectors;
-using ConsoleApp1.SystemWatcher.Detectors.Rules;
 using ConsoleApp1.SystemWatcher.Scaners.Factory;
 
 namespace ConsoleApp1.SystemWatcher.Scaners;

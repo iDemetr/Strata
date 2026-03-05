@@ -15,10 +15,7 @@ internal sealed class Indexer : IndexerBase
         };
     }
 
-    internal void Build(string path)
-    {
-
-    }
+    internal void Build(string path) { }
 
     internal IEnumerable<FileEntry> BuildIndex(string root)
     {

@@ -7,7 +7,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
     internal static class DetectionRules
     {
         internal static RuleNodeBase HasBin = new RequireAnyRegex(2,
-            patterns: [@"bin\d*?", @"win\d*?"]);
+            patterns: [@"bin\d*?", @"win(?:32|64|-x32|-x64)"]);
 
         internal static RuleNodeBase HasBinary = new HasExtensionRule(".dll", minCount: 3);
 
@@ -55,7 +55,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
 
         internal static EntityRules DetectorWindowsApp = new EntityRules("WindowsStoreApp", TypeDetection.Application, 100, 1,
                 new RequireRegex(6, patterns: [@"AppxSignature\.", @"AppxBlockMap\."]),
-                new RequireAnyRegex (6, patterns: [@"\.exe", "^app$", @"\.app\."]),
+                //new RequireAnyRegex (6, patterns: [@"\.exe", "^app$", @"\.app\."]),
                 new RequireAnyRegex(5, patterns: [@"AppxManifest\.", @"AppxMetadata\."])
             );
 
