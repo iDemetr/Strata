@@ -51,6 +51,7 @@ internal class FileSystemScanner
         DetectorEngine.Register(DetectionRules.DetectorEGSGame);
         DetectorEngine.Register(DetectionRules.DetectorGame);
         DetectorEngine.Register(DetectionRules.DetectorInstallDir);
+        DetectorEngine.Register(DetectionRules.DetectorApplication);
     }
 
     /// <summary>

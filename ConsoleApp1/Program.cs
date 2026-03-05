@@ -1,13 +1,18 @@
-﻿using ConsoleApp1;
-using ConsoleApp1.SystemWatcher;
-using ConsoleApp1.SystemWatcher.Scaners;
-using System.Collections;
-using System.Linq;
+﻿
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
+
+using ConsoleApp1;
+using ConsoleApp1.SystemWatcher;
 
 Console.WriteLine("Hello, World!");
-var test = Regex.Match(@"uninstall000.exe", @"^(?!.*(?:unins\w*)\.exe$).*\.exe$", RegexOptions.IgnoreCase);
+
+//var rule1 = @"(?<!un)instal";
+//var test11 = Regex.Match(@"uninstall000.exe", rule1, RegexOptions.IgnoreCase);
+//var test12 = Regex.Match(@"install000.exe", rule1, RegexOptions.IgnoreCase);
+
+//var rule2 = @"^(?!.*desktop\.ini).*\.ini";
+//var test21 = Regex.Match(@"desktop.ini", rule2, RegexOptions.IgnoreCase);
+//var test22 = Regex.Match(@"desk2top.ini", rule2, RegexOptions.IgnoreCase);
 
 var conf = new Config();
 var watcher = new SystemWatcher(conf);

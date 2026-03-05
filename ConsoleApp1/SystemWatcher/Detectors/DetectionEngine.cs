@@ -6,9 +6,9 @@ namespace ConsoleApp1.SystemWatcher.Detectors;
 
 internal sealed class DetectionEngine
 {
-    readonly List<EntityRules> Rules = new();
+    readonly List<EntityRules> EntityDetectors = new();
 
-    public void Register(EntityRules set) => Rules.Add(set);
+    public void Register(EntityRules set) => EntityDetectors.Add(set);
 
     public DetectionResult? Evaluate(DirectoryEvidence evidence, ExecutionPhase phase)
     {
@@ -20,7 +20,7 @@ internal sealed class DetectionEngine
 
         var results = new List<DetectionResult>();
 
-        foreach (var set in Rules)
+        foreach (var set in EntityDetectors)
         {
             var r = set.Evaluate(context);
             if (r != null)

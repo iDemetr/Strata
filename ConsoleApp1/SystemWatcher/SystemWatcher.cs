@@ -56,6 +56,12 @@ internal class SystemWatcher
     internal void Refresh()
     {
         // 171 vs 373
+        // 129 vs 197
+        // 165 vs 125
+        // 180 vs 111
+        // 175 vs 52
+        // 187 vs 70
+        // 198 vs 74
         var candidates = FSScanner.ScanSource(out var notDetected);
         Indexer.Build(candidates);
 
