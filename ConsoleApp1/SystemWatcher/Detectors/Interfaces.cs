@@ -16,14 +16,17 @@ internal sealed class DirectoryEvidence
 {
     public string Path { get; }
     public string Name { get; }
+    public string Root { get; }
+    public string RelativePath { get; }
 
     public IReadOnlyList<string> Entries { get; }
 
-    public DirectoryEvidence(string path, IEnumerable<string> entries)
+    public DirectoryEvidence(string path, string root, IEnumerable<string> entries)
     {
         Path = path;
         Name = System.IO.Path.GetFileName(path) ?? "";
         Entries = entries.ToList();
+        RelativePath = System.IO.Path.GetRelativePath(root, path);
     }
 }
 
@@ -32,7 +35,7 @@ internal sealed class RuleContext
     public required DirectoryEvidence Evidence { get; init; }
     public required ExecutionPhase Phase { get; init; }
 
-    internal Dictionary<string, object> Cache { get; } = new();
+    //internal Dictionary<string, object> Cache { get; } = new();
 }
 
 internal sealed class DetectionResult
@@ -40,6 +43,7 @@ internal sealed class DetectionResult
     public required string EntityId { get; init; }
     public required TypeDetection Type { get; init; }
     public required int Priority { get; init; }
+    public required DirectoryEvidence Evidence { get; init; }
 
     /// <summary>Нормализованный score 0..1</summary>
     public required double Score { get; init; }

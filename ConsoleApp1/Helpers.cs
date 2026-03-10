@@ -8,23 +8,62 @@ namespace ConsoleApp1;
 
 internal static class Tokenizer
 {
+    static readonly Regex VersionRegex = new(@"(\d+\.\d+(\.\d+)*)", RegexOptions.Compiled);
+    static readonly Regex VersionRegex2 = new(@"(\d+(?:\.\d+)*)", RegexOptions.Compiled);
+    static readonly Regex SplitRegex = new(@"[.\-_=]+|(?<=[a-zA-Z])(?=\d)|(?<=\d)(?=[a-zA-Z])", RegexOptions.Compiled);
+
     internal static string[] Tokenize(string str)
     {
         str = StringNormalizationExtensions.Normalize(str);
-        var res = Regex.Split(str, @"[.\-_=]+|(?<=[a-zA-Z])(?=\d)|(?<=\d)(?=[a-zA-Z])", RegexOptions.Compiled);
-        return res;
+        return SplitRegex.Split(str).ToHashSet().ToArray();
     }
+    
     internal static string[] TokenizeSpeed(string str)
     {
         str = StringNormalizationExtensions.Normalize(str);
         var res = str.Split([' ', '_', '.', '-', '='], StringSplitOptions.TrimEntries);
         return res;
     }
-    internal static string GetVersion(string str)
+
+    internal static string NormalizeName(string name)
+    {
+            name = name.ToLower();
+
+            //name = Regex.Replace(name, @"[\d\.\-_]+", "");
+            name = Regex.Replace(name, @"\d+(\.\d+)+", "");
+            name = Regex.Replace(name, @"\d+", "");
+
+            name = name.Replace("-", "").Replace("_", "");
+
+            return name.Trim();
+    }
+
+    internal static string[] SplitPath(string path)
+    {
+        return path.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    internal static string? GetVersion(string str)
     {
         str = StringNormalizationExtensions.Normalize(str);
-        return Regex.Match(str, @"(\d+(?:\.\d+)*)").Value;
+        var match = VersionRegex2.Match(str);
+        if (match.Success)
+            return match.Value;
+
+        return null;
     }
+
+    internal static string? ExtractVersion(IEnumerable<string> entries)
+    {
+        foreach (var e in entries)
+        {
+            var match = VersionRegex.Match(e);
+            if (match.Success)
+                return match.Value;
+        }
+        return null;
+    }
+
 }
 
 internal class Helpers

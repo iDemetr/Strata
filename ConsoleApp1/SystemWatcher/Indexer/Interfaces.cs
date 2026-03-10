@@ -16,7 +16,7 @@ internal class FileEntry
 /// <summary>
 /// Индекс конкретной директории в системе, включая подпапки
 /// </summary>
-internal class Index
+public class Index
 {
     /// <summary>
     /// Полный путь
@@ -31,16 +31,16 @@ internal class Index
     /// Нормализованые имена дочерних элементов
     /// Здесь могут вхождения имен любого уровня вложенности
     /// </summary>
-    internal HashSet<string> ChildNames { get; init; }
+    public HashSet<string> ChildNames { get; init; }
 
     /// <summary>
     /// Ссылка на родительский индекс
     /// </summary>
-    internal Index? Parent = null;
+    public Index? Parent = null;
     /// <summary>
     /// Ссылки на дочерние индексы директорий - необходимы для древовидной структуры
     /// </summary>
-    internal List<Index> Childs = new();
+    public List<Index> Childs = new();
 
     internal Index(string name, string path, HashSet<string> names)
     {

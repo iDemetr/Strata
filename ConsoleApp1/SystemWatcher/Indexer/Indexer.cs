@@ -1,5 +1,6 @@
 ﻿using System.Text.RegularExpressions;
-
+using ConsoleApp1.SystemWatcher.Detectors;
+using ConsoleApp1.SystemWatcher.Interfaces;
 using ConsoleApp1.SystemWatcher.Scaners;
 
 namespace ConsoleApp1.SystemWatcher.Indexer;
@@ -81,14 +82,12 @@ internal sealed class AppIndexer : IndexerBase
         };
     }
 
-    internal void Build(List<Candidate> candidates)
+    internal void Build(List<DetectionResult> candidates)
     {
         foreach (var entry in candidates)
         {
-            var path = entry.Path;
+            var path = entry.Evidence.Path;
             var index = BuildLazyIndex(path, 3);
-            if (!Indexes.TryAdd(path, index))
-                Indexes[path] = index;
         }
     }
 
@@ -105,8 +104,8 @@ internal sealed class AppIndexer : IndexerBase
         var dirs = new PriorityQueue<(string path, Index current), int>();
         dirs.Enqueue((root, rootIndex), 1);
 
-        var lang_regex1 = new Regex(@"^[a-z]{2}-[a-z]{2}$", RegexOptions.Compiled);
-        var lang_regex2 = new Regex(@"^[a-z][a-z]$", RegexOptions.Compiled);
+        var lang_regex1 = new Regex(@"^[a-z]{2}-[a-z]{2}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        var lang_regex2 = new Regex(@"^[a-z][a-z]$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         while (dirs.TryDequeue(out var item, out var depth))
         {
@@ -120,6 +119,7 @@ internal sealed class AppIndexer : IndexerBase
                 var name = Path.GetFileName(childPath);
                 var nameLower = name.ToLower();
 
+                //DetectionRules.HasLocalization.Evaluate()
                 if (lang_regex1.IsMatch(nameLower) || lang_regex2.IsMatch(nameLower))
                     continue;
 
@@ -165,6 +165,10 @@ internal sealed class AppIndexer : IndexerBase
                 }                
             }
         }
+
+
+        if (!Indexes.TryAdd(root, rootIndex))
+            Indexes[root] = rootIndex;
 
         return rootIndex;
     }

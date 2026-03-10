@@ -6,6 +6,9 @@ namespace ConsoleApp1.SystemWatcher.Detectors
 {
     internal static class DetectionRules
     {
+
+// ---------------------------------------------------------------------------------------------------------------------------
+
         internal static RuleNodeBase HasBin = new RequireAnyRegex(2,
             patterns: [@"bin\d*?", @"win(?:32|64|-x32|-x64)"]);
 
@@ -38,6 +41,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
         internal static RuleNodeBase HasLocalization = new RequireAnyRegex(
             patterns: ["locals", "lang", "localization", @"^[a-z]{2}-[a-z]{2}$", @"^[a-z]{2}$"]);
 
+// ---------------------------------------------------------------------------------------------------------------------------
 
         internal static EntityRules DetectorInstallDir = new EntityRules("InstallDir", TypeDetection.Install, 50, 0.65,
                 new OrRule (rules: [
@@ -92,6 +96,8 @@ namespace ConsoleApp1.SystemWatcher.Detectors
                 ])
             );
 
+// ---------------------------------------------------------------------------------------------------------------------------
+
         internal static EntityRules DetectorExecutables = new EntityRules("Executables", TypeDetection.Executers, 10, 0.5,
                 new OrRule(2, rules: [
                     new HasExtensionRule(".exe"),
@@ -111,5 +117,15 @@ namespace ConsoleApp1.SystemWatcher.Detectors
                 new RootPathRegex(@"\sdk\?", 2),
                 new OptionalRule(2, rules: [HasBin, HasLib])
             );
+
+        internal static EntityRules DetectorBranch = new EntityRules("Branch", TypeDetection.Branch, 10, rules: [
+               new RequireAnyRegex(patterns:[
+                   "branch", "stable", "demo", "preview", "insider", "alfa", "beta", "latest", "release", "dev", "test"
+                   ])
+            ]);
+
     }
+
+// ---------------------------------------------------------------------------------------------------------------------------
+
 }

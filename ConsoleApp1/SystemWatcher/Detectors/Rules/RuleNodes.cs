@@ -11,6 +11,7 @@ internal interface IRuleNode
     double Weight { get; }
     ExecutionPhase MinPhase { get; }
     double Evaluate(RuleContext context);
+    bool Match(string context, out List<Match> matches);
 }
 
 internal abstract class RuleNodeBase : IRuleNode
@@ -32,7 +33,13 @@ internal abstract class RuleNodeBase : IRuleNode
         return EvaluateInternal(context) * Weight;
     }
 
+    public bool Match(string context, out List<Match> matches)
+    {
+        return MatchInternal(context, out matches);
+    }
+
     protected abstract double EvaluateInternal(RuleContext context);
+    protected abstract bool MatchInternal(string context, out List<Match> matches);
 
     public static Regex[] Compile(IEnumerable<string> patterns)
         => patterns.Select(p =>
@@ -60,6 +67,21 @@ internal sealed class RequireRegex : RuleNodeBase
 
         return 1.0;
     }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        MatchCollection res;
+        foreach (var pattern in Patterns)
+        {
+            res = pattern.Matches(context);
+            if (res.Count == 0)
+                return false;
+            
+            matches.AddRange(res);            
+        }
+        return true;
+    }
 }
 
 internal sealed class RequireAnyRegex : RuleNodeBase
@@ -78,6 +100,19 @@ internal sealed class RequireAnyRegex : RuleNodeBase
         var entries = context.Evidence.Entries;
         return Patterns.Any(p => entries.Any(e => p.IsMatch(e)))
             ? 1.0 : 0;
+    }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        MatchCollection res;
+        foreach (var pattern in Patterns)
+        {
+            res = pattern.Matches(context);
+            if (res.Count != 0)
+                matches.AddRange(res);
+        }
+        return matches.Count > 0;
     }
 }
 
@@ -100,6 +135,20 @@ internal sealed class OptionalRegex : RuleNodeBase
         // Возвращаем не абсолютный ноль, чтобы не руинить матч - т.к. эти правила опциональны
         return Patterns.Length == 0 || matched == 0 ? 0.001 : (double)matched / Patterns.Length;
     }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        MatchCollection res;
+        foreach (var pattern in Patterns)
+        {
+            res = pattern.Matches(context);
+            if (res.Count != 0)
+                matches.AddRange(res);
+        }
+
+        return matches.Count > 0;
+    }
 }
 
 internal sealed class RootPathRegex : RuleNodeBase
@@ -115,6 +164,18 @@ internal sealed class RootPathRegex : RuleNodeBase
     protected override double EvaluateInternal(RuleContext context)
     {
         return Regex.IsMatch(context.Evidence.Path) ? 1.0 : 0;
+    }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        var val = Regex.Match(context);
+        
+        if (!val.Success)
+            return false;
+
+        matches.Add(val);
+        return true;
     }
 }
 
@@ -136,6 +197,17 @@ internal sealed class HasExtensionRule : RuleNodeBase
         int count = entries.Where(x=>new FileInfo(x).Extension == Ext).Count();
         return count >= MinCount ? 1.0 : 0;
     }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        var val = context.Contains(Ext);
+        if (!val)
+            return false;
+
+        //matches.Add(context);
+        return true;
+    }
 }
 
 internal sealed class RegexRule : RuleNodeBase
@@ -152,6 +224,18 @@ internal sealed class RegexRule : RuleNodeBase
     {
         var entries = context.Evidence.Entries;
         return entries.Any(x => Regex.IsMatch(x)) ? 1.0 : 0;
+    }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        var val = Regex.Match(context);
+
+        if (!val.Success)
+            return false;
+
+        matches.Add(val);
+        return true;
     }
 }
 
@@ -179,6 +263,22 @@ internal sealed class AndRule : RuleNodeBase
         }
 
         return Rules.Length > 0 ? Math.Min(1, total / Rules.Length) : 0;
+    }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        foreach (var item in Rules)
+        {
+            if (item.Match(context, out var math))
+            {
+                matches.AddRange(math);
+            }
+            else
+                return false;
+        }
+
+        return false;
     }
 }
 
@@ -209,6 +309,20 @@ internal sealed class OrRule : RuleNodeBase
 
         return maxWeight > 0 ? max / maxWeight : 0;
     }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        foreach (var item in Rules)
+        {
+            if (item.Match(context, out var math))
+            {
+                matches.AddRange(math);
+            }
+        }
+
+        return matches.Count > 0;
+    }
 }
 
 internal sealed class NotRule : RuleNodeBase
@@ -224,6 +338,12 @@ internal sealed class NotRule : RuleNodeBase
     protected override double EvaluateInternal(RuleContext context)
     {
         return Inner.Evaluate(context) > 0 ? 0 : 1.0;
+    }
+
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        throw new NotSupportedException("Not Match Rule не поддерживается");
     }
 }
 
@@ -245,5 +365,19 @@ internal sealed class OptionalRule : RuleNodeBase
 
         // Возвращаем не абсолютный ноль, чтобы не руинить матч - т.к. эти правила опциональны
         return Rules.Length == 0 || matched < 0.01 ? 0.001 : Math.Min(1, matched / Rules.Length);
+    }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        foreach (var item in Rules)
+        {
+            if (item.Match(context, out var math))
+            {
+                matches.AddRange(math);
+            }
+        }
+
+        return matches.Count > 0;
     }
 }

@@ -1,4 +1,5 @@
 ﻿using ConsoleApp1.SystemWatcher.Interfaces;
+using System.Text.RegularExpressions;
 
 namespace ConsoleApp1.SystemWatcher.Detectors.Rules;
 
@@ -57,9 +58,28 @@ internal sealed class EntityRules
         {
             EntityId = Id,
             Type = Type,
+            Evidence = context.Evidence,
             Priority = this.Priority,
             Score = normalized,
             RawScore = raw
         };
+    }
+
+    public bool Math(string value, out List<Match> mathes)
+    {
+        mathes = new();
+        if (Rules.Count == 0)
+            return false;
+
+        foreach (var rule in Rules)
+        {
+            if(rule.Match(value, out var math))
+            {
+                mathes.AddRange(math);
+            }
+            else 
+                return false;
+        }
+        return true;
     }
 }
