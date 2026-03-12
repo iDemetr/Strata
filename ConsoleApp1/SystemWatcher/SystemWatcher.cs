@@ -50,7 +50,7 @@ internal class SystemWatcher
         Config = config;
         FSScanner = new(Config);
         Indexer = new(Stats, Config);
-        AppBuilder = new(Library, Indexer);
+        AppBuilder = new(Indexer);
     }
 
     internal void Refresh()

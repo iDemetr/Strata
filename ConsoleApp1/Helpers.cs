@@ -63,6 +63,27 @@ internal static class Tokenizer
 
 }
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Хелпер: GetOrAdd для Dictionary
+// ─────────────────────────────────────────────────────────────────────────────
+
+internal static class DictionaryExtensions
+{
+    public static TValue GetOrAdd<TKey, TValue>(
+        this Dictionary<TKey, TValue> dict,
+        TKey key,
+        Func<TKey, TValue> factory) where TKey : notnull
+    {
+        if (!dict.TryGetValue(key, out var value))
+        {
+            value = factory(key);
+            dict[key] = value;
+        }
+        return value;
+    }
+}
+
 public static class Similarity
 {
     public static double Jaccard(HashSet<string> a, HashSet<string> b)

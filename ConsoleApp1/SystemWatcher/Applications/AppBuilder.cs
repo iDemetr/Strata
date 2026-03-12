@@ -10,193 +10,182 @@ using ConsoleApp1.SystemWatcher.Interfaces;
 
 namespace ConsoleApp1.SystemWatcher.Applications;
 
+// ─────────────────────────────────────────────────────────────────────────────
+//  AppBuilder
+//
+//  Потребляет коллекцию DetectionResult и собирает из них дерево:
+//  Namespace → Product → Release → ReleaseArtifact → Component
+//                     ↘ ProductArtifact (без Release)
+//
+//  Состояние хранится внутри, поэтому Build() можно вызывать инкрементально.
+// ─────────────────────────────────────────────────────────────────────────────
+
 internal sealed class AppBuilder
 {
-    /// <summary>
-    /// 
-    /// </summary>
-    AppIndexer Indexer { get; set; }
-    /// <summary>
-    /// 
-    /// </summary>
-    ArtifactParserFactory Parsers { get; set; } = new();
-    /// <summary>
-    /// 
-    /// </summary>
-    //AppLibrary AppLibrary { get; init; }
+    // ── состояние ─────────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// 
-    /// </summary>
-    //const double Threshold = 0.45;
+    readonly Dictionary<string, Namespace> _namespaces = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, Product> _products = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, Release> _releases = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, ArtifactBase> _artifacts = new(StringComparer.OrdinalIgnoreCase);
 
-    internal AppBuilder(AppLibrary library, AppIndexer indexer)
+    // ── зависимости ───────────────────────────────────────────────────────────
+
+    readonly AppIndexer _indexer;
+    readonly ArtifactParserFactory _parsers = new();
+
+    // ── публичный результат ───────────────────────────────────────────────────
+
+    public IReadOnlyDictionary<string, Namespace> Namespaces => _namespaces;
+
+    // ── конструктор ───────────────────────────────────────────────────────────
+
+    internal AppBuilder(AppIndexer indexer)
     {
-        //AppLibrary = library;
-        Indexer = indexer;
+        _indexer = indexer;
 
-        Parsers.Register(new WindowsAppsParser());
-        //Parsers.Register(new WingetParser());
-        //Parsers.Register(new NodeJSParsers());
-        Parsers.Register(new ScoopParser());
-        Parsers.Register(new DefaultParser());
+        _parsers.Register(new WindowsAppsParser());
+        _parsers.Register(new ScoopParser());
+        // DefaultParser используется как fallback внутри фабрики
     }
+
+    // ── основной метод ────────────────────────────────────────────────────────
 
     public void Build(IEnumerable<DetectionResult> detections)
     {
-        var domains = NamespaceBuilder.Build(detections);
-        var result = new List<Product>();
+        foreach (var detection in detections)
+            ProcessOne(detection);
+    }
 
-        foreach (var (@namespace, childrens) in domains)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    void ProcessOne(DetectionResult detection)
+    {
+        var intent = DetectionIntent.Resolve(detection.Type);
+        var chain = _parsers.Parse(detection);
+
+        // Применяем маппинг TypeDetection → TypeArtifact / TypeEntity
+        var artifactType = TypeConversions.ToArtifact(detection.Type);
+        var entityType = TypeConversions.ToEntity(detection.Type);
+
+        // ── контекст сборки ───────────────────────────────────────────────────
+        Namespace? ns = null;
+        Product? product = null;
+        Release? release = null;
+        ReleaseArtifact? artifact = null;
+
+        string? nsKey = null;
+        string? productKey = null;
+
+        foreach (var descriptor in chain)
         {
-            Dictionary<string, Product> products = new();
-            foreach (var detected in childrens)
+            switch (descriptor.Role)
             {
-                //var descriptor = Parsers.Parse(detected);
-                //var entityType = TypeDetectionConverter.ToEntity(detected.Type);
+                // ── Namespace ──────────────────────────────────────────────
+                case DescriptorRole.Namespace:
+                    nsKey = descriptor.Name!;
+                    ns = _namespaces.GetOrAdd(nsKey,
+                        _ => new Namespace(nsKey));
+                    break;
 
-                var chain = Parsers.Parse(detected);
+                // ── Product ────────────────────────────────────────────────
+                case DescriptorRole.Product:
+                    if (ns is null) break;
 
-                // Контекст сборки — заполняется по мере обхода цепочки
-                Namespace? ns = null;
-                Product? product = null;
-                Release? release = null;
-                ReleaseArtifact? artifact = null;
-
-                foreach (var descriptor in chain)
-                {
-                    switch (descriptor.Role)
+                    productKey = $"{nsKey}::{descriptor.Name}";
+                    product = _products.GetOrAdd(productKey, _ =>
                     {
-                        case TypeDescriptor.Namespace:
-                            ns = namespaces.GetOrCreate(descriptor.Name,
-                                () => new Namespace(descriptor.Name));
-                            break;
+                        var p = new Product(ns, descriptor.Name!, entityType);
+                        p.Fingerprint.Add(descriptor.Name!);
+                        ns.Products.Add(p);
+                        ns.Fingerprint.Add(descriptor.Name!);
+                        return p;
+                    });
+                    break;
 
-                        case TypeDescriptor.Product:
-                            var productKey = $"{ns?.ID}::{descriptor.Name}";
-                            product = products.GetOrCreate(productKey,
-                                () => ProductBuilder.Build(descriptor, ns!));
-                            break;
+                // ── Release ────────────────────────────────────────────────
+                case DescriptorRole.Release:
+                    // Release строим только если DetectionIntent требует
+                    if (product is null || intent != BuildIntent.RequiresRelease) break;
 
-                        case TypeDescriptor.Release:
-                            var releaseKey = $"{productKey}::{descriptor.Version}::{descriptor.Channel}";
-                            release = releases.GetOrCreate(releaseKey,
-                                () => ReleaseBuilder.Build(descriptor, product!));
-                            break;
+                    var releaseKey = $"{productKey}::{descriptor.Version}::{descriptor.Channel}";
+                    release = _releases.GetOrAdd(releaseKey, _ =>
+                    {
+                        var r = new Release(
+                            descriptor.Channel ?? string.Empty,
+                            descriptor.Version ?? new Version(0, 0),
+                            product);
+                        product.Releases.Add(r);
+                        return r;
+                    });
+                    break;
 
-                        case TypeDescriptor.Artifact:
-                            if (release != null)
+                // ── Artifact ───────────────────────────────────────────────
+                case DescriptorRole.Artifact:
+                    var artifactPath = descriptor.Path ?? detection.Evidence.Path;
+
+                    if (intent == BuildIntent.RequiresRelease && release is not null)
+                    {
+                        // ReleaseArtifact
+                        var ra = _artifacts.GetOrAdd(artifactPath, _ =>
+                        {
+                            var a = new ReleaseArtifact(release, artifactPath, artifactType)
                             {
-                                artifact = artifacts.GetOrCreate(descriptor.Path,
-                                    () => ArtifactBuilder.BuildRelease(descriptor, release))
-                                    as ReleaseArtifact;
-                            }
-                            else
-                            {
-                                // ProductArtifact — Data/Cache/Config без Release
-                                artifacts.GetOrCreate(descriptor.Path,
-                                    () => ArtifactBuilder.BuildProduct(descriptor, product));
-                            }
-                            break;
+                                Arch = descriptor.Arch ?? default
+                            };
+                            a.Index = _indexer.BuildLazyIndex(artifactPath);
+                            release.Artifacts.Add(a);
+                            return a;
+                        }) as ReleaseArtifact;
 
-                        case TypeDescriptor.Component:
-                            if (artifact != null)
-                                ComponentBuilder.Build(descriptor, artifact);
-                            break;
+                        artifact = ra;
                     }
-                }
+                    else if (intent == BuildIntent.ProductArtifact && product is not null)
+                    {
+                        // ProductArtifact — без Release
+                        _artifacts.GetOrAdd(artifactPath, _ =>
+                        {
+                            var a = new ProductArtifact(product, artifactPath, artifactType);
+                            a.Index = _indexer.BuildLazyIndex(artifactPath);
+                            product.Namespace.Artifacts.Add(a);
+                            return a;
+                        });
+                    }
+                    else if (intent == BuildIntent.Orphan || product is null)
+                    {
+                        // Orphan — кладём в Namespace.Artifacts
+                        if (ns is not null)
+                        {
+                            _artifacts.GetOrAdd(artifactPath, _ =>
+                            {
+                                var a = new ProductArtifact(null, artifactPath, artifactType);
+                                a.Index = _indexer.BuildLazyIndex(artifactPath);
+                                ns.Artifacts.Add(a);
+                                return a;
+                            });
+                        }
+                    }
+                    else 
+                    {
+                    }
 
-                // Orphan — нет продукта
-                if (product == null && ns != null)
-                {
-                    var orphan = ArtifactBuilder.Build(detected, null);
-                    orphan.Index = Indexer.BuildLazyIndex(detected.Evidence.Path);
-                    @namespace.Artifacts.Add(artifact);
-                }             
+                    break;
+
+                // ── Component ──────────────────────────────────────────────
+                case DescriptorRole.Component:
+                    if (artifact is null || descriptor.Name is null) break;
+
+                    var compEntityType = TypeConversions.ComponentEntity(detection.Type);
+                    var comp = new Component(
+                        artifact,
+                        descriptor.Name,
+                        descriptor.Path ?? detection.Evidence.Path,
+                        compEntityType);
+
+                    artifact.Components.Add(comp);
+                    product?.Fingerprint.Add(descriptor.Name);
+                    break;
             }
         }
     }
 }
-
-internal static class NamespaceBuilder
-{
-    static string GetPartPath(string path, int index)
-    {
-        var parts = Tokenizer.SplitPath(path);
-        return parts.Length > index ? (string)parts.GetValue(index) : "";
-    }
-
-    internal static List<(Namespace, List<DetectionResult>)> Build(IEnumerable<DetectionResult> dirs)
-    {
-        return dirs
-            .GroupBy(x => Tokenizer.NormalizeName(GetPartPath(x.Evidence.RelativePath, 0)), StringComparer.OrdinalIgnoreCase)
-            .Select(g => (new Namespace(g.Key), g.ToList()))
-            .ToList();
-    }
-}
-
-internal static class ProductBuilder
-{
-    internal static Product Build(ArtifactDescriptor desc, TypeEntity type, Namespace @namespace)
-    {
-        var name = desc.Product;
-        var prod = new Product(@namespace, name, type);
-        prod.Fingerprint.Add(name);
-
-        @namespace.Products.Add(prod);
-        @namespace.Fingerprint.Add(name);
-
-        return prod;
-    }
-}
-
-internal static class ReleaseBuilder
-{
-    internal static Release Build(ArtifactDescriptor desc, Product prod)
-    {        
-        var rel = new Release(desc.Channel, desc.Version, prod);
-
-        prod.Releases.Add(rel);
-
-        return rel;
-    }
-}
-
-internal static class ArtifactBuilder
-{
-    internal static ArtifactBase Build(ArtifactDescriptor desc, Release? release)
-    {
-        ArtifactBase artifact;
-        var pathArtifact = Get(detection);
-        var type = TypeDetectionConverter.ToArtifact(detection.Type);
-
-        if (release == null)
-        {
-            artifact = new ProductArtifact(null, pathArtifact, type);
-        }
-        else
-        {
-            artifact = new ReleaseArtifact(release, pathArtifact, type)
-            {
-                //Arch = 
-            };
-            release.Artifacts.Add((ReleaseArtifact)artifact);
-        }
-        return artifact;
-    }
-}
-
-internal static class ComponentBuilder
-{
-    internal static Component Build(ArtifactDescriptor desc, ReleaseArtifact artifact)
-    {
-        var name = Get(detection);
-        var component = new Component(artifact, name, detection.Evidence.Path, TypeEntity.Application);
-
-        artifact.Components.Add(component);
-        artifact.Release.Product.Fingerprint.Add(name);
-
-        return component;
-    }
-}
-

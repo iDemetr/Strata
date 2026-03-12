@@ -10,166 +10,146 @@ using ConsoleApp1.SystemWatcher.Interfaces;
 
 namespace ConsoleApp1.SystemWatcher.Applications;
 
-// --------------------------------------------------------------------------------------------------------------------
+// ─────────────────────────────────────────────────────────────────────────────
+//  Роль дескриптора в иерархии сборки
+// ─────────────────────────────────────────────────────────────────────────────
 
-/// <summary>
-/// Роль дескриптора в иерархии
-/// </summary>
-enum TypeDescriptor
+internal enum DescriptorRole
 {
-    Namespace,   // группирующий домен (AMD, Microsoft, Java)
-    Product,     // логический продукт (Visual Studio, jre, Edge)
-    Release,     // конкретный выпуск — версия + канал
-    Artifact,    // физический путь установки
-    Component    // подпрограмма/SDK внутри артифакта
+    Namespace,
+    Product,
+    Release,
+    Artifact,
+    Component
 }
 
-internal record ArtifactDescriptor(string path,string name, TypeDescriptor type)
+// ─────────────────────────────────────────────────────────────────────────────
+//  Плоский дескриптор — результат разбора одного пути парсером
+// ─────────────────────────────────────────────────────────────────────────────
+
+internal record ArtifactDescriptor
 {
-    public TypeDescriptor Type = type;
-    public string? Name = name;         // для Namespace / Product / Component
-    public string? Path = path;         // для Artifact / Component
-    public Version? Version;            // для Release / Component
-    public string? Channel;             // для Release / Component
-    public Architecture? Arch;          // для Artifact / Release
+    public required DescriptorRole Role { get; init; }
+
+    /// <summary>Имя: для Namespace / Product / Component</summary>
+    public string? Name { get; init; }
+
+    /// <summary>Физический путь: для Artifact / Component</summary>
+    public string? Path { get; init; }
+
+    public Version? Version { get; init; }
+    public string? Channel { get; init; }
+    public Architecture? Arch { get; init; }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Интерфейс: парсер пути → цепочка дескрипторов
+// ─────────────────────────────────────────────────────────────────────────────
 
 internal interface IArtifactLayoutParser
 {
     bool CanParse(DetectionResult detection);
 
+    /// <summary>
+    /// Возвращает упорядоченную цепочку дескрипторов:
+    /// Namespace → Product → (Release →) Artifact → (Component →)
+    /// </summary>
     IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult detection);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+//  Фабрика парсеров
+// ─────────────────────────────────────────────────────────────────────────────
+
 internal sealed class ArtifactParserFactory
 {
-    List<IArtifactLayoutParser> Parsers { get; } = new();
-    DefaultParser DefaultParser = new();
+    readonly List<IArtifactLayoutParser> Parsers = new();
 
-    public void Register(IArtifactLayoutParser parser)
-        => Parsers.Add(parser);
+    public void Register(IArtifactLayoutParser parser) => Parsers.Add(parser);
 
-    public ArtifactDescriptor Parse(DetectionResult detection)
+    public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult detection)
     {
         foreach (var p in Parsers)
             if (p.CanParse(detection))
                 return p.Parse(detection);
 
-        return DefaultParser.Parse(detection);
+        return DefaultParser.Instance.Parse(detection);
     }
 }
 
-// --------------------------------------------------------------------------------------------------------------------
+// ─────────────────────────────────────────────────────────────────────────────
+//  WindowsApps parser
+//  Путь: C:\...\WindowsApps\Microsoft.MicrosoftEdge.Stable_139.0.3405.102_neutral__8wekyb3d8bbwe
+// ─────────────────────────────────────────────────────────────────────────────
 
-class WindowsAppsParser : IArtifactLayoutParser
+internal sealed class WindowsAppsParser : IArtifactLayoutParser
 {
-    internal static Regex NameRegx = new(@"\.([^\\_]+?)(?=_\d+(?:\.\d+)+_)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    internal static Regex DomenRegx = new(@"\\([^\\]+?)\.", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    internal static Regex BranchRegx = new(@"\.([^_]+)(?=_\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    internal static Regex VersionRegx = new(@"(\d+(?:\.\d+)*)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    // Vendor.Product_Version_Channel__hash
+    static readonly Regex Rx = new(
+        @"^([^.]+)\.([^_]+)_(\d+(?:\.\d+)*)_([^_]*)__\S+$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    static Regex rx = new(@"([^\.]+)\.([^_]+)_([^_]+)_(\d+(?:\.\d+)*)_([^_]+)");
+    public bool CanParse(DetectionResult d) => d.EntityId == "WindowsApps";
 
-    public bool CanParse(DetectionResult d)
-        => d.EntityId == "WindowsApps";
-
-    public ArtifactDescriptor Parse(DetectionResult d)
+    public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult d)
     {
         var name = Path.GetFileName(d.Evidence.Path);
+        var m = Rx.Match(name);
 
-        var m = rx.Match(name);
+        if (!m.Success)
+            return DefaultParser.Instance.Parse(d);
 
-        return new ArtifactDescriptor(d.Evidence.Path)
-        {
-            Namespace = m.Groups[1].Value,
-            Product = m.Groups[2].Value,
-            Channel = m.Groups[3].Value,
-            Version = Version.Parse(m.Groups[4].Value),
-            //Architecture = Architecture.X64            
-        };
+        Version.TryParse(m.Groups[3].Value, out var version);
+
+        return
+        [
+            new() { Role = DescriptorRole.Namespace, Name = m.Groups[1].Value },
+            new() { Role = DescriptorRole.Product,   Name = m.Groups[2].Value },
+            new() { Role = DescriptorRole.Release,
+                    Version = version,
+                    Channel = m.Groups[4].Value },
+            new() { Role = DescriptorRole.Artifact,  Path = d.Evidence.Path }
+        ];
     }
 }
 
-class ScoopParser : IArtifactLayoutParser
-{
-    public bool CanParse(DetectionResult d)
-        => d.EntityId == "Scoop";
+// ─────────────────────────────────────────────────────────────────────────────
+//  Scoop parser
+//  Путь: <scoop_root>\apps\<product>\<version>\...
+// ─────────────────────────────────────────────────────────────────────────────
 
-    public ArtifactDescriptor Parse(DetectionResult d)
+internal sealed class ScoopParser : IArtifactLayoutParser
+{
+    public bool CanParse(DetectionResult d) => d.EntityId == "Scoop";
+
+    public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult d)
     {
         var parts = Tokenizer.SplitPath(d.Evidence.RelativePath);
+        // parts[0] = "apps", parts[1] = product, parts[2] = version
+        if (parts.Length < 3 || !Version.TryParse(parts[2], out var version))
+            return DefaultParser.Instance.Parse(d);
 
-        return new ArtifactDescriptor(d.Evidence.Path)
-        {
-            Product = parts[1],
-            Version = Version.Parse(parts[2])
-        };
+        var product = Tokenizer.NormalizeName(parts[1]);
+        return
+        [
+            new() { Role = DescriptorRole.Namespace, Name = product },
+            new() { Role = DescriptorRole.Product,   Name = product },
+            new() { Role = DescriptorRole.Release,   Version = version, Channel = string.Empty },
+            new() { Role = DescriptorRole.Artifact,  Path = d.Evidence.Path }
+        ];
     }
 }
 
-class DefaultParser : IArtifactLayoutParser
+// ─────────────────────────────────────────────────────────────────────────────
+//  Default parser — делегирует PathTopology
+// ─────────────────────────────────────────────────────────────────────────────
+
+internal sealed class DefaultParser : IArtifactLayoutParser
 {
-    public bool CanParse(DetectionResult d)
-        => true;
+    public static readonly DefaultParser Instance = new();
 
-    public ArtifactDescriptor Parse(DetectionResult d)
-    {
-        return ParseInstallDir(d.Evidence.RelativePath);
-    }
+    public bool CanParse(DetectionResult d) => true;
 
-    internal ArtifactDescriptor ParseInstallDir(string path)
-    {
-        var segments = Tokenizer.SplitPath(path);
-
-        string? vendor = null;
-        string? product = null;
-        string? component = null;
-        Version? version = null;
-        string? channel = null;
-
-        for (int i = segments.Length - 1; i >= 0; i--)
-        {
-            var s = PathSegment.Classify(segments[i]);
-            var tail = s.Substring;
-
-            switch (s.Type)
-            {
-                case SegmentType.Vendor:
-                    vendor = s.Normalized;
-                    break;
-                case SegmentType.Product:
-                    product = s.Normalized;
-                    break;
-                case SegmentType.Component:
-                    component = s.Normalized;
-                    break;
-                case SegmentType.Version:
-                    version = s.Version;
-                    break;
-                case SegmentType.Channel:
-                    channel = s.Normalized;
-                    break;
-                case SegmentType.Unknown:                    
-                default:
-                    break;
-            }
-
-            if (!string.IsNullOrEmpty(tail))
-            {
-
-            }
-        }
-
-        return new ArtifactDescriptor(path)
-        {
-            Vendor = vendor,
-            Product = product,
-            Component = component,
-            Version = version,
-            Channel = channel
-        };
-    }
-
+    public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult d)
+        => PathTopology.Analyze(d.Evidence.RelativePath, d.Evidence.Path);
 }
-
-// --------------------------------------------------------------------------------------------------------------------
