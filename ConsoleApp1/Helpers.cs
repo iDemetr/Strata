@@ -15,7 +15,7 @@ internal static class Tokenizer
     internal static string[] Tokenize(string str)
     {
         str = StringNormalizationExtensions.Normalize(str);
-        return SplitRegex.Split(str).ToHashSet().ToArray();
+        return SplitRegex.Split(str).Where(x => x.Length > 2).ToHashSet().ToArray();
     }
     
     internal static string[] TokenizeSpeed(string str)
@@ -32,8 +32,7 @@ internal static class Tokenizer
             //name = Regex.Replace(name, @"[\d\.\-_]+", "");
             name = Regex.Replace(name, @"\d+(\.\d+)+", "");
             name = Regex.Replace(name, @"\d+", "");
-
-            name = name.Replace("-", "").Replace("_", "");
+            name = name.Replace("-", " ").Replace("_", " ");
 
             return name.Trim();
     }
@@ -43,14 +42,12 @@ internal static class Tokenizer
         return path.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
     }
 
-    internal static string? GetVersion(string str)
+    internal static bool TryGetVersion(string str, out string version)
     {
         str = StringNormalizationExtensions.Normalize(str);
         var match = VersionRegex2.Match(str);
-        if (match.Success)
-            return match.Value;
-
-        return null;
+        version = match.Value;
+        return match.Success;
     }
 
     internal static string? ExtractVersion(IEnumerable<string> entries)
@@ -64,6 +61,20 @@ internal static class Tokenizer
         return null;
     }
 
+}
+
+public static class Similarity
+{
+    public static double Jaccard(HashSet<string> a, HashSet<string> b)
+    {
+        int intersection = a.Intersect(b).Count();
+        int union = a.Union(b).Count();
+
+        if (union == 0)
+            return 0;
+
+        return (double)intersection / union;
+    }
 }
 
 internal class Helpers

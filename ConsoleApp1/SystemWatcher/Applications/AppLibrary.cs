@@ -6,39 +6,39 @@ namespace ConsoleApp1.SystemWatcher.Applications;
 
 internal class AppLibrary
 {
-    internal Dictionary<string, App> library { get; } = new();
+    //internal Dictionary<string, App> library { get; } = new();
 
-    internal AppLibrary() { }
+    //internal AppLibrary() { }
 
-    internal void Append(App app)
-    {
-        library.TryAdd(app.Name, app);
-    }
+    //internal void Append(App app)
+    //{
+    //    library.TryAdd(app.Name, app);
+    //}
 
-    internal App Set(string appName, TypeDir type, string value)
-    {
-        App app = Get(appName) ?? new App(appName);
-        app.SetDir(type, value);
-        library.TryAdd(appName, app);
-        return app;
-    }
+    //internal App Set(string appName, TypeDir type, string value)
+    //{
+    //    App app = Get(appName) ?? new App(appName);
+    //    app.SetDir(type, value);
+    //    library.TryAdd(appName, app);
+    //    return app;
+    //}
 
-    internal App? Get(string appName)
-    {
-        var test = library.FirstOrDefault(app =>
-            app.Key == appName || app.Value.Alliases.Contains(appName)
-        );
+    //internal App? Get(string appName)
+    //{
+    //    var test = library.FirstOrDefault(app =>
+    //        app.Key == appName || app.Value.Alliases.Contains(appName)
+    //    );
 
-        return test.Value ?? null;
-    }
+    //    return test.Value ?? null;
+    //}
 
-    public override string ToString()
-    {
-        StringBuilder sb = new StringBuilder();
-        foreach (var app in library)
-        {
-            sb.AppendLine(app.Value.ToString());
-        }
-        return sb.ToString();
-    }
+    //public override string ToString()
+    //{
+    //    StringBuilder sb = new StringBuilder();
+    //    foreach (var app in library)
+    //    {
+    //        sb.AppendLine(app.Value.ToString());
+    //    }
+    //    return sb.ToString();
+    //}
 }

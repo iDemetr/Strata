@@ -65,7 +65,7 @@ internal sealed class EntityRules
         };
     }
 
-    public bool Math(string value, out List<Match> mathes)
+    public bool Match(string value, out List<Match> mathes)
     {
         mathes = new();
         if (Rules.Count == 0)

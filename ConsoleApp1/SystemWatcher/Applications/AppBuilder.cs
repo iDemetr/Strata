@@ -10,30 +10,36 @@ using ConsoleApp1.SystemWatcher.Interfaces;
 
 namespace ConsoleApp1.SystemWatcher.Applications;
 
-class InstallArtifact
-{
-    public string Path;
-
-    public string? Vendor;
-    public string? Product;
-
-    public Version? Version;
-    public string? Channel;
-
-    public Architecture? Architecture;
-}
-
 internal sealed class AppBuilder
 {
+    /// <summary>
+    /// 
+    /// </summary>
     AppIndexer Indexer { get; set; }
-    AppLibrary AppLibrary { get; init; }
+    /// <summary>
+    /// 
+    /// </summary>
+    ArtifactParserFactory Parsers { get; set; } = new();
+    /// <summary>
+    /// 
+    /// </summary>
+    //AppLibrary AppLibrary { get; init; }
 
-    const double Threshold = 0.45;
+    /// <summary>
+    /// 
+    /// </summary>
+    //const double Threshold = 0.45;
 
     internal AppBuilder(AppLibrary library, AppIndexer indexer)
     {
-        AppLibrary = library;
+        //AppLibrary = library;
         Indexer = indexer;
+
+        Parsers.Register(new WindowsAppsParser());
+        //Parsers.Register(new WingetParser());
+        //Parsers.Register(new NodeJSParsers());
+        Parsers.Register(new ScoopParser());
+        Parsers.Register(new DefaultParser());
     }
 
     public void Build(IEnumerable<DetectionResult> detections)
@@ -44,33 +50,69 @@ internal sealed class AppBuilder
         foreach (var (@namespace, childrens) in domains)
         {
             Dictionary<string, Product> products = new();
-            foreach (var item in childrens)
+            foreach (var detected in childrens)
             {
-                var productId = ProductBuilder.GetProductID(item);
-                if (!products.TryGetValue(productId, out var prod))
+                //var descriptor = Parsers.Parse(detected);
+                //var entityType = TypeDetectionConverter.ToEntity(detected.Type);
+
+                var chain = Parsers.Parse(detected);
+
+                // Контекст сборки — заполняется по мере обхода цепочки
+                Namespace? ns = null;
+                Product? product = null;
+                Release? release = null;
+                ReleaseArtifact? artifact = null;
+
+                foreach (var descriptor in chain)
                 {
-                    prod = ProductBuilder.Build(item, @namespace);
+                    switch (descriptor.Role)
+                    {
+                        case TypeDescriptor.Namespace:
+                            ns = namespaces.GetOrCreate(descriptor.Name,
+                                () => new Namespace(descriptor.Name));
+                            break;
+
+                        case TypeDescriptor.Product:
+                            var productKey = $"{ns?.ID}::{descriptor.Name}";
+                            product = products.GetOrCreate(productKey,
+                                () => ProductBuilder.Build(descriptor, ns!));
+                            break;
+
+                        case TypeDescriptor.Release:
+                            var releaseKey = $"{productKey}::{descriptor.Version}::{descriptor.Channel}";
+                            release = releases.GetOrCreate(releaseKey,
+                                () => ReleaseBuilder.Build(descriptor, product!));
+                            break;
+
+                        case TypeDescriptor.Artifact:
+                            if (release != null)
+                            {
+                                artifact = artifacts.GetOrCreate(descriptor.Path,
+                                    () => ArtifactBuilder.BuildRelease(descriptor, release))
+                                    as ReleaseArtifact;
+                            }
+                            else
+                            {
+                                // ProductArtifact — Data/Cache/Config без Release
+                                artifacts.GetOrCreate(descriptor.Path,
+                                    () => ArtifactBuilder.BuildProduct(descriptor, product));
+                            }
+                            break;
+
+                        case TypeDescriptor.Component:
+                            if (artifact != null)
+                                ComponentBuilder.Build(descriptor, artifact);
+                            break;
+                    }
                 }
 
-                var (channel, version) = ReleaseBuilder.Get(item);
-                Release? release = prod.Releases.Find(x => x.Channel == channel && x.Version == version);
-                if (release is null)
+                // Orphan — нет продукта
+                if (product == null && ns != null)
                 {
-                    release = ReleaseBuilder.Build(item, prod);
-                }
-
-                var pathArtifact = ArtifactBuilder.Get(item);
-                Artifact? artifact = release.Artifacts.Find(x=>x.Path == pathArtifact);
-                if(artifact is null)
-                {
-                    artifact = ArtifactBuilder.Build(item, release);
-                    var index = Indexer.BuildLazyIndex(item.Evidence.Path);
-                    artifact.Index = index;
-                }
-
-                var componentName = ComponentBuilder.Get(item);
-                if (componentName is not null)
-                    ComponentBuilder.Build(item, artifact);
+                    var orphan = ArtifactBuilder.Build(detected, null);
+                    orphan.Index = Indexer.BuildLazyIndex(detected.Evidence.Path);
+                    @namespace.Artifacts.Add(artifact);
+                }             
             }
         }
     }
@@ -84,53 +126,21 @@ internal static class NamespaceBuilder
         return parts.Length > index ? (string)parts.GetValue(index) : "";
     }
 
-    static string NormalizeName(string name)
-    {
-        //name = name.Replace("Microsoft", "");
-        name = Regex.Replace(name, @"\d+(\.\d+)+", "");
-        return name.Trim();
-    }
-
     internal static List<(Namespace, List<DetectionResult>)> Build(IEnumerable<DetectionResult> dirs)
     {
-        //Dictionary<Namespace, List<DetectionResult>> res = new();
-        //Dictionary<string, Namespace> nmspces = new();
-
-        //foreach (var item in dirs)
-        //{
-        //    var key = NormilizeName(GetPartPath(item.Evidence.RelativePath, 0));
-        //    if (nmspces.ContainsKey(key))
-        //    {
-        //        res[nmspces[key]].Add(item);
-        //    }
-        //    else
-        //    {
-        //        var nmspc = new Namespace() { Id = key };
-        //        nmspces.Add(key, nmspc);
-        //        res.Add(nmspc, new() { item });
-        //    }
-        //}
-        //return res.Select(g=> (g.Key, g.Value)).ToList();
-
         return dirs
-            .GroupBy(x => NormalizeName(GetPartPath(x.Evidence.RelativePath, 0)), StringComparer.OrdinalIgnoreCase)
-            .Select(g => (new Namespace { Id = g.Key }, g.ToList()))
+            .GroupBy(x => Tokenizer.NormalizeName(GetPartPath(x.Evidence.RelativePath, 0)), StringComparer.OrdinalIgnoreCase)
+            .Select(g => (new Namespace(g.Key), g.ToList()))
             .ToList();
     }
 }
 
 internal static class ProductBuilder
 {
-    static string NormalizeName(string name)
+    internal static Product Build(ArtifactDescriptor desc, TypeEntity type, Namespace @namespace)
     {
-        name = Regex.Replace(name, @"\d+(\.\d+)+", "");
-        return name.Trim();
-    }
-
-    internal static Product Build(DetectionResult detection, Namespace @namespace)
-    {
-        var name = GetProductID(detection);
-        var prod = new Product(@namespace, name);
+        var name = desc.Product;
+        var prod = new Product(@namespace, name, type);
         prod.Fingerprint.Add(name);
 
         @namespace.Products.Add(prod);
@@ -138,81 +148,47 @@ internal static class ProductBuilder
 
         return prod;
     }
-
-    internal static string GetProductID(DetectionResult detection)
-    {
-        if (detection.EntityId == "WindowsApps")
-        {
-            var match = WindowsAppsParser.NameRegx.Match(detection.Evidence.Name);
-            if (match.Success)
-                return match.Value;
-            else
-                throw new FormatException();
-        }
-        else
-        {
-            return NormalizeName(detection.Evidence.RelativePath);
-        }
-    }
 }
 
 internal static class ReleaseBuilder
 {
-    internal static Release Build(DetectionResult detection, Product prod)
-    {
-        var (channel, vers) = Get(detection);
-        var rel = new Release(channel, vers, prod);
+    internal static Release Build(ArtifactDescriptor desc, Product prod)
+    {        
+        var rel = new Release(desc.Channel, desc.Version, prod);
 
         prod.Releases.Add(rel);
 
         return rel;
     }
-
-    internal static (string, Version) Get(DetectionResult detection)
-    {
-        var prodPath = detection.Evidence.RelativePath;
-        var vers = Version.Parse(prodPath);
-
-        string channel = "";
-        if (DetectionRules.DetectorBranch.Math(prodPath, out var matches))
-        {
-            channel = matches[0].Value;
-        }
-
-        return (channel, vers);
-    }
 }
 
 internal static class ArtifactBuilder
 {
-    internal static Artifact Build(DetectionResult detection, Release release)
+    internal static ArtifactBase Build(ArtifactDescriptor desc, Release? release)
     {
+        ArtifactBase artifact;
         var pathArtifact = Get(detection);
-        var artifact = new Artifact(release, detection.Evidence.Path, (TypeEntity)detection.Type) { 
-            //Arch = 
-        };
+        var type = TypeDetectionConverter.ToArtifact(detection.Type);
 
-        release.Artifacts.Add(artifact);
-
-        return artifact;
-    }
-
-    internal static string Get(DetectionResult detection)
-    {
-        if(detection.EntityId=="WindowsApps")
+        if (release == null)
         {
-            return detection.Evidence.Path;
+            artifact = new ProductArtifact(null, pathArtifact, type);
         }
         else
         {
-            return detection.Evidence.Path; // TODO: доработать
+            artifact = new ReleaseArtifact(release, pathArtifact, type)
+            {
+                //Arch = 
+            };
+            release.Artifacts.Add((ReleaseArtifact)artifact);
         }
+        return artifact;
     }
 }
 
 internal static class ComponentBuilder
 {
-    internal static Component Build(DetectionResult detection, Artifact artifact)
+    internal static Component Build(ArtifactDescriptor desc, ReleaseArtifact artifact)
     {
         var name = Get(detection);
         var component = new Component(artifact, name, detection.Evidence.Path, TypeEntity.Application);
@@ -222,89 +198,5 @@ internal static class ComponentBuilder
 
         return component;
     }
-
-    internal static string Get(DetectionResult detection)
-    {
-        if (detection.EntityId == "WindowsApps")
-        {
-            return detection.Evidence.Name;
-        }
-        else
-        {
-            return detection.Evidence.Name; // TODO: доработать
-        }
-    }
 }
 
-public static class Similarity
-{
-    public static double Jaccard(HashSet<string> a, HashSet<string> b)
-    {
-        int intersection = a.Intersect(b).Count();
-        int union = a.Union(b).Count();
-
-        if (union == 0)
-            return 0;
-
-        return (double)intersection / union;
-    }
-}
-
-internal static class WindowsAppsParser
-{
-    internal static Regex NameRegx = new(@"\.([^\\_]+?)(?=_\d+(?:\.\d+)+_)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    internal static Regex DomenRegx = new(@"\\([^\\]+?)\.", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    internal static Regex BranchRegx = new(@"\.([^_]+)(?=_\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    internal static Regex VersionRegx = new(@"(\d+(?:\.\d+)*)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-}
-
-internal sealed class AppParser
-{
-    InstallArtifact ParseInstallDir(string path)
-    {
-        var segments = Tokenizer.SplitPath(path);
-
-        string? vendor = null;
-        string? product = null;
-        Version? version = null;
-        string? channel = null;
-
-        for (int i = segments.Length - 1; i >= 0; i--)
-        {
-            var s = segments[i];
-
-            if (version == null && Version.TryParse(s, out var vers))
-            {
-                version = vers;
-                continue;
-            }
-
-            if (channel == null && DetectionRules.DetectorBranch.Math(s, out var matches))
-            {
-                channel = matches.Last().Value;
-                continue;
-            }
-
-            if (product == null)
-            {
-                product = s;
-                continue;
-            }
-
-            if (vendor == null)
-            {
-                vendor = s;
-                break;
-            }
-        }
-
-        return new InstallArtifact
-        {
-            Vendor = vendor,
-            Product = product,
-            Version = version,
-            Channel = channel,
-            Path = path
-        };
-    }
-}
