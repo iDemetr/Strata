@@ -73,7 +73,7 @@ internal class SystemWatcher
         Console.WriteLine($"... {DateTime.Now - start}");
         Console.WriteLine("==================== Applications ====================");
 
-        Console.WriteLine(Library.ToString());
+        //Console.WriteLine(Library.ToString());
 
         //foreach (var item in Library.Namespaces)
         //{

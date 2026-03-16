@@ -1,6 +1,8 @@
 ﻿
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -14,15 +16,67 @@ namespace ConsoleApp1.SystemWatcher.TopologyAnalyzer;
 //  Порядок правил важен: более конкретные — раньше.
 // ─────────────────────────────────────────────────────────────────────────────
 
+class CachingTokenizer
+{
+    ConcurrentDictionary<string, IReadOnlyList<PathAtom>> Cache = new();
+
+    internal void Set(string key, IReadOnlyList<PathAtom> value)
+    {
+        Cache.TryAdd(key, value);
+    }
+
+    internal bool TryGet(string key, out IReadOnlyList<PathAtom>? value)
+    {
+        return Cache.TryGetValue(key, out value);
+    }
+
+    internal void Flush()
+    {
+        Cache.Clear();
+    }
+}
+
 internal static class SegmentTokenizer
 {
+    static CachingTokenizer CachingTokenizer { get; } = new();
+
     // ── публичный вход ────────────────────────────────────────────────────────
 
-    /// <summary>Разбить один сегмент пути на атомы.</summary>
+    /// <summary>
+    /// Генератор атомов пути 
+    /// </summary>
+    /// <param name="segments"></param>
+    /// <returns></returns>
+    public static IEnumerable<PathAtom> Generate(string[] segments)
+    {
+        for (int depth = 0; depth < segments.Length; depth++)
+            foreach (var atom in Tokenize(segments[depth], depth))
+                yield return atom;
+    }
+
+    /// <summary>
+    /// Разбивает один сегмент пути на атомы.
+    /// Распознает версию, архитектуру, ветку
+    /// </summary>
+    /// <param name="segment"></param>
+    /// <param name="id"></param>
+    /// <returns></returns>
     public static IReadOnlyList<PathAtom> Tokenize(string segment, int id)
     {
+        if(CachingTokenizer.TryGet(segment, out var cache))
+        {
+            return cache;
+        }
+
+        var val = TokenizeInternal(segment, id);
+        CachingTokenizer.Set(segment, val);
+        return val;
+    }
+
+    static List<PathAtom> TokenizeInternal(string segment, int id)
+    {
         var task = segment;
-        var res = new List<PathAtom>();
+        var res = new List<PathAtom>(4);
 
         while (!string.IsNullOrWhiteSpace(task))
         {
@@ -64,13 +118,26 @@ internal static class WindowasAppTokenizer
     // Хешированный суффикс WindowsApps: "Microsoft.Edge.Stable_139.0.3405.102_neutral__8wekyb3d8bbwe"
     // Vendor.Product.Channel_Version_Arch__hash
     static readonly WindowsAppRx RxWindowsApp = new();
+    static CachingTokenizer CachingTokenizer { get; } = new();
 
     public static IReadOnlyList<PathAtom>? Tokenize(string segment, int id)
+    {
+        //if (CachingTokenizer.TryGet(segment, out var cache))
+        //{
+        //    return cache;
+        //}
+
+        var val = TokenizeInternal(segment, id);
+        //CachingTokenizer.Set(segment, val);
+        return val;
+    }
+
+    static List<PathAtom>? TokenizeInternal(string segment, int id)
     {
         var wam = RxWindowsApp.Match(segment);
         if (wam.Success)
         {
-            List<PathAtom> atoms = new();
+            List<PathAtom> atoms = new(4);
 
             var pub = WindowsAppRx.GetPublisher(wam);
             var name = WindowsAppRx.GetName(wam);
@@ -103,6 +170,7 @@ internal static class WindowasAppTokenizer
 
             return atoms;
         }
+        Debugger.Break();
         return null;
     }
 }

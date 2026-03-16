@@ -38,18 +38,12 @@ internal static class PathTopology
 
         // Собираем плоский список атомов по всем сегментам,
         // запоминая к какому сегменту относится каждый атом
-        var atoms = new List<PathAtom>();
-
-        for (int depth = 0; depth < segments.Length; depth++)
-            foreach (var atom in SegmentTokenizer.Tokenize(segments[depth], depth))
-                atoms.Add(atom);
-
-        return BuildChain([.. atoms], segments, fullPath);
+        return BuildChain(SegmentTokenizer.Generate(segments), segments, fullPath);
     }
 
     // ── основной алгоритм ─────────────────────────────────────────────────────
 
-    static List<ArtifactDescriptor> BuildChain(in PathAtom[] atoms, in string[] segments, in string fullPath)
+    static List<ArtifactDescriptor> BuildChain(in IEnumerable<PathAtom> atoms, in string[] segments, in string fullPath)
     {
         var state = new BuildingState();
         foreach (var atom in atoms)
