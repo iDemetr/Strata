@@ -120,8 +120,12 @@ namespace ConsoleApp1.SystemWatcher.Detectors
 
         internal static EntityRules DetectorBranch = new EntityRules("Branch", TypeDetection.Branch, 10, rules: [
                new RequireAnyRegex(patterns:[
-                   "branch", "stable", "demo", "preview", "insider", "alfa", "beta", "latest", "release", "dev", "test"
+                   "branch", "stable", "demo", "preview", "insider", "alfa", "beta", "lts", "latest", "release", "dev", "test"
                    ])
+            ]);
+
+        internal static EntityRules DetectorArch = new EntityRules("Arch", TypeDetection.Arch, 10, rules: [
+               new RequireAnyRegex(patterns:[ "x64", "x86", "arm64", "arm", "amd64" ])
             ]);
 
     }

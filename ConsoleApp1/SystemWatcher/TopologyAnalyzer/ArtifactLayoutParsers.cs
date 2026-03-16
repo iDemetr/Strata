@@ -1,46 +1,14 @@
 ﻿
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
-using ConsoleApp1.SystemWatcher.Detectors;
 using ConsoleApp1.SystemWatcher.Interfaces;
 
-namespace ConsoleApp1.SystemWatcher.Applications;
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  Роль дескриптора в иерархии сборки
-// ─────────────────────────────────────────────────────────────────────────────
-
-internal enum DescriptorRole
-{
-    Namespace,
-    Product,
-    Release,
-    Artifact,
-    Component
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  Плоский дескриптор — результат разбора одного пути парсером
-// ─────────────────────────────────────────────────────────────────────────────
-
-internal record ArtifactDescriptor
-{
-    public required DescriptorRole Role { get; init; }
-
-    /// <summary>Имя: для Namespace / Product / Component</summary>
-    public string? Name { get; init; }
-
-    /// <summary>Физический путь: для Artifact / Component</summary>
-    public string? Path { get; init; }
-
-    public Version? Version { get; init; }
-    public string? Channel { get; init; }
-    public Architecture? Arch { get; init; }
-}
+namespace ConsoleApp1.SystemWatcher.TopologyAnalyzer;
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Интерфейс: парсер пути → цепочка дескрипторов
@@ -84,32 +52,66 @@ internal sealed class ArtifactParserFactory
 
 internal sealed class WindowsAppsParser : IArtifactLayoutParser
 {
-    // Vendor.Product_Version_Channel__hash
-    static readonly Regex Rx = new(
-        @"^([^.]+)\.([^_]+)_(\d+(?:\.\d+)*)_([^_]*)__\S+$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-
-    public bool CanParse(DetectionResult d) => d.EntityId == "WindowsApps";
+    public bool CanParse(DetectionResult d) => d.EntityId == "WindowsStoreApp";
 
     public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult d)
     {
+        var chain = new List<ArtifactDescriptor>();
         var name = Path.GetFileName(d.Evidence.Path);
-        var m = Rx.Match(name);
+        //var segments = Tokenizer.SplitPath(d.Evidence.RelativePath);
 
-        if (!m.Success)
-            return DefaultParser.Instance.Parse(d);
+        var tokens = WindowasAppTokenizer.Tokenize(name, 0);
 
-        Version.TryParse(m.Groups[3].Value, out var version);
+        string? nsName = null;
+        string? prodName = null;
+        //string? compName = null;
 
-        return
-        [
-            new() { Role = DescriptorRole.Namespace, Name = m.Groups[1].Value },
-            new() { Role = DescriptorRole.Product,   Name = m.Groups[2].Value },
-            new() { Role = DescriptorRole.Release,
-                    Version = version,
-                    Channel = m.Groups[4].Value },
-            new() { Role = DescriptorRole.Artifact,  Path = d.Evidence.Path }
-        ];
+        Version? releaseVersion = null;
+        string? releaseChannel = null;
+        Architecture? releaseArch = null;
+        
+        // Атомы [Vendor, Product, Version, Channel] из одного сегмента
+        foreach (var atom in tokens)
+        {
+            if(atom.Kind == AtomKind.Name)
+            {
+                if (nsName is null) nsName = atom.Normal;
+                else if (prodName is null) prodName = atom.Normal;
+                //else if (compName is null) compName = atom.Normal;
+                else throw new ArgumentException();
+            }
+            else if (atom.Kind == AtomKind.Channel)
+            {
+                releaseChannel = atom.Normal;
+            }
+            else if (atom.Kind == AtomKind.Version)
+            {
+                releaseVersion = atom.Version;
+            }
+            else if (atom.Kind == AtomKind.Arch)
+            {
+                releaseArch = atom.Arch;
+            }
+        }
+
+        if (prodName is null)
+            prodName = nsName;
+
+        //if(segments.Length > 1) { Debugger.Break(); }
+
+        // ── Топология WindowsApps
+        chain.Add(ArtifactDescriptorFabric.Ns(nsName));
+        chain.Add(ArtifactDescriptorFabric.Product(prodName));
+
+        if (releaseChannel != null || releaseVersion != null)
+        {
+            chain.Add(ArtifactDescriptorFabric.Release(releaseVersion, releaseChannel));
+        }
+        else Debugger.Break();
+
+        chain.Add(ArtifactDescriptorFabric.Artifact(d.Evidence.Path, releaseArch));   
+
+        return chain;
     }
 }
 
@@ -132,10 +134,10 @@ internal sealed class ScoopParser : IArtifactLayoutParser
         var product = Tokenizer.NormalizeName(parts[1]);
         return
         [
-            new() { Role = DescriptorRole.Namespace, Name = product },
-            new() { Role = DescriptorRole.Product,   Name = product },
-            new() { Role = DescriptorRole.Release,   Version = version, Channel = string.Empty },
-            new() { Role = DescriptorRole.Artifact,  Path = d.Evidence.Path }
+            ArtifactDescriptorFabric.Ns(product),
+            ArtifactDescriptorFabric.Product(product),
+            ArtifactDescriptorFabric.Release(version, string.Empty),
+            ArtifactDescriptorFabric.Artifact(d.Evidence.Path, Architecture.X64)
         ];
     }
 }
@@ -146,7 +148,7 @@ internal sealed class ScoopParser : IArtifactLayoutParser
 
 internal sealed class DefaultParser : IArtifactLayoutParser
 {
-    public static readonly DefaultParser Instance = new();
+    public static DefaultParser Instance { get; } = new();
 
     public bool CanParse(DetectionResult d) => true;
 

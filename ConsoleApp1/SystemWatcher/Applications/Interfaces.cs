@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -48,6 +49,18 @@ public sealed class Namespace(string name)
     /// 
     /// </summary>
     public HashSet<string> Fingerprint { get; set; } = new();
+    public override string ToString()
+    {
+        return $"""
+            Namespace: {ID}
+                Alliases:       {string.Join(" | ", Alliases)}
+                Fingerprint:    {string.Join(" | ", Fingerprint)}
+                Artifacts domen: 
+            {string.Join("\n", Artifacts.Select(x=>x.ToString("\t")))}
+                Products: 
+            {string.Join("\n", Products.Select(x => x.ToString("\t")))}
+            """;
+    }
 }
 
 /// <summary>
@@ -58,7 +71,7 @@ public sealed class Namespace(string name)
 /// <param name="parent"></param>
 /// <param name="name"></param>
 /// <param name="type"></param>
-public sealed class Product(Namespace parent, string name, TypeEntity type)
+public sealed class Product(Namespace parent, string name, TypeEntity type, string key)
 {
     /// <summary>
     /// 
@@ -68,6 +81,10 @@ public sealed class Product(Namespace parent, string name, TypeEntity type)
     /// 
     /// </summary>
     public string Name = name;
+    /// <summary>
+    /// 
+    /// </summary>
+    public string Key = key;
     /// <summary>
     /// 
     /// </summary>
@@ -96,6 +113,23 @@ public sealed class Product(Namespace parent, string name, TypeEntity type)
     /// 
     /// </summary>
     public List<Release> Releases = new();
+
+    public string ToString(string tabs)
+    {
+        string ttabs = $"{tabs}\t";
+        return $"""
+            {tabs}Product: {Name}
+            {tabs}Type: {Type}
+            {tabs}Source: {Source}
+            {tabs}Size: {Size}    
+            {tabs}Alliases:       {string.Join(" | ", Alliases)}
+            {tabs}Fingerprint:    {string.Join(" | ", Fingerprint)}
+            {tabs}Registr: 
+            {ttabs}-{string.Join($"\n{ttabs}-", RegistryRoots)}
+            {tabs}Releases: 
+            {string.Join("\n", Releases.Select(x => x.ToString(ttabs)))}
+            """;
+    }
 }
 
 /// <summary>
@@ -104,8 +138,12 @@ public sealed class Product(Namespace parent, string name, TypeEntity type)
 /// <param name="channel"></param>
 /// <param name="vers"></param>
 /// <param name="parent"></param>
-public sealed class Release(string channel, Version vers, Product parent)
+public sealed class Release(string channel, Version vers, Product parent, string key)
 {
+    /// <summary>
+    /// 
+    /// </summary>
+    public string Key = key;
     /// <summary>
     /// 
     /// </summary>
@@ -126,6 +164,17 @@ public sealed class Release(string channel, Version vers, Product parent)
     /// 
     /// </summary>
     public List<ReleaseArtifact> Artifacts = new();
+
+    public string ToString(string tabs)
+    {
+        var ttabs = $"{tabs}\t";
+        return $"""
+            {tabs}Release: V: {Version} Channel: {Channel}
+            {tabs}Size: {Size}
+            {tabs}Artifacts: 
+            {string.Join("\n", Artifacts.Select(x=>x.ToString(ttabs)))}
+            """;
+    }  
 }
 
 /// <summary>
@@ -151,6 +200,16 @@ public abstract class ArtifactBase(string path, TypeArtifact type)
     /// 
     /// </summary>
     public Index Index { get; set; }
+
+    public string ToString(string tabs)
+    {
+        return $"""
+            Artifact: 
+            {tabs}Path: {Path}
+            {tabs}Type: {Type}
+            {tabs}Size: {Size}            
+            """;
+    }
 }
 
 /// <summary>
@@ -166,6 +225,14 @@ public class ProductArtifact(Product? product, string path, TypeArtifact type) :
     /// Ссыла на продукт
     /// </summary>
     public Product? Product { get; set; } = product;
+
+    public string ToString(string tabs)
+    {
+        string ttabs = $"{tabs}\t";
+        return $"""
+            {tabs}Product{base.ToString(tabs)}
+            """;
+    }
 }
 
 /// <summary>
@@ -188,6 +255,17 @@ public class ReleaseArtifact(Release parent, string path, TypeArtifact type) : A
     /// 
     /// </summary>
     public List<Component> Components = new();
+
+    public string ToString(string tabs)
+    {
+        string ttabs = $"{tabs}\t";
+        return $"""
+            {tabs}Release{base.ToString(tabs)}
+            {tabs}Arch: {Arch}
+            {tabs}Components: 
+            {string.Join("\n", Components.Select(x=>x.ToString(ttabs)))}
+            """;
+    }
 }
 
 /// <summary>
@@ -219,4 +297,14 @@ public sealed class Component(ReleaseArtifact parent, string name, string path, 
     /// 
     /// </summary>
     public int Size { get; set; } = -1;
+
+    public string ToString(string tabs)
+    {
+        return $"""
+            {tabs}Component: {Name}
+            {tabs}Path: {Path}
+            {tabs}Type: {Type}
+            {tabs}Size: {Size}
+            """;
+    }
 }

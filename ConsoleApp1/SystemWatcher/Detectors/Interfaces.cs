@@ -6,7 +6,7 @@ namespace ConsoleApp1.SystemWatcher.Interfaces;
 
 internal enum TypeDetection { 
     Repos, Application, Install, Data, UserData, Config, Updaters, Uninstaller, 
-    Binaries, Executers, Cache, Package, SDK, Logs, Salt, Temp, Unknow, Version, Branch 
+    Binaries, Executers, Cache, Package, SDK, Logs, Salt, Temp, Unknow, Version, Branch, Arch
 }
 
 internal enum ExecutionPhase

@@ -1,6 +1,6 @@
 ﻿using ConsoleApp1.SystemWatcher.Interfaces;
 
-namespace ConsoleApp1.SystemWatcher.Applications;
+namespace ConsoleApp1.SystemWatcher.Applications.Assembly;
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  TypeConversions — маппинг TypeDetection → TypeArtifact / TypeEntity
@@ -45,7 +45,9 @@ internal static class TypeConversions
         TypeDetection.SDK           => TypeEntity.SDK,
         TypeDetection.Updaters      => TypeEntity.Updater,
         TypeDetection.Uninstaller   => TypeEntity.Uninstaller,
-        _                           => TypeEntity.Component
+        TypeDetection.Application   => TypeEntity.Component,
+        TypeDetection.Install       => TypeEntity.Component,
+        _                           => TypeEntity.Unknow
     };
 }
 

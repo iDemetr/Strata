@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -8,16 +10,46 @@ namespace ConsoleApp1;
 
 internal static class Tokenizer
 {
-    static readonly Regex VersionRegex = new(@"(\d+\.\d+(\.\d+)*)", RegexOptions.Compiled);
-    static readonly Regex VersionRegex2 = new(@"(\d+(?:\.\d+)*)", RegexOptions.Compiled);
-    static readonly Regex SplitRegex = new(@"[.\-_=]+|(?<=[a-zA-Z])(?=\d)|(?<=\d)(?=[a-zA-Z])", RegexOptions.Compiled);
+    // backup @"^\d+$|(?:[-_]|(?:^|[-._\s])(?:v|ver|version|build)[-._\s]*)(\d+)\b"
+
+    /// <summary>
+    /// Сложный паттерн для захвата окружения версии(мареков)
+    /// </summary>
+    static readonly string VersionEnv = 
+        "(?:" +
+            "^"     + "|" +     // Или версия с начала строки
+            "[-._]" + "|" +     // Или разделители
+
+            // Также маркером может служить v|ver|version|build,
+            // которое может стоят посреди или в начале строки, включая разделители
+            @"(?:^|[-._\s])(?:v|ver|version|build)[-._\s]*" + 
+        ")";
+
+    /// <summary>
+    /// Опции на компиляцию и игнорирование капса
+    /// </summary>
+    static readonly RegexOptions RXOptionsCIC = RegexOptions.Compiled | RegexOptions.IgnoreCase;
+
+    /// <summary>
+    /// Детектор версии в классическом виде - 0.1.2.3.4 в произвольном месте строки
+    /// </summary>
+    static readonly Regex VersionRegex          = new(@$"{VersionEnv}*(\d+(?:[._]\d+)+\b)", RXOptionsCIC);
+    /// <summary>
+    /// Детектор мажорной версии, только если указана в конце строки
+    /// </summary>
+    static readonly Regex SingleVersionRegex    = new(@$"{VersionEnv}(\d+$)", RXOptionsCIC);
+
+    /// <summary>
+    /// 
+    /// </summary>
+    static readonly Regex SplitRegex = new(@"[.\-_=]+|(?<=\w)(?=\d)|(?<=\d)(?=\w)", RXOptionsCIC);
 
     internal static string[] Tokenize(string str)
     {
         str = StringNormalizationExtensions.Normalize(str);
         return SplitRegex.Split(str).Where(x => x.Length > 2).ToHashSet().ToArray();
     }
-    
+
     internal static string[] TokenizeSpeed(string str)
     {
         str = StringNormalizationExtensions.Normalize(str);
@@ -27,14 +59,9 @@ internal static class Tokenizer
 
     internal static string NormalizeName(string name)
     {
-            name = name.ToLower();
-
-            //name = Regex.Replace(name, @"[\d\.\-_]+", "");
-            name = Regex.Replace(name, @"\d+(\.\d+)+", "");
-            name = Regex.Replace(name, @"\d+", "");
-            name = name.Replace("-", " ").Replace("_", " ");
-
-            return name.Trim();
+        name = Regex.Replace(name, @"\d+(\.\d+)+", "");        
+        name = name.Replace("-", " ").Replace("_", " ");
+        return name.Trim();
     }
 
     internal static string[] SplitPath(string path)
@@ -42,12 +69,33 @@ internal static class Tokenizer
         return path.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
     }
 
-    internal static bool TryGetVersion(string str, out string version)
+    internal static string GetPartPath(string path, int index)
     {
-        str = StringNormalizationExtensions.Normalize(str);
-        var match = VersionRegex2.Match(str);
-        version = match.Value;
-        return match.Success;
+        var parts = SplitPath(path);
+        return parts.Length > index ? (string)parts.GetValue(index) : "";
+    }
+
+    internal static Version ToVersion(string str)
+    {        
+        return str.Contains('.') ? new Version(str) : new Version(str + ".0");
+    }
+
+    internal static bool TryGetVersion(string str, out string version, out string raw)
+    {
+        //str = StringNormalizationExtensions.Normalize(str);
+        var match = VersionRegex.Match(str);
+        if (!match.Success)
+            match = SingleVersionRegex.Match(str);
+
+        if (match.Success)
+            Debugger.Break();
+
+        raw = match.Groups[0].Value;
+        version = match.Groups[1].Success
+        ? match.Groups[1].Value
+        : match.Groups[0].Value;
+
+        return match.Success && version != "64" && version != "86";
     }
 
     internal static string? ExtractVersion(IEnumerable<string> entries)
@@ -63,7 +111,6 @@ internal static class Tokenizer
 
 }
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 //  Хелпер: GetOrAdd для Dictionary
 // ─────────────────────────────────────────────────────────────────────────────
@@ -71,8 +118,7 @@ internal static class Tokenizer
 internal static class DictionaryExtensions
 {
     public static TValue GetOrAdd<TKey, TValue>(
-        this Dictionary<TKey, TValue> dict,
-        TKey key,
+        this Dictionary<TKey, TValue> dict, TKey key,
         Func<TKey, TValue> factory) where TKey : notnull
     {
         if (!dict.TryGetValue(key, out var value))

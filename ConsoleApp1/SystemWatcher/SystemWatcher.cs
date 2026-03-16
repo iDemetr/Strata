@@ -1,4 +1,5 @@
 ﻿using System;
+
 using ConsoleApp1.SystemWatcher.Applications;
 using ConsoleApp1.SystemWatcher.Indexer;
 using ConsoleApp1.SystemWatcher.Scaners;
@@ -50,43 +51,29 @@ internal class SystemWatcher
         Config = config;
         FSScanner = new(Config);
         Indexer = new(Stats, Config);
-        AppBuilder = new(Indexer);
+        AppBuilder = new(Indexer, Library);
     }
 
     internal void Refresh()
     {
-        // 187 vs 70
-        // 198 vs 74
+        Console.WriteLine("Preparing...");
+        Console.WriteLine("======================= Scan FS ======================");
+
         // 244 vs 300 - windows apps only with executables
         // 337 vs 176 - windows apps soft search
         var detections = FSScanner.ScanSource(out var notDetected);
 
+        Console.WriteLine("================ Application assembly ================");
+
         AppBuilder.Build(detections);
 
-        //Indexer.Build(detections);
-        //var builder = new EntityGraphBuilder();
+        Console.WriteLine("==================== Applications ====================");
 
-        //foreach (var  in detections)
+        Console.WriteLine(Library.ToString());
+
+        //foreach (var item in Library.Namespaces)
         //{
-            //var graph = builder.Build(detections);
-
-            //// временный debug
-            //Console.WriteLine("==================== Applications ====================");
-            //foreach (var app in graph.OfKind(EntityKind.Application))
-            //{
-            //    Console.WriteLine(app.Name);
-            //}
-
-            //var raw = new RawAppCandidate()
-            //{
-            //    Index = dindex,
-            //    DetectionResult = detections.Find(x=>x.Path==path)
-            //};
-            //var app = AppBuilder.Build(raw);
-
-            //Library.Append(app);
-            //Console.WriteLine(dindex.Name);
-            //Console.WriteLine(string.Join(", ", dindex.ChildNames));
+        //    Console.WriteLine(item.Value.ToString());
         //}
 
         // TODO: Перед сканированием остальной истемы - нужен индекс обнаруженных приложений
