@@ -54,6 +54,7 @@ internal static class SegmentTokenizer
             res.Add(PathAtom.AsName(task, id));
             break;
         }
+        res.Reverse();
         return res;
     }
 }

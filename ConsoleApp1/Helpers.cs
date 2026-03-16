@@ -10,8 +10,6 @@ namespace ConsoleApp1;
 
 internal static class Tokenizer
 {
-    // backup @"^\d+$|(?:[-_]|(?:^|[-._\s])(?:v|ver|version|build)[-._\s]*)(\d+)\b"
-
     /// <summary>
     /// Сложный паттерн для захвата окружения версии(мареков)
     /// </summary>
@@ -76,8 +74,14 @@ internal static class Tokenizer
     }
 
     internal static Version ToVersion(string str)
-    {        
-        return str.Contains('.') ? new Version(str) : new Version(str + ".0");
+    {
+        var parts = str.Split('.');
+        if (parts.Length == 1)
+            return new Version(int.Parse(str), 0);
+        if(parts.Length > 4)
+            str = string.Join(".", parts[..4]);
+
+        return new Version(str);
     }
 
     internal static bool TryGetVersion(string str, out string version, out string raw)
@@ -87,8 +91,8 @@ internal static class Tokenizer
         if (!match.Success)
             match = SingleVersionRegex.Match(str);
 
-        if (match.Success)
-            Debugger.Break();
+        //if (match.Success)
+        //    Debugger.Break();
 
         raw = match.Groups[0].Value;
         version = match.Groups[1].Success

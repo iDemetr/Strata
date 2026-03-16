@@ -56,17 +56,21 @@ internal class SystemWatcher
 
     internal void Refresh()
     {
+        var allTime = DateTime.Now;
         Console.WriteLine("Preparing...");
         Console.WriteLine("======================= Scan FS ======================");
 
+        var start = DateTime.Now;
         // 244 vs 300 - windows apps only with executables
         // 337 vs 176 - windows apps soft search
         var detections = FSScanner.ScanSource(out var notDetected);
+        Console.WriteLine($"... {DateTime.Now - start}");
 
         Console.WriteLine("================ Application assembly ================");
 
+        start = DateTime.Now;
         AppBuilder.Build(detections);
-
+        Console.WriteLine($"... {DateTime.Now - start}");
         Console.WriteLine("==================== Applications ====================");
 
         Console.WriteLine(Library.ToString());
@@ -78,5 +82,7 @@ internal class SystemWatcher
 
         // TODO: Перед сканированием остальной истемы - нужен индекс обнаруженных приложений
         //FSScanner.ScanData();
+
+        Console.WriteLine($"All Time {DateTime.Now - allTime}");
     }
 }
