@@ -7,14 +7,15 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 using ConsoleApp1.SystemWatcher.Interfaces;
+using ConsoleApp1.SystemWatcher.TopologyAnalyzer;
 
-namespace ConsoleApp1.SystemWatcher.TopologyAnalyzer;
+namespace ConsoleApp1.SystemWatcher.Applications.Assembly;
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  Интерфейс: парсер пути → цепочка дескрипторов
 // ─────────────────────────────────────────────────────────────────────────────
 
-internal interface IArtifactLayoutParser
+internal interface IAppSignatureParser
 {
     bool CanParse(DetectionResult detection);
 
@@ -29,11 +30,11 @@ internal interface IArtifactLayoutParser
 //  Фабрика парсеров
 // ─────────────────────────────────────────────────────────────────────────────
 
-internal sealed class ArtifactParserFactory
+internal sealed class AppSignatureParsersFactory
 {
-    readonly List<IArtifactLayoutParser> Parsers = new();
+    readonly List<IAppSignatureParser> Parsers = new();
 
-    public void Register(IArtifactLayoutParser parser) => Parsers.Add(parser);
+    public void Register(IAppSignatureParser parser) => Parsers.Add(parser);
 
     public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult detection)
     {
@@ -50,7 +51,7 @@ internal sealed class ArtifactParserFactory
 //  Путь: C:\...\WindowsApps\Microsoft.MicrosoftEdge.Stable_139.0.3405.102_neutral__8wekyb3d8bbwe
 // ─────────────────────────────────────────────────────────────────────────────
 
-internal sealed class WindowsAppsParser : IArtifactLayoutParser
+internal sealed class WindowsAppsParser : IAppSignatureParser
 {
     public bool CanParse(DetectionResult d) => d.EntityId == "WindowsStoreApp";
 
@@ -120,7 +121,7 @@ internal sealed class WindowsAppsParser : IArtifactLayoutParser
 //  Путь: <scoop_root>\apps\<product>\<version>\...
 // ─────────────────────────────────────────────────────────────────────────────
 
-internal sealed class ScoopParser : IArtifactLayoutParser
+internal sealed class ScoopParser : IAppSignatureParser
 {
     public bool CanParse(DetectionResult d) => d.EntityId == "Scoop";
 
@@ -146,7 +147,7 @@ internal sealed class ScoopParser : IArtifactLayoutParser
 //  Default parser — делегирует PathTopology
 // ─────────────────────────────────────────────────────────────────────────────
 
-internal sealed class DefaultParser : IArtifactLayoutParser
+internal sealed class DefaultParser : IAppSignatureParser
 {
     public static DefaultParser Instance { get; } = new();
 

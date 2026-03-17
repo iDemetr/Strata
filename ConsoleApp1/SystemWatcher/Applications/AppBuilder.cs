@@ -1,11 +1,11 @@
 ﻿
 using System;
 using System.Diagnostics;
-using ConsoleApp1.SystemWatcher.Applications.Assembly;
-using ConsoleApp1.SystemWatcher.Detectors;
+
 using ConsoleApp1.SystemWatcher.Indexer;
 using ConsoleApp1.SystemWatcher.Interfaces;
 using ConsoleApp1.SystemWatcher.TopologyAnalyzer;
+using ConsoleApp1.SystemWatcher.Applications.Assembly;
 
 namespace ConsoleApp1.SystemWatcher.Applications;
 
@@ -18,13 +18,35 @@ namespace ConsoleApp1.SystemWatcher.Applications;
 //
 //  Состояние хранится внутри, поэтому Build() можно вызывать инкрементально.
 // ─────────────────────────────────────────────────────────────────────────────
+
+struct BuildingState(AppLibrary library)
+{
+    internal ArtifactDescriptor Desc;
+
+    internal Namespace? ns = null;
+    internal Product? product = null;
+    internal Release? release = null;
+    internal ArtifactBase? artifact = null;
+
+    internal string? nsKey = null;
+    internal string? productKey = null;
+    internal string? releaseKey = null;
+
+    internal BuildIntent intent { get; init; }
+    internal TypeArtifact artifactType { get; init; }
+    internal TypeEntity entityType { get; init; }
+    internal TypeEntity compEntityType { get; init; }
+
+    internal AppLibrary Library { get; init; } = library;
+}
+
 internal sealed class AppBuilder
 {
     // ── зависимости ───────────────────────────────────────────────────────────
 
     readonly AppIndexer _indexer;
     readonly AppLibrary _library;
-    readonly ArtifactParserFactory _parsers = new();
+    readonly AppSignatureParsersFactory _parsers = new();
 
     // ── конструктор ───────────────────────────────────────────────────────────
 
@@ -50,199 +72,170 @@ internal sealed class AppBuilder
 
     void ProcessOne(DetectionResult detection)
     {
-        var intent = DetectionIntent.Resolve(detection.Type);
-        var chain = _parsers.Parse(detection);
-
-        // Применяем маппинг TypeDetection → TypeArtifact / TypeEntity
-        var artifactType = TypeConversions.ToArtifact(detection.Type);
-        var entityType = TypeConversions.ToEntity(detection.Type);
-        var compEntityType = TypeConversions.ComponentEntity(detection.Type);
-
         // ── контекст сборки ───────────────────────────────────────────────────
-        Namespace? ns = null;
-        Product? product = null;
-        Release? release = null;
-        ArtifactBase? artifact = null;
+        var state = new BuildingState(_library)
+        {
+            intent          = DetectionIntent.Resolve(detection.Type),
+            // Применяем маппинг TypeDetection → TypeArtifact / TypeEntity
+            artifactType    = TypeConversions.ToArtifact(detection.Type),
+            entityType      = TypeConversions.ToEntity(detection.Type),
+            compEntityType  = TypeConversions.ComponentEntity(detection.Type)
+        };
 
-        string? nsKey = null;
-        string? productKey = null;
-        string? releaseKey = null;
-
+        var chain = _parsers.Parse(detection);
         foreach (var descriptor in chain)
         {
+            state.Desc = descriptor;
             switch (descriptor.Role)
             {
-                // ── Namespace ──────────────────────────────────────────────
-                case DescriptorRole.Namespace:
-                    nsKey = NamespaceBuilder.GetKey(descriptor);
-                    if(!_library.TryGetNamespace(nsKey, out ns))
-                    {
-                        ns = NamespaceBuilder.Build(descriptor, out _);
-                        _library.Append(nsKey, ns);
-                    } 
+                case DescriptorRole.Namespace: NamespaceHandler(ref state); 
                     break;
 
-                // ── Product ────────────────────────────────────────────────
-                case DescriptorRole.Product:
-                    if (ns is null)
-                        throw new Exception("Обнаружен продукт без пространства имён!");
-
-                    productKey = ProductBuilder.GetKey(descriptor, ns);
-                    if (!_library.TryGetApp(productKey, out product))
-                    {
-                        product = ProductBuilder.Build(descriptor, entityType, ns);
-                        _library.Append(productKey, product);
-                    }
+                case DescriptorRole.Product: ProductHandler(ref state); 
                     break;
 
-                // ── Release ────────────────────────────────────────────────
-                case DescriptorRole.Release:
-                    // Release строим только если DetectionIntent требует
-                    if (product is null || intent != BuildIntent.ReleaseArtifact)
-                        throw new Exception("Обнаружен продукт без пространства имён!");
-
-                    releaseKey = ReleaseBuilder.GetKey(descriptor, product);
-                    if(!_library.TryGetRelease(releaseKey, out release))
-                    {
-                        release = ReleaseBuilder.Build(descriptor, product);
-                        _library.Append(releaseKey, release);
-                    }
+                case DescriptorRole.Release: ReleaseHandler(ref state); 
                     break;
 
                 // ── Artifact ───────────────────────────────────────────────
                 case DescriptorRole.Artifact:
                     var artifactPath = descriptor.Path ?? detection.Evidence.Path;
-                    if (_library.TryGetArtifact(artifactPath, out artifact))
+                    if (_library.TryGetArtifact(artifactPath, out state.artifact))
                         break;
 
-                    if (intent == BuildIntent.ReleaseArtifact)
+                    if (state.intent == BuildIntent.ReleaseArtifact)
                     {
-                        releaseKey ??= ReleaseBuilder.GetKey(descriptor, product);
-                        if (!_library.TryGetRelease(releaseKey, out release))
-                        {
-                            release = ReleaseBuilder.Build(descriptor, product);
-                            _library.Append(releaseKey, release);
-                        }
-                        
-                        artifact = ArtifactBuilder.Build(descriptor, release, null, artifactPath, artifactType);
-                        release.Artifacts.Add(artifact as ReleaseArtifact);
+                        ReleaseArtifactHandler(ref state, artifactPath);
                     }
-                    else if (intent == BuildIntent.ProductArtifact && product is not null)
+                    else if (state.intent == BuildIntent.ProductArtifact && state.product is not null)
                     {
-                        artifact = ArtifactBuilder.Build(descriptor, null, product, artifactPath, artifactType);
-                        product.Namespace.Artifacts.Add(artifact);                        
+                        ProductArtifactHandler(ref state, artifactPath);
                     }
-                    else if (intent == BuildIntent.Orphan || product is null)
+                    else if (state.intent == BuildIntent.Orphan || state.product is null)
                     {
-                        artifact = ArtifactBuilder.Build(descriptor, null, null, artifactPath, artifactType);
-                        ns.Artifacts.Add(artifact);                        
+                        ArtifactHandler(ref state, artifactPath);
                     }
                     else
                     {
                         Debug.WriteLine($"Last Artifact:{artifactPath}");
                         Debugger.Break();
                     }
-                    
-                    artifact.Index = _indexer.BuildLazyIndex(artifactPath);
-                    _library.Append(artifactPath, artifact);
+
+                    state.artifact.Index = _indexer.BuildLazyIndex(artifactPath);
+                    _library.Append(artifactPath, state.artifact);
 
                     break;
 
                 // ── Component ──────────────────────────────────────────────
                 case DescriptorRole.Component:
-                    if (artifact is null || descriptor.Name is null)
-                        break;
-
                     var comPath = descriptor.Path ?? detection.Evidence.Path;
-                    var comp = ComponentBuilder.Build(descriptor, artifact as ReleaseArtifact, comPath, compEntityType);
-                    
+                    ComponentHandler(ref state, comPath);
                     break;
             }
         }
     }
-}
 
-
-internal static class NamespaceBuilder
-{
-    //internal static List<(Namespace, List<DetectionResult>)> Build(IEnumerable<DetectionResult> dirs)
-    //{
-    //    return dirs
-    //        .GroupBy(x => Tokenizer.NormalizeName(Tokenizer.GetPartPath(x.Evidence.RelativePath, 0)), StringComparer.OrdinalIgnoreCase)
-    //        .Select(g => (new Namespace(g.Key), g.ToList()))
-    //        .ToList();
-    //}
-
-    internal static Namespace Build(ArtifactDescriptor desc, out string key)
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="state"></param>
+    static void NamespaceHandler(ref BuildingState state)
     {
-        key = GetKey(desc);
-        return new Namespace(key);
-    }
-
-    internal static string GetKey(ArtifactDescriptor desc) => desc.Name!;
-}
-
-internal static class ProductBuilder
-{
-    internal static Product Build(ArtifactDescriptor desc, TypeEntity type, Namespace ns)
-    {
-        var key = ProductBuilder.GetKey(desc, ns);
-        var p = new Product(ns, desc.Name!, type, key);
-        p.Fingerprint.Add(desc.Name!);
-
-        ns.Products.Add(p);
-        ns.Fingerprint.Add(p.Name!);
-        return p;
-    }
-
-    internal static string GetKey(ArtifactDescriptor desc, Namespace ns) => $"{ns.ID}::{desc.Name}";
-}
-
-internal static class ReleaseBuilder
-{
-    internal static Release Build(ArtifactDescriptor desc, Product prod)
-    {
-        var key = GetKey(desc, prod);
-        var r = new Release(desc.Channel ?? string.Empty, desc.Version ?? new Version(0, 0), prod, key);
-        prod.Releases.Add(r);
-        return r;
-    }
-
-    internal static string GetKey(ArtifactDescriptor desc, Product prod) => $"{prod.Key}::{desc.Version}::{desc.Channel}";
-}
-
-internal static class ArtifactBuilder
-{
-    internal static ArtifactBase Build(ArtifactDescriptor desc, Release? release, Product? product, string path, TypeArtifact type)
-    {
-        ArtifactBase artifact;
-        if (release is not null)
+        state.nsKey = NamespaceBuilder.GetKey(state.Desc);
+        if (!state.Library.TryGetNamespace(state.nsKey, out state.ns))
         {
-            artifact = new ReleaseArtifact(release, path, type)
-            {
-                Arch = desc.Arch ?? default
-            };
+            state.ns = NamespaceBuilder.Build(state.Desc, out _);
+            state.Library.Append(state.nsKey, state.ns);
         }
-        else if (product is not null)
-        {
-            artifact = new ProductArtifact(product, path, type);
-        }
-        else {
-            artifact = new ProductArtifact(null, path, type);            
-        }        
-        return artifact;
     }
-}
 
-internal static class ComponentBuilder
-{
-    internal static Component Build(ArtifactDescriptor desc, ReleaseArtifact artifact, string path, TypeEntity type)
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="state"></param>
+    /// <exception cref="Exception"></exception>
+    static void ProductHandler(ref BuildingState state)
     {
-        var component = new Component(artifact, desc.Name, path, type);
+        if (state.ns is null)
+            throw new Exception("Обнаружен продукт без пространства имён!");
 
-        artifact.Components.Add(component);
-        artifact.Release.Product.Fingerprint.Add(desc.Name);
+        state.productKey = ProductBuilder.GetKey(state.Desc, state.ns);
+        if (!state.Library.TryGetApp(state.productKey, out state.product))
+        {
+            state.product = ProductBuilder.Build(state.Desc, state.entityType, state.ns);
+            state.Library.Append(state.productKey, state.product);
+        }
+    }
+    
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="state"></param>
+    /// <exception cref="Exception"></exception>
+    static void ReleaseHandler(ref BuildingState state)
+    {
+        // Release строим только если DetectionIntent требует
+        if (state.product is null || state.intent != BuildIntent.ReleaseArtifact)
+            throw new Exception("Обнаружен продукт без пространства имён!");
 
-        return component;
+        state.releaseKey = ReleaseBuilder.GetKey(state.Desc, state.product);
+        if (!state.Library.TryGetRelease(state.releaseKey, out state.release))
+        {
+            state.release = ReleaseBuilder.Build(state.Desc, state.product);
+            state.Library.Append(state.releaseKey, state.release);
+        }
+    }
+    
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="state"></param>
+    /// <param name="artifactPath"></param>
+    static void ReleaseArtifactHandler(ref BuildingState state, string artifactPath)
+    {
+        state.releaseKey ??= ReleaseBuilder.GetKey(state.Desc, state.product);
+        if (!state.Library.TryGetRelease(state.releaseKey, out state.release))
+        {
+            state.release = ReleaseBuilder.Build(state.Desc, state.product);
+            state.Library.Append(state.releaseKey, state.release);
+        }
+
+        state.artifact = ArtifactBuilder.Build(state.Desc, state.release, null, artifactPath, state.artifactType);
+        state.release.Artifacts.Add(state.artifact as ReleaseArtifact);
+    }
+    
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="state"></param>
+    /// <param name="artifactPath"></param>
+    static void ProductArtifactHandler(ref BuildingState state, string artifactPath)
+    {
+        state.artifact = ArtifactBuilder.Build(state.Desc, null, state.product, artifactPath, state.artifactType);
+        state.product.Namespace.Artifacts.Add(state.artifact);
+    }
+    
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="state"></param>
+    /// <param name="artifactPath"></param>
+    static void ArtifactHandler(ref BuildingState state, string artifactPath)
+    {
+        state.artifact = ArtifactBuilder.Build(state.Desc, null, null, artifactPath, state.artifactType);
+        state.ns.Artifacts.Add(state.artifact);
+    }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="state"></param>
+    /// <param name="compPath"></param>
+    static void ComponentHandler(ref BuildingState state, string compPath)
+    {
+        if (state.artifact is null || state.Desc.Name is null)
+            Debugger.Break();
+
+        var comp = ComponentBuilder.Build(state.Desc, state.artifact as ReleaseArtifact, compPath, state.compEntityType);
     }
 }

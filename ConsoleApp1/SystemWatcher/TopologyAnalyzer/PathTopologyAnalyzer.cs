@@ -1,6 +1,7 @@
 ﻿
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Xml;
 
 namespace ConsoleApp1.SystemWatcher.TopologyAnalyzer;
 
@@ -13,7 +14,7 @@ namespace ConsoleApp1.SystemWatcher.TopologyAnalyzer;
 //  Порядок цепочки всегда: Namespace → Product → Release? → Artifact → Component? → Release? → Artifact
 // ─────────────────────────────────────────────────────────────────────────────
 
-class BuildingState
+struct BuildingState
 {
     internal List<ArtifactDescriptor> chain = [];
 
@@ -24,6 +25,8 @@ class BuildingState
     internal Version? vers = null;
     internal string? channel = null;
     internal Architecture? arch = null;
+
+    public BuildingState() { }
 }
 
 internal static class PathTopology
@@ -32,7 +35,7 @@ internal static class PathTopology
     /// Разобрать RelativePath (относительно корня репозитория, например Program Files)
     /// в цепочку дескрипторов.
     /// </summary>
-    public static IReadOnlyList<ArtifactDescriptor> Analyze(in string relativePath, in string fullPath)
+    internal static IReadOnlyList<ArtifactDescriptor> Analyze(in string relativePath, in string fullPath)
     {
         var segments = Tokenizer.SplitPath(relativePath);
 
@@ -48,13 +51,13 @@ internal static class PathTopology
         var state = new BuildingState();
         foreach (var atom in atoms)
         {
-            BuildingMashine(atom, state);
+            BuildingMashine(atom, ref state);
         }
 
-        ProductChecker(state);
+        ProductChecker(ref state);
 
         if (state.compName is null)
-            ReleaseChecker(state);
+            ReleaseChecker(ref state);
 
         string artifactPath = state.compSegIdx == -1 ? fullPath : BuildPathUpTo(fullPath, segments, state.compSegIdx);
         state.chain.Add(ArtifactDescriptorFabric.Artifact(artifactPath, state.arch));
@@ -68,19 +71,19 @@ internal static class PathTopology
 
     // ── сборочная машина ──────────────────────────────────────────────────────
 
-    static void BuildingMashine(in PathAtom atom, in BuildingState state)
+    static void BuildingMashine(in PathAtom atom, ref BuildingState state)
     {
         switch (atom.Kind)
         {
-            case AtomKind.Name: NameHandler(state, atom); ReleaseChecker(state); break;
-            case AtomKind.Channel: ChannelHandler(state, atom); ProductChecker(state); break;
-            case AtomKind.Version: VersionHandler(state, atom); ProductChecker(state); break;
-            case AtomKind.Arch: ArchHandler(state, atom); break;
+            case AtomKind.Name: NameHandler(ref state, atom); ReleaseChecker(ref state); break;
+            case AtomKind.Channel: ChannelHandler(ref state, atom); ProductChecker(ref state); break;
+            case AtomKind.Version: VersionHandler(ref state, atom); ProductChecker(ref state); break;
+            case AtomKind.Arch: ArchHandler(ref state, atom); break;
             default: throw new NotImplementedException();
         }
     }
 
-    static void NameHandler(in BuildingState state, in PathAtom atom)
+    static void NameHandler(ref BuildingState state, in PathAtom atom)
     {
         if (state.nsName is null)
         {
@@ -107,22 +110,22 @@ internal static class PathTopology
         //else throw new NotImplementedException();
     }
 
-    static void ChannelHandler(in BuildingState state, in PathAtom atom)
+    static void ChannelHandler(ref BuildingState state, in PathAtom atom)
     {
         state.channel = atom.Normal;
     }
 
-    static void VersionHandler(in BuildingState state, in PathAtom atom)
+    static void VersionHandler(ref BuildingState state, in PathAtom atom)
     {
         state.vers = atom.Version;
     }
 
-    static void ArchHandler(in BuildingState state, in PathAtom atom)
+    static void ArchHandler(ref BuildingState state, in PathAtom atom)
     {
         state.arch = atom.Arch;
     }
 
-    static void ReleaseChecker(in BuildingState state)
+    static void ReleaseChecker(ref BuildingState state)
     {
         if (state.vers != null || state.channel != null)
         {
@@ -131,7 +134,7 @@ internal static class PathTopology
         }
     }
 
-    static void ProductChecker(in BuildingState state)
+    static void ProductChecker(ref BuildingState state)
     {
         if (state.prodName is null)
         {

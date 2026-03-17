@@ -19,6 +19,9 @@ internal class FileSystemScanner
     /// Фабрика сканеров приложений
     /// </summary>
     internal ScannerFactory AppScannerFactory { get; init; }
+    /// <summary>
+    /// 
+    /// </summary>
     internal DetectionEngine DetectorEngine { get; init; }
 
     /// <summary>
@@ -54,7 +57,7 @@ internal class FileSystemScanner
 
         foreach (var dir in Config.GetAppSource())
         {
-            collection.AddRange(SearchApps(dir, out var tmp));
+            collection.AddRange(DetectApps(dir, out var tmp));
             notDetected.AddRange(tmp);
         }
 
@@ -64,7 +67,7 @@ internal class FileSystemScanner
 
         foreach (var dir in gameRepos)
         {
-            collection.AddRange(SearchApps(dir, out var tmp));
+            collection.AddRange(DetectApps(dir, out var tmp));
             notDetected.AddRange(tmp);
         }
 
@@ -83,7 +86,7 @@ internal class FileSystemScanner
     /// <param name="root"></param>
     /// <param name="notDetected"></param>
     /// <returns></returns>
-    internal List<DetectionResult> SearchApps(string root, out List<string> notDetected)
+    internal List<DetectionResult> DetectApps(string root, out List<string> notDetected)
     {
         return ScanRepo(root, AppScannerFactory, DetectorEngine, out notDetected);
     }

@@ -43,7 +43,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
 
 // ---------------------------------------------------------------------------------------------------------------------------
 
-        internal static EntityRules DetectorInstallDir = new EntityRules("InstallDir", TypeDetection.Install, 50, 0.65,
+        internal static EntityRules DetectorInstallDir = new("InstallDir", TypeDetection.Install, 50, 0.65,
                 new OrRule (rules: [
                     new OptionalRule(rules: [HasLicence, HasConfig, HasInstall, HasUpdater, HasUninstall, HasBinary]),
                     new AndRule(rules: [HasBinary, HasExecution]),
@@ -52,24 +52,24 @@ namespace ConsoleApp1.SystemWatcher.Detectors
                 ])
             );
 
-        internal static EntityRules DetectorApplication = new EntityRules("Application", TypeDetection.Application, 40, rules: [
+        internal static EntityRules DetectorApplication = new("Application", TypeDetection.Application, 40, rules: [
                 //new OrRule(2, rules: [RuleJunk, HasLicence, HasConfig, HasInstall, HasUpdater, HasUninstall, HasBinary, HasLib]),
                 HasExecution
             ]);
 
-        internal static EntityRules DetectorWindowsApp = new EntityRules("WindowsStoreApp", TypeDetection.Application, 100, 1,
+        internal static EntityRules DetectorWindowsApp = new("WindowsStoreApp", TypeDetection.Application, 100, 1,
                 new RequireRegex(6, patterns: [@"AppxSignature\.", @"AppxBlockMap\."]),
                 //new RequireAnyRegex (6, patterns: [@"\.exe", "^app$", @"\.app\."]),
                 new RequireAnyRegex(5, patterns: [@"AppxManifest\.", @"AppxMetadata\."])
             );
 
-        internal static EntityRules DetectorSteamGame = new EntityRules("SteamGame", TypeDetection.Install, 90, 0.8,
+        internal static EntityRules DetectorSteamGame = new("SteamGame", TypeDetection.Install, 90, 0.8,
                 new RootPathRegex(@"steamapps\common", 2)
             //new RequireRegex(20, patterns: @"steam_api\d*\.dll"),
             //new OptionalRegex(1, patterns: [@"bin\d*", @"engine"])
             );
 
-        internal static EntityRules DetectorEGSGame = new EntityRules("EpicGame", TypeDetection.Install, 85, 0.75,
+        internal static EntityRules DetectorEGSGame = new("EpicGame", TypeDetection.Install, 85, 0.75,
                 //new RootPathRegex(@"\game\?", 1.5),
                 new RequireRegex(3, patterns: @"egstore"),
                 new OrRule(1, rules: [
@@ -78,7 +78,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
                 ])
             );
 
-        internal static EntityRules DetectorGame = new EntityRules("GenericGame", TypeDetection.Install, 80, 0.6,
+        internal static EntityRules DetectorGame = new("GenericGame", TypeDetection.Install, 80, 0.6,
                 //new RootPathRegex(@"\game\?", 1.5),
                 new OrRule(1, rules: [
                     HasBin,
@@ -98,7 +98,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
 
 // ---------------------------------------------------------------------------------------------------------------------------
 
-        internal static EntityRules DetectorExecutables = new EntityRules("Executables", TypeDetection.Executers, 10, 0.5,
+        internal static EntityRules DetectorExecutables = new("Executables", TypeDetection.Executers, 10, 0.5,
                 new OrRule(2, rules: [
                     new HasExtensionRule(".exe"),
                     new HasExtensionRule(".msi"),
@@ -106,25 +106,26 @@ namespace ConsoleApp1.SystemWatcher.Detectors
                     new HasExtensionRule(".ps1")
                 ]));
 
-        internal static EntityRules DetectorData = new EntityRules("DataDir", TypeDetection.Data, 40, 0.5,
+        internal static EntityRules DetectorData = new("DataDir", TypeDetection.Data, 40, 0.5,
                 new OrRule(rules: [
                     new RequireAnyRegex(1.5, patterns: [@"data", @"resources", @"license",]),
                     HasLocalization,
                     HasConfig
                 ]));
 
-        internal static EntityRules DetectorSDK = new EntityRules("SDK", TypeDetection.SDK, 45, 0.8,
+        internal static EntityRules DetectorSDK = new("SDK", TypeDetection.SDK, 45, 0.8,
                 new RootPathRegex(@"\sdk\?", 2),
                 new OptionalRule(2, rules: [HasBin, HasLib])
             );
 
-        internal static EntityRules DetectorBranch = new EntityRules("Branch", TypeDetection.Branch, 10, rules: [
+        internal static EntityRules DetectorBranch = new("Branch", TypeDetection.Branch, 10, rules: [
                new RequireAnyRegex(patterns:[
-                   "branch", "stable", "demo", "preview", "insider", "alfa", "beta", "lts", "latest", "release", "dev", "test"
+                   "branch", "stable", "demo", "preview", "insider", "alfa", "beta", 
+                   "lts", "latest", "release", "dev", "test"
                    ])
             ]);
 
-        internal static EntityRules DetectorArch = new EntityRules("Arch", TypeDetection.Arch, 10, rules: [
+        internal static EntityRules DetectorArch = new("Arch", TypeDetection.Arch, 10, rules: [
                new RequireAnyRegex(patterns:[ "x64", "x86", "arm64", "arm", "amd64" ])
             ]);
 
