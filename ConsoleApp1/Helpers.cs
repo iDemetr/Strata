@@ -150,6 +150,13 @@ public static class Similarity
 
 internal class Helpers
 {
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="patterns"></param>
+    /// <param name="options"></param>
+    /// <returns></returns>
+    /// <exception cref="ArgumentException"></exception>
     public static Regex BuildAnyPatternRegex(string[] patterns, RegexOptions options = RegexOptions.None)
     {
         if (patterns == null || patterns.Length == 0)
@@ -160,6 +167,13 @@ internal class Helpers
 
         return new Regex(pattern, options);
     }
+
+    /// <summary>
+    /// Предоставляет обёртку для захвата целового слова - будь до часть пути.
+    /// </summary>
+    /// <param name="target"></param>
+    /// <returns></returns>
+    public static string GetFileNamePattern(string target) => @$"(?:\\)*(.*{target}[^\\]*\b)";
 
     public static IEnumerable<DirectoryInfo> EnumerateDirectoriesSafe(DirectoryInfo dir, string filter = "*.*", SearchOption opt = SearchOption.TopDirectoryOnly)
     {

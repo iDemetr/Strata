@@ -35,9 +35,9 @@ internal static class ConflictResolver
 {
     static readonly HashSet<(TypeDetection, TypeDetection)> Compatible =
     [
-        (TypeDetection.Install, TypeDetection.Data),
-        (TypeDetection.Install, TypeDetection.Binaries),
-        (TypeDetection.Install, TypeDetection.Executers)
+        (TypeDetection.Installer, TypeDetection.Data),
+        (TypeDetection.Installer, TypeDetection.Binaries),
+        (TypeDetection.Installer, TypeDetection.Executers)
     ];
 
     public static DetectionResult? Resolve(IEnumerable<DetectionResult> results)

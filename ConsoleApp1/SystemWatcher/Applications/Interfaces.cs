@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Drawing;
+﻿
 using System.Runtime.InteropServices;
-using System.Text;
 
 using Index = ConsoleApp1.SystemWatcher.Indexer.Index;
 
@@ -21,7 +18,7 @@ public enum TypeArtifact
 /// </summary>
 public enum TypeEntity
 {
-    System, Application, Browser, SDK, Tool, Game, Unknow, Component, Uninstaller, Updater
+    System, Application, Browser, SDK, Tool, Game, Unknow, Component, Installer, Uninstaller, Updater
 }
 
 /// <summary>
@@ -49,13 +46,14 @@ public sealed class Namespace(string name)
     /// 
     /// </summary>
     public HashSet<string> Fingerprint { get; set; } = new();
+
     public override string ToString()
     {
         return $"""
             Namespace: {ID}
                 Alliases:       {string.Join(" | ", Alliases)}
                 Fingerprint:    {string.Join(" | ", Fingerprint)}
-                Artifacts domen: 
+                Artifacts: 
             {string.Join("\n", Artifacts.Select(x=>x.ToString("\t")))}
                 Products: 
             {string.Join("\n", Products.Select(x => x.ToString("\t")))}
@@ -110,6 +108,14 @@ public sealed class Product(Namespace parent, string name, TypeEntity type, stri
     /// </summary>
     public int Size { get; set; } = -1;
     /// <summary>
+    /// Общие артифакты продукта, не относящиеся к какому-либо релизу
+    /// </summary>
+    public List<ProductArtifact> Artifacts = new();
+    /// <summary>
+    /// 
+    /// </summary>
+    public List<ProductComponent> Components = new();
+    /// <summary>
     /// 
     /// </summary>
     public List<Release> Releases = new();
@@ -126,6 +132,10 @@ public sealed class Product(Namespace parent, string name, TypeEntity type, stri
             {tabs}Fingerprint:    {string.Join(" | ", Fingerprint)}
             {tabs}Registr: 
             {ttabs}-{string.Join($"\n{ttabs}-", RegistryRoots)}
+            {tabs}Artifacts: 
+            {string.Join("\n", Artifacts.Select(x => x.ToString(ttabs)))}
+            {tabs}Components: 
+            {string.Join("\n", Components.Select(x => x.ToString(ttabs)))}
             {tabs}Releases: 
             {string.Join("\n", Releases.Select(x => x.ToString(ttabs)))}
             """;
@@ -199,15 +209,20 @@ public abstract class ArtifactBase(string path, TypeArtifact type)
     /// <summary>
     /// 
     /// </summary>
+    public Architecture Arch;
+    /// <summary>
+    /// 
+    /// </summary>
     public Index Index { get; set; }
 
-    public string ToString(string tabs)
+    public virtual string ToString(string tabs)
     {
         return $"""
             Artifact: 
             {tabs}Path: {Path}
-            {tabs}Type: {Type}
-            {tabs}Size: {Size}            
+            {tabs}Type: {Type}            
+            {tabs}Arch: {Arch}
+            {tabs}Size: {Size}   
             """;
     }
 }
@@ -219,14 +234,14 @@ public abstract class ArtifactBase(string path, TypeArtifact type)
 /// <param name="product"></param>
 /// <param name="path"></param>
 /// <param name="type"></param>
-public class ProductArtifact(Product? product, string path, TypeArtifact type) :ArtifactBase(path, type)
+public sealed class ProductArtifact(Product? product, string path, TypeArtifact type) :ArtifactBase(path, type)
 {
     /// <summary>
     /// Ссыла на продукт
     /// </summary>
     public Product? Product { get; set; } = product;
 
-    public string ToString(string tabs)
+    public override string ToString(string tabs)
     {
         string ttabs = $"{tabs}\t";
         return $"""
@@ -241,7 +256,7 @@ public class ProductArtifact(Product? product, string path, TypeArtifact type) :
 /// <param name="parent"></param>
 /// <param name="path"></param>
 /// <param name="type"></param>
-public class ReleaseArtifact(Release parent, string path, TypeArtifact type) : ArtifactBase(path, type)
+public sealed class ReleaseArtifact(Release parent, string path, TypeArtifact type) : ArtifactBase(path, type)
 {
     /// <summary>
     /// 
@@ -250,18 +265,13 @@ public class ReleaseArtifact(Release parent, string path, TypeArtifact type) : A
     /// <summary>
     /// 
     /// </summary>
-    public Architecture Arch;
-    /// <summary>
-    /// 
-    /// </summary>
-    public List<Component> Components = new();
+    public List<ReleaseComponent> Components = new();
 
-    public string ToString(string tabs)
+    public override string ToString(string tabs)
     {
         string ttabs = $"{tabs}\t";
         return $"""
             {tabs}Release{base.ToString(tabs)}
-            {tabs}Arch: {Arch}
             {tabs}Components: 
             {string.Join("\n", Components.Select(x=>x.ToString(ttabs)))}
             """;
@@ -269,18 +279,13 @@ public class ReleaseArtifact(Release parent, string path, TypeArtifact type) : A
 }
 
 /// <summary>
-/// Вспомогательные программы релиза - инсталяторы, обновляторы, SDK и прочие подпрограммы
+/// Вспомогательные программы - инсталяторы, обновляторы, SDK и прочие подпрограммы
 /// </summary>
-/// <param name="parent"></param>
 /// <param name="name"></param>
 /// <param name="path"></param>
 /// <param name="type"></param>
-public sealed class Component(ReleaseArtifact parent, string name, string path, TypeEntity type)
+public abstract class ComponentBase(string name, string path, TypeEntity type)
 {
-    /// <summary>
-    /// 
-    /// </summary>
-    public ReleaseArtifact Artifact = parent;
     /// <summary>
     /// 
     /// </summary>
@@ -298,13 +303,57 @@ public sealed class Component(ReleaseArtifact parent, string name, string path, 
     /// </summary>
     public int Size { get; set; } = -1;
 
-    public string ToString(string tabs)
+    public virtual string ToString(string tabs)
     {
         return $"""
             {tabs}Component: {Name}
             {tabs}Path: {Path}
             {tabs}Type: {Type}
             {tabs}Size: {Size}
+            """;
+    }
+}
+
+/// <summary>
+/// Вспомогательные программы релиза
+/// </summary>
+/// <param name="parent"></param>
+/// <param name="name"></param>
+/// <param name="path"></param>
+/// <param name="type"></param>
+public sealed class ReleaseComponent(ReleaseArtifact parent, string name, string path, TypeEntity type) : ComponentBase(name, path, type)
+{
+    /// <summary>
+    /// 
+    /// </summary>
+    public ReleaseArtifact Artifact = parent;
+
+    public override string ToString(string tabs)
+    {
+        return $"""
+            {tabs}Release{base.ToString(tabs)}
+            """;
+    }
+}
+
+/// <summary>
+/// Вспомогательные программы продукта, не относящиеся к конкрентному релизу
+/// </summary>
+/// <param name="parent"></param>
+/// <param name="name"></param>
+/// <param name="path"></param>
+/// <param name="type"></param>
+public sealed class ProductComponent(Product parent, string name, string path, TypeEntity type) : ComponentBase(name, path, type)
+{
+    /// <summary>
+    /// 
+    /// </summary>
+    public Product Product = parent;
+
+    public override string ToString(string tabs)
+    {
+        return $"""
+            {tabs}Product{base.ToString(tabs)}
             """;
     }
 }

@@ -10,66 +10,73 @@ namespace ConsoleApp1.SystemWatcher.Detectors
 // ---------------------------------------------------------------------------------------------------------------------------
 
         internal static RuleNodeBase HasBin = new RequireAnyRegex(2,
-            patterns: [@"bin\d*?", @"win(?:32|64|-x32|-x64)"]);
+            patterns: [
+                Helpers.GetFileNamePattern(@"bin\d*"),
+                Helpers.GetFileNamePattern(@"win(?:32|64|-x32|-x64)")
+            ]);
 
         internal static RuleNodeBase HasBinary = new HasExtensionRule(".dll", minCount: 3);
 
         internal static RuleNodeBase HasLib = new RequireAnyRegex(2,
-            patterns: [@"lib", @"include"]);
+            patterns: [
+                Helpers.GetFileNamePattern("lib"), 
+                Helpers.GetFileNamePattern("include")
+            ]);
 
         internal static RuleNodeBase HasInstall = new RequireAnyRegex(2,
-            patterns: [@"setup", @"(?<!un)instal"]);
+            patterns: [
+                Helpers.GetFileNamePattern("setup"), 
+                Helpers.GetFileNamePattern("(?<!un)instal")
+            ]);
 
         internal static RuleNodeBase HasUninstall = new RequireAnyRegex(2,
-            patterns: [@"unins", @"uninstal"]);
+            patterns: [Helpers.GetFileNamePattern("unins(?:tal)")]);
 
         internal static RuleNodeBase HasUpdater = new RequireAnyRegex(2,
-            patterns: [@"update"]);
+            patterns: [Helpers.GetFileNamePattern("update")]);
 
         internal static RuleNodeBase HasExecution = new RequireAnyRegex(
             patterns: [@"\.exe", @"\.msi", @"\.bat", @"\.ps1"]);
 
         internal static RuleNodeBase HasLicence = new RequireAnyRegex(
-            patterns: ["LICENSE"]);
+            patterns: [Helpers.GetFileNamePattern("LICENSE")]);
 
         internal static RuleNodeBase RuleJunk = new RequireAnyRegex(
-            patterns: [@"log", @"report"]);
+            patterns: [
+                Helpers.GetFileNamePattern("log"), 
+                Helpers.GetFileNamePattern("report")
+            ]);
 
         internal static RuleNodeBase HasConfig = new RequireAnyRegex(
-            patterns: ["config", "settings", @"\.yaml", @"\.json", @"^(?!.*desktop\.ini).*\.ini"]);
+            patterns: [
+                Helpers.GetFileNamePattern("config"), 
+                Helpers.GetFileNamePattern("settings"),
+                Helpers.GetFileNamePattern(@"\.yaml"),
+                Helpers.GetFileNamePattern(@"\.json"),
+                Helpers.GetFileNamePattern(@"(?!^desktop\.ini).*\.ini")
+            ]);
 
         internal static RuleNodeBase HasLocalization = new RequireAnyRegex(
-            patterns: ["locals", "lang", "localization", @"^[a-z]{2}-[a-z]{2}$", @"^[a-z]{2}$"]);
+            patterns: [
+                "locals", "lang", "localization", 
+                @"^[a-z]{2}-[a-z]{2}$", @"^[a-z]{2}$"
+            ]);
 
 // ---------------------------------------------------------------------------------------------------------------------------
 
-        internal static EntityRules DetectorInstallDir = new("InstallDir", TypeDetection.Install, 50, 0.65,
-                new OrRule (rules: [
-                    new OptionalRule(rules: [HasLicence, HasConfig, HasInstall, HasUpdater, HasUninstall, HasBinary]),
-                    new AndRule(rules: [HasBinary, HasExecution]),
-                    new AndRule(rules: [HasBin, HasLib]),
-                    HasBin,
-                ])
-            );
-
-        internal static EntityRules DetectorApplication = new("Application", TypeDetection.Application, 40, rules: [
-                //new OrRule(2, rules: [RuleJunk, HasLicence, HasConfig, HasInstall, HasUpdater, HasUninstall, HasBinary, HasLib]),
-                HasExecution
-            ]);
-
         internal static EntityRules DetectorWindowsApp = new("WindowsStoreApp", TypeDetection.Application, 100, 1,
                 new RequireRegex(6, patterns: [@"AppxSignature\.", @"AppxBlockMap\."]),
-                //new RequireAnyRegex (6, patterns: [@"\.exe", "^app$", @"\.app\."]),
+                new RequireAnyRegex(6, patterns: [@"\.exe", "^app$", @"\.app\."]),
                 new RequireAnyRegex(5, patterns: [@"AppxManifest\.", @"AppxMetadata\."])
             );
 
-        internal static EntityRules DetectorSteamGame = new("SteamGame", TypeDetection.Install, 90, 0.8,
+        internal static EntityRules DetectorSteamGame = new("SteamGame", TypeDetection.Installation, 90, 0.8,
                 new RootPathRegex(@"steamapps\common", 2)
             //new RequireRegex(20, patterns: @"steam_api\d*\.dll"),
             //new OptionalRegex(1, patterns: [@"bin\d*", @"engine"])
             );
 
-        internal static EntityRules DetectorEGSGame = new("EpicGame", TypeDetection.Install, 85, 0.75,
+        internal static EntityRules DetectorEGSGame = new("EpicGame", TypeDetection.Installation, 85, 0.75,
                 //new RootPathRegex(@"\game\?", 1.5),
                 new RequireRegex(3, patterns: @"egstore"),
                 new OrRule(1, rules: [
@@ -78,7 +85,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
                 ])
             );
 
-        internal static EntityRules DetectorGame = new("GenericGame", TypeDetection.Install, 80, 0.6,
+        internal static EntityRules DetectorGame = new("GenericGame", TypeDetection.Installation, 80, 0.6,
                 //new RootPathRegex(@"\game\?", 1.5),
                 new OrRule(1, rules: [
                     HasBin,
@@ -96,27 +103,62 @@ namespace ConsoleApp1.SystemWatcher.Detectors
                 ])
             );
 
-// ---------------------------------------------------------------------------------------------------------------------------
+        internal static EntityRules DetectorInstallDir = new("InstallDir", TypeDetection.Installation, 60, 0.65,
+                new OrRule(rules: [
+                    new OptionalRule(rules: [HasLicence, HasConfig, HasInstall, HasUpdater, HasUninstall, HasBinary]),
+                    new AndRule(rules: [HasBinary, HasExecution]),
+                    new AndRule(rules: [HasBin, HasLib]),
+                    HasBin,
+                ])
+            );
 
-        internal static EntityRules DetectorExecutables = new("Executables", TypeDetection.Executers, 10, 0.5,
-                new OrRule(2, rules: [
-                    new HasExtensionRule(".exe"),
-                    new HasExtensionRule(".msi"),
-                    new HasExtensionRule(".bat"),
-                    new HasExtensionRule(".ps1")
-                ]));
+        internal static EntityRules DetectorApplication = new("Application", TypeDetection.Application, 40, rules: [
+                //new OrRule(2, rules: [RuleJunk, HasLicence, HasConfig, HasInstall, HasUpdater, HasUninstall, HasBinary, HasLib]),
+                HasExecution
+            ]);
 
-        internal static EntityRules DetectorData = new("DataDir", TypeDetection.Data, 40, 0.5,
+        // ---------------------------------------------------------------------------------------------------------------------------
+
+        internal static EntityRules DetectorUpdater = new("Updater", TypeDetection.Updaters, 55, rules: [
+                new RootRule(rules: HasUpdater),                // Содержит *update*
+                new OrRule(rules:[
+                    new NotRule(new HasExtensionRule(".*")),    // Это либо папка
+                    HasExecution                                // Либо исполняемый файл
+                ])
+            ]);
+
+        internal static EntityRules DetectorInstaller = new("Installer", TypeDetection.Installer, 55, rules: [
+                new RootRule(rules: HasInstall),
+                new OrRule(rules: [
+                    new NotRule(new HasExtensionRule(".*")),    // Это либо папка
+                    HasExecution                                // Либо исполняемый файл
+                ])
+            ]);
+
+        internal static EntityRules DetectorUninstaller = new("Uninstaller", TypeDetection.Uninstaller, 55, rules: [
+                new RootRule(rules: HasUninstall),
+                new OrRule(rules: [
+                    new NotRule(new HasExtensionRule(".*")),    // Это либо папка
+                    HasExecution                                // Либо исполняемый файл
+                ])
+            ]);
+
+        internal static EntityRules DetectorSDK = new("SDK", TypeDetection.SDK, 60, 0.8,
+                new RootPathRegex(Helpers.GetFileNamePattern("sdk.*\\$"), 2),
+                new OptionalRule(2, rules: [HasBin, HasLib])
+            );
+
+        internal static EntityRules DetectorData = new("DataDir", TypeDetection.Data, 50, 0.5,
                 new OrRule(rules: [
                     new RequireAnyRegex(1.5, patterns: [@"data", @"resources", @"license",]),
                     HasLocalization,
                     HasConfig
                 ]));
 
-        internal static EntityRules DetectorSDK = new("SDK", TypeDetection.SDK, 45, 0.8,
-                new RootPathRegex(@"\sdk\?", 2),
-                new OptionalRule(2, rules: [HasBin, HasLib])
-            );
+        internal static EntityRules DetectorExecutables = new("Executables", TypeDetection.Executers, 10, rules:
+                HasExecution);
+
+        // ---------------------------------------------------------------------------------------------------------------------------
 
         internal static EntityRules DetectorBranch = new("Branch", TypeDetection.Branch, 10, rules: [
                new RequireAnyRegex(patterns:[

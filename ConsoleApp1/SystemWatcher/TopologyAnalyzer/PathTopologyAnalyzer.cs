@@ -39,8 +39,7 @@ internal static class PathTopology
     {
         var segments = Tokenizer.SplitPath(relativePath);
 
-        // Собираем плоский список атомов по всем сегментам,
-        // запоминая к какому сегменту относится каждый атом
+        // Собираем плоский список атомов по всем сегментам, запоминая к какому сегменту относится каждый атом
         return BuildChain(SegmentTokenizer.Generate(segments), segments, fullPath);
     }
 

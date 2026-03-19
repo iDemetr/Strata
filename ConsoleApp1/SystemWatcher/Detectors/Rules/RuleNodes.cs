@@ -41,11 +41,11 @@ internal abstract class RuleNodeBase : IRuleNode
     protected abstract double EvaluateInternal(RuleContext context);
     protected abstract bool MatchInternal(string context, out List<Match> matches);
 
-    public static Regex[] Compile(IEnumerable<string> patterns)
-        => patterns.Select(p =>
-            new Regex(p, RegexOptions.IgnoreCase | RegexOptions.Compiled))
-            .ToArray();
+    public static Regex[] Compile(IEnumerable<string> patterns) => [.. patterns.Select(Compile)];
+    public static Regex Compile(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
 }
+
+// --------------------------------------------------------------------------------------------------------------------
 
 internal sealed class RequireRegex : RuleNodeBase
 {
@@ -210,6 +210,8 @@ internal sealed class HasExtensionRule : RuleNodeBase
     }
 }
 
+// --------------------------------------------------------------------------------------------------------------------
+
 internal sealed class RegexRule : RuleNodeBase
 {
     private readonly Regex Regex;
@@ -217,7 +219,7 @@ internal sealed class RegexRule : RuleNodeBase
     public RegexRule(string pattern, double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow)
         : base(weight, minPhase)
     {
-        Regex = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        Regex = Compile(pattern);
     }
 
     protected override double EvaluateInternal(RuleContext context)
@@ -241,10 +243,10 @@ internal sealed class RegexRule : RuleNodeBase
 
 internal sealed class AndRule : RuleNodeBase
 {
-    private readonly RuleNodeBase[] Rules;
+    private readonly IRuleNode[] Rules;
 
     public AndRule(double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow,
-        params RuleNodeBase[] rules)
+        params IRuleNode[] rules)
         : base(weight, minPhase)
     {
         Rules = rules;
@@ -252,17 +254,24 @@ internal sealed class AndRule : RuleNodeBase
 
     protected override double EvaluateInternal(RuleContext context)
     {
-        double total = 0;
-        foreach (var r in Rules)
+        if (Rules.Length == 0)
+            return 0;
+
+        double raw = 0, max = 0;
+
+        foreach (var rule in Rules)
         {
-            var score = r.Evaluate(context);
-            if (score == 0)
-                return 0;
+            if (context.Phase < rule.MinPhase)
+                continue;
 
-            total += score;
+            var score = rule.Evaluate(context);
+            if (context.Phase == ExecutionPhase.Shallow && score == 0)
+                return 0; // агрессивный early stop
+
+            max += rule.Weight;
+            raw += score;
         }
-
-        return Rules.Length > 0 ? Math.Min(1, total / Rules.Length) : 0;
+        return raw / max;
     }
 
     protected override bool MatchInternal(string context, out List<Match> matches)
@@ -278,7 +287,7 @@ internal sealed class AndRule : RuleNodeBase
                 return false;
         }
 
-        return false;
+        return Rules.Length != 0;
     }
 }
 
@@ -381,3 +390,46 @@ internal sealed class OptionalRule : RuleNodeBase
         return matches.Count > 0;
     }
 }
+
+internal sealed class RootRule : RuleNodeBase
+{
+    readonly RuleNodeBase[] Rules;
+
+    public RootRule(double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow,
+        params RuleNodeBase[] rules)
+        : base(weight, minPhase)
+    {
+        Rules = rules;
+    }
+
+    protected override double EvaluateInternal(RuleContext context)
+    {
+        IEnumerable<Match>? matched = null;
+        foreach (var r in Rules)
+        {
+            if(r.Match(context.Evidence.Path, out var matches))
+            {
+                matched = matched?.Union(matches) ?? matches;
+            }            
+        }
+
+        return matched is not null && matched.Any() ? 1 : 0;
+    }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        foreach (var item in Rules)
+        {
+            if (item.Match(context, out var math))
+            {
+                matches.AddRange(math);
+            }
+        }
+
+        return matches.Count > 0;
+    }
+
+} 
+
+// --------------------------------------------------------------------------------------------------------------------

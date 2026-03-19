@@ -19,10 +19,20 @@ internal class FileSystemScanner
     /// Фабрика сканеров приложений
     /// </summary>
     internal ScannerFactory AppScannerFactory { get; init; }
+
+    /// <summary>
+    /// Фабрика сканеров
+    /// </summary>
+    internal ScannerFactory ScannerFactory { get; init; }
+
     /// <summary>
     /// 
     /// </summary>
-    internal DetectionEngine DetectorEngine { get; init; }
+    internal DetectionEngine AppDetectorEngine { get; init; }
+    /// <summary>
+    /// 
+    /// </summary>
+    internal DetectionEngine DataDetectorEngine { get; init; }
 
     /// <summary>
     /// 
@@ -33,16 +43,31 @@ internal class FileSystemScanner
         Config = conf;
 
         AppScannerFactory = new();
-        AppScannerFactory.SetScanner(new WindowsAppsScanner());
-        AppScannerFactory.SetScanner(new SourceScanner());
+        AppScannerFactory.SetScanner(WindowsAppsScanner.Instance);
+        AppScannerFactory.SetScanner(SourceScanner.Instance);
 
-        DetectorEngine = new DetectionEngine();
-        DetectorEngine.Register(DetectionRules.DetectorWindowsApp);
-        DetectorEngine.Register(DetectionRules.DetectorSteamGame);
-        DetectorEngine.Register(DetectionRules.DetectorEGSGame);
-        DetectorEngine.Register(DetectionRules.DetectorGame);
-        DetectorEngine.Register(DetectionRules.DetectorInstallDir);
-        DetectorEngine.Register(DetectionRules.DetectorApplication);
+        ScannerFactory = new();
+        ScannerFactory.SetScanner(SourceScanner.Instance);
+
+        AppDetectorEngine = new();
+        AppDetectorEngine.Register(DetectionRules.DetectorWindowsApp);
+        AppDetectorEngine.Register(DetectionRules.DetectorSteamGame);
+        AppDetectorEngine.Register(DetectionRules.DetectorEGSGame);
+        AppDetectorEngine.Register(DetectionRules.DetectorGame);
+        AppDetectorEngine.Register(DetectionRules.DetectorInstallDir);
+        AppDetectorEngine.Register(DetectionRules.DetectorSDK);
+        AppDetectorEngine.Register(DetectionRules.DetectorInstaller);
+        AppDetectorEngine.Register(DetectionRules.DetectorUpdater);
+        AppDetectorEngine.Register(DetectionRules.DetectorUninstaller);
+        AppDetectorEngine.Register(DetectionRules.DetectorApplication);
+
+        DataDetectorEngine = new();
+        DataDetectorEngine.Register(DetectionRules.DetectorUpdater);
+        DataDetectorEngine.Register(DetectionRules.DetectorInstaller);
+        DataDetectorEngine.Register(DetectionRules.DetectorUninstaller);
+        DataDetectorEngine.Register(DetectionRules.DetectorSDK);
+        DataDetectorEngine.Register(DetectionRules.DetectorData);
+        DataDetectorEngine.Register(DetectionRules.DetectorExecutables);
     }
 
     /// <summary>
@@ -50,32 +75,24 @@ internal class FileSystemScanner
     /// </summary>
     /// <param name="notDetected"></param>
     /// <returns></returns>
-    internal List<DetectionResult> ScanSource(out List<string> notDetected)
+    internal List<DetectionResult> ScanSource(IEnumerable<string> repos, out List<string> notDetected)
     {
-        notDetected = new List<string>();
+        notDetected = [];
         var collection = new List<DetectionResult>();
 
-        foreach (var dir in Config.GetAppSource())
+        foreach (var dir in repos)
         {
             collection.AddRange(DetectApps(dir, out var tmp));
             notDetected.AddRange(tmp);
         }
 
-        var gameRepos = Config.GetGamesSource();
-        if (gameRepos is null)
-            return collection;
-
-        foreach (var dir in gameRepos)
-        {
-            collection.AddRange(DetectApps(dir, out var tmp));
-            notDetected.AddRange(tmp);
-        }
-
+#if DEBUG
         Console.WriteLine("============================================================= Not detected");
         Console.WriteLine(string.Join("\n", notDetected));
         Console.WriteLine("============================================================= Candidates");
         Console.WriteLine(string.Join("\n", collection.Select(x => x.Evidence.Path)));
         Console.WriteLine("=============================================================");
+#endif
 
         return collection;
     }
@@ -88,7 +105,18 @@ internal class FileSystemScanner
     /// <returns></returns>
     internal List<DetectionResult> DetectApps(string root, out List<string> notDetected)
     {
-        return ScanRepo(root, AppScannerFactory, DetectorEngine, out notDetected);
+        return ScanRepo(root, AppScannerFactory, AppDetectorEngine, out notDetected);
+    }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="root"></param>
+    /// <param name="notDetected"></param>
+    /// <returns></returns>
+    internal List<DetectionResult> DetectData(string root, out List<string> notDetected)
+    {
+        return ScanRepo(root, ScannerFactory, DataDetectorEngine, out notDetected);
     }
 
     /// <summary>

@@ -1,7 +1,9 @@
-﻿using ConsoleApp1.SystemWatcher.TopologyAnalyzer;
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Text;
+
+using ConsoleApp1.SystemWatcher.TopologyAnalyzer;
 
 namespace ConsoleApp1.SystemWatcher.Applications.Assembly;
 
@@ -28,7 +30,7 @@ internal static class ProductBuilder
 {
     internal static Product Build(ArtifactDescriptor desc, TypeEntity type, Namespace ns)
     {
-        var key = ProductBuilder.GetKey(desc, ns);
+        var key = GetKey(desc, ns);
         var p = new Product(ns, desc.Name!, type, key);
         p.Fingerprint.Add(desc.Name!);
 
@@ -79,12 +81,23 @@ internal static class ArtifactBuilder
 
 internal static class ComponentBuilder
 {
-    internal static Component Build(ArtifactDescriptor desc, ReleaseArtifact artifact, string path, TypeEntity type)
+    internal static ReleaseComponent BuildReleaseComp(ArtifactDescriptor desc, ReleaseArtifact artifact, string path, TypeEntity type)
     {
-        var component = new Component(artifact, desc.Name, path, type);
+        var component = new ReleaseComponent(artifact, desc.Name, path, type);
 
         artifact.Components.Add(component);
         artifact.Release.Product.Fingerprint.Add(desc.Name);
+
+        return component;
+    }
+
+    internal static ProductComponent BuildProductComp(ArtifactDescriptor desc, Product product, string path, TypeEntity type)
+    {
+        var name = Path.GetFileName(path);
+        var component = new ProductComponent(product, name, path, type);
+
+        product.Components.Add(component);
+        product.Fingerprint.Add(name);
 
         return component;
     }

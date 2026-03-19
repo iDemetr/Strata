@@ -32,6 +32,11 @@ internal class SystemWatcher
     internal AppIndexer Indexer { get; }
 
     /// <summary>
+    /// Отвечает за подготовительный этап - сканирование системы с целью поиска репозиторев приложений.
+    /// </summary>
+    internal SourceAggregation SourceAggregation { get; }
+
+    /// <summary>
     /// Необходим для чтения файловой системы
     /// Может сканировать источники, репозитории и различные директории.
     /// </summary>
@@ -52,18 +57,23 @@ internal class SystemWatcher
         FSScanner = new(Config);
         Indexer = new(Stats, Config);
         AppBuilder = new(Indexer, Library);
+        SourceAggregation = new(Config);
     }
 
     internal void Refresh()
     {
         var allTime = DateTime.Now;
         Console.WriteLine("Preparing...");
+        
+        var sources = SourceAggregation.GetSources();
+
         Console.WriteLine("======================= Scan FS ======================");
 
         var start = DateTime.Now;
         // 244 vs 300 - windows apps only with executables
         // 337 vs 176 - windows apps soft search
-        var detections = FSScanner.ScanSource(out var notDetected);
+        // 246 vs 277 - windows apps only with executables and advanced detectors
+        var detections = FSScanner.ScanSource(sources, out var notDetected);
         Console.WriteLine($"... {DateTime.Now - start}");
 
         Console.WriteLine("================ Application assembly ================");
@@ -71,14 +81,6 @@ internal class SystemWatcher
         start = DateTime.Now;
         AppBuilder.Build(detections);
         Console.WriteLine($"... {DateTime.Now - start}");
-        Console.WriteLine("==================== Applications ====================");
-
-        //Console.WriteLine(Library.ToString());
-
-        //foreach (var item in Library.Namespaces)
-        //{
-        //    Console.WriteLine(item.Value.ToString());
-        //}
 
         // TODO: Перед сканированием остальной истемы - нужен индекс обнаруженных приложений
         //FSScanner.ScanData();

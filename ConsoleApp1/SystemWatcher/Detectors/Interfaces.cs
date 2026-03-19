@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace ConsoleApp1.SystemWatcher.Interfaces;
 
 internal enum TypeDetection { 
-    Repos, Application, Install, Data, UserData, Config, Updaters, Uninstaller, 
+    Repos, Application, Installation, Data, UserData, Config, Updaters, Installer, Uninstaller, 
     Binaries, Executers, Cache, Package, SDK, Logs, Salt, Temp, Unknow, Version, Branch, Arch
 }
 
@@ -50,7 +50,4 @@ internal sealed class DetectionResult
 
     /// <summary>Нормализованный score 0..1</summary>
     public required double Score { get; init; }
-
-    /// <summary>Абсолютный вес до нормализации</summary>
-    public required double RawScore { get; init; }
 }

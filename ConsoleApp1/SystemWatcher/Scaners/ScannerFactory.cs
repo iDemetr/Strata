@@ -37,6 +37,8 @@ internal class ScannerFactory
 /// </summary>
 internal class WindowsAppsScanner : ScannerBase
 {
+    public static WindowsAppsScanner Instance { get; } = new();
+
     internal WindowsAppsScanner() : base("WindowsApps") { }
 
     internal override bool Can_Handle(string path)
@@ -64,6 +66,8 @@ internal class WindowsAppsScanner : ScannerBase
 
 internal class SourceScanner : ScannerBase
 {
+    public static SourceScanner Instance { get; } = new();
+
     string[] Blacklist;
 
     internal SourceScanner() : base("\\")
