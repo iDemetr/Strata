@@ -7,20 +7,19 @@ namespace ConsoleApp1.SystemWatcher.Detectors.Rules;
 
 internal sealed class EntityRules
 {
-    public string Id { get; }
-    public TypeDetection Type { get; }
-    public int Priority { get; }
-    public double Threshold { get; }
+    public string Id            { get; init; }
+    public TypeDetection Type   { get; init; }
+    public int Priority         { get; init; }
+    public double Threshold     { get; init; } = 0.6;
 
     readonly AndRule Rules;
 
-    public EntityRules(string id, TypeDetection type, int priority, double threshold = 0.6, params IRuleNode[] rules)
+    public EntityRules(string id, TypeDetection type, int priority, params IRuleNode[] rules)
     {
         Id = id;
         Type = type;
-        Threshold = threshold;
         Priority = priority;
-        Rules = new(rules: rules);
+        Rules = new(rules);
     }
 
     //public EntityRules Register(IRuleNode rule)
@@ -46,4 +45,17 @@ internal sealed class EntityRules
     }
 
     public bool Match(string value, out List<Match> mathes) => Rules.Match(value, out mathes);
+}
+
+class EntityRulesPriorityComparer(bool reverse = false) : IComparer<EntityRules>
+{
+    readonly bool Reverse = reverse;
+
+    public int Compare(EntityRules? x, EntityRules? y)
+    {
+        if (x is null || y is null)
+            throw new ArgumentException($"Некорректное значение одного из параметров: {x}, {y}");
+        
+        return x.Priority.CompareTo(y.Priority) * (Reverse ? -1 : 1);
+    }
 }

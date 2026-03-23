@@ -1,7 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.ComponentModel.DataAnnotations;
-using System.Text;
+﻿
+using System.Runtime.InteropServices;
 
 using ConsoleApp1.SystemWatcher.TopologyAnalyzer;
 
@@ -57,43 +55,51 @@ internal static class ReleaseBuilder
 
 internal static class ArtifactBuilder
 {
-    internal static ArtifactBase Build(ArtifactDescriptor desc, Release? release, Product? product, string path, TypeArtifact type)
+    internal static ArtifactBase BuildRelease(Release release, string path, TypeArtifact type, Architecture arch)
     {
-        ArtifactBase artifact;
-        if (release is not null)
+        var artifact = new ReleaseArtifact(release, path, type)
         {
-            artifact = new ReleaseArtifact(release, path, type)
-            {
-                Arch = desc.Arch ?? default
-            };
-        }
-        else if (product is not null)
+            Arch = arch
+        };
+        release.Artifacts.Add(artifact);
+        return artifact;
+    }
+
+    internal static ArtifactBase BuildProduct(Product product, string path, TypeArtifact type, Architecture arch)
+    {
+        var artifact = new ProductArtifact(product, path, type)
         {
-            artifact = new ProductArtifact(product, path, type);
-        }
-        else
+            Arch = arch
+        };
+        product.Artifacts.Add(artifact);
+        return artifact;
+    }
+
+    internal static ArtifactBase BuildOrphan(Namespace ns, string path, TypeArtifact type, Architecture arch)
+    {
+        var artifact = new NSArtifact(ns, path, type)
         {
-            artifact = new ProductArtifact(null, path, type);
-        }
+            Arch = arch
+        };
+        ns.Artifacts.Add(artifact);
         return artifact;
     }
 }
 
 internal static class ComponentBuilder
 {
-    internal static ReleaseComponent BuildReleaseComp(ArtifactDescriptor desc, ReleaseArtifact artifact, string path, TypeEntity type)
+    internal static ReleaseComponent BuildReleaseComp(ReleaseArtifact artifact, string name, string path, TypeEntity type)
     {
-        var component = new ReleaseComponent(artifact, desc.Name, path, type);
+        var component = new ReleaseComponent(artifact, name, path, type);
 
         artifact.Components.Add(component);
-        artifact.Release.Product.Fingerprint.Add(desc.Name);
+        artifact.Release.Product.Fingerprint.Add(name);
 
         return component;
     }
 
-    internal static ProductComponent BuildProductComp(ArtifactDescriptor desc, Product product, string path, TypeEntity type)
+    internal static ProductComponent BuildProductComp(Product product, string name, string path, TypeEntity type)
     {
-        var name = Path.GetFileName(path);
         var component = new ProductComponent(product, name, path, type);
 
         product.Components.Add(component);

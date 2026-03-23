@@ -1,7 +1,6 @@
 ﻿
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Xml;
 
 namespace ConsoleApp1.SystemWatcher.TopologyAnalyzer;
 
@@ -14,7 +13,7 @@ namespace ConsoleApp1.SystemWatcher.TopologyAnalyzer;
 //  Порядок цепочки всегда: Namespace → Product → Release? → Artifact → Component? → Release? → Artifact
 // ─────────────────────────────────────────────────────────────────────────────
 
-struct BuildingState
+class PathBuildingState
 {
     internal List<ArtifactDescriptor> chain = [];
 
@@ -26,7 +25,7 @@ struct BuildingState
     internal string? channel = null;
     internal Architecture? arch = null;
 
-    public BuildingState() { }
+    public PathBuildingState() { }
 }
 
 internal static class PathTopology
@@ -47,16 +46,16 @@ internal static class PathTopology
 
     static List<ArtifactDescriptor> BuildChain(in IEnumerable<PathAtom> atoms, in string[] segments, in string fullPath)
     {
-        var state = new BuildingState();
+        var state = new PathBuildingState();
         foreach (var atom in atoms)
         {
-            BuildingMashine(atom, ref state);
+            BuildingMachine(atom, state);
         }
 
-        ProductChecker(ref state);
+        ProductChecker(state);
 
         if (state.compName is null)
-            ReleaseChecker(ref state);
+            ReleaseChecker(state);
 
         string artifactPath = state.compSegIdx == -1 ? fullPath : BuildPathUpTo(fullPath, segments, state.compSegIdx);
         state.chain.Add(ArtifactDescriptorFabric.Artifact(artifactPath, state.arch));
@@ -70,19 +69,21 @@ internal static class PathTopology
 
     // ── сборочная машина ──────────────────────────────────────────────────────
 
-    static void BuildingMashine(in PathAtom atom, ref BuildingState state)
+    static void BuildingMachine(in PathAtom atom, PathBuildingState state)
     {
         switch (atom.Kind)
         {
-            case AtomKind.Name: NameHandler(ref state, atom); ReleaseChecker(ref state); break;
-            case AtomKind.Channel: ChannelHandler(ref state, atom); ProductChecker(ref state); break;
-            case AtomKind.Version: VersionHandler(ref state, atom); ProductChecker(ref state); break;
-            case AtomKind.Arch: ArchHandler(ref state, atom); break;
+            case AtomKind.Name: NameHandler(state, atom); ReleaseChecker(state); break;
+            case AtomKind.Channel: ChannelHandler(state, atom); ProductChecker(state); break;
+            case AtomKind.Version: VersionHandler(state, atom); ProductChecker(state); break;
+            case AtomKind.Arch: ArchHandler(state, atom); break;
             default: throw new NotImplementedException();
         }
     }
 
-    static void NameHandler(ref BuildingState state, in PathAtom atom)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    static void NameHandler(PathBuildingState state, in PathAtom atom)
     {
         if (state.nsName is null)
         {
@@ -109,22 +110,22 @@ internal static class PathTopology
         //else throw new NotImplementedException();
     }
 
-    static void ChannelHandler(ref BuildingState state, in PathAtom atom)
+    static void ChannelHandler(PathBuildingState state, in PathAtom atom)
     {
         state.channel = atom.Normal;
     }
 
-    static void VersionHandler(ref BuildingState state, in PathAtom atom)
+    static void VersionHandler(PathBuildingState state, in PathAtom atom)
     {
         state.vers = atom.Version;
     }
 
-    static void ArchHandler(ref BuildingState state, in PathAtom atom)
+    static void ArchHandler(PathBuildingState state, in PathAtom atom)
     {
         state.arch = atom.Arch;
     }
 
-    static void ReleaseChecker(ref BuildingState state)
+    static void ReleaseChecker(PathBuildingState state)
     {
         if (state.vers != null || state.channel != null)
         {
@@ -133,7 +134,7 @@ internal static class PathTopology
         }
     }
 
-    static void ProductChecker(ref BuildingState state)
+    static void ProductChecker(PathBuildingState state)
     {
         if (state.prodName is null)
         {

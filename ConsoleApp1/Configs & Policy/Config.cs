@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace ConsoleApp1
@@ -77,6 +78,11 @@ namespace ConsoleApp1
             return DefaultPath[ESourceType.AppData].
                 Union(UsersPath.GetValueOrDefault(ESourceType.AppData)??Enumerable.Empty<string>()).
                 ToList();
+        }
+
+        internal static Architecture GetArchitecture()
+        {
+            return Architecture.X64;
         }
     }
 }

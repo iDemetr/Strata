@@ -16,8 +16,8 @@ internal interface IRuleNode
 
 internal abstract class RuleNodeBase : IRuleNode
 {
-    public double Weight { get; }
-    public ExecutionPhase MinPhase { get; }
+    public double Weight { get; init; }
+    public ExecutionPhase MinPhase { get; init; }
 
     protected RuleNodeBase(double weight, ExecutionPhase minPhase)
     {
@@ -51,9 +51,7 @@ internal sealed class RequireRegex : RuleNodeBase
 {
     readonly Regex[] Patterns;
 
-    public RequireRegex(double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow,
-        params string[] patterns)
-        : base(weight, minPhase)
+    public RequireRegex(params string[] patterns) : base(1, ExecutionPhase.Shallow)
     {
         Patterns = Compile(patterns);
     }
@@ -88,9 +86,7 @@ internal sealed class RequireAnyRegex : RuleNodeBase
 {
     readonly Regex[] Patterns;
 
-    public RequireAnyRegex(double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow,
-        params string[] patterns)
-        : base(weight, minPhase)
+    public RequireAnyRegex(params string[] patterns) : base(1.0, ExecutionPhase.Shallow)
     {
         Patterns = Compile(patterns);
     }
@@ -120,9 +116,7 @@ internal sealed class OptionalRegex : RuleNodeBase
 {
     readonly Regex[] Patterns;
 
-    public OptionalRegex(double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow,
-        params string[] patterns)
-        : base(weight, minPhase)
+    public OptionalRegex(params string[] patterns) : base(1, ExecutionPhase.Shallow)
     {
         Patterns = Compile(patterns);
     }
@@ -155,8 +149,7 @@ internal sealed class RootPathRegex : RuleNodeBase
 {
     readonly Regex Regex;
 
-    public RootPathRegex(string pattern, double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow)
-        : base(weight, minPhase)
+    public RootPathRegex(string pattern) : base(1, ExecutionPhase.Shallow)
     {
         Regex = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
     }
@@ -184,8 +177,7 @@ internal sealed class HasExtensionRule : RuleNodeBase
     private readonly string Ext;
     private readonly int MinCount;
 
-    public HasExtensionRule(string ext, int minCount = 1, double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow)
-        : base(weight, minPhase)
+    public HasExtensionRule(string ext, int minCount = 1) : base(1, ExecutionPhase.Shallow)
     {
         Ext = ext.ToLowerInvariant();
         MinCount = minCount;
@@ -216,8 +208,7 @@ internal sealed class RegexRule : RuleNodeBase
 {
     private readonly Regex Regex;
 
-    public RegexRule(string pattern, double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow)
-        : base(weight, minPhase)
+    public RegexRule(string pattern) : base(1, ExecutionPhase.Shallow)
     {
         Regex = Compile(pattern);
     }
@@ -245,9 +236,7 @@ internal sealed class AndRule : RuleNodeBase
 {
     private readonly IRuleNode[] Rules;
 
-    public AndRule(double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow,
-        params IRuleNode[] rules)
-        : base(weight, minPhase)
+    public AndRule(params IRuleNode[] rules) : base(1, ExecutionPhase.Shallow)
     {
         Rules = rules;
     }
@@ -295,9 +284,7 @@ internal sealed class OrRule : RuleNodeBase
 {
     private readonly RuleNodeBase[] Rules;
 
-    public OrRule(double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow,
-        params RuleNodeBase[] rules)
-        : base(weight, minPhase)
+    public OrRule( params RuleNodeBase[] rules) : base(1, ExecutionPhase.Shallow)
     {
         Rules = rules;
     }
@@ -338,8 +325,7 @@ internal sealed class NotRule : RuleNodeBase
 {
     private readonly RuleNodeBase Inner;
 
-    public NotRule(RuleNodeBase inner, double weight = 1.0)
-        : base(weight, ExecutionPhase.Shallow)
+    public NotRule(RuleNodeBase inner) : base(1, ExecutionPhase.Shallow)
     {
         Inner = inner;
     }
@@ -360,9 +346,7 @@ internal sealed class OptionalRule : RuleNodeBase
 {
     readonly RuleNodeBase[] Rules;
 
-    public OptionalRule(double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow,
-        params RuleNodeBase[] rules)
-        : base(weight, minPhase)
+    public OptionalRule(params RuleNodeBase[] rules) : base(1, ExecutionPhase.Shallow)
     {
         Rules = rules;
     }
@@ -395,9 +379,7 @@ internal sealed class RootRule : RuleNodeBase
 {
     readonly RuleNodeBase[] Rules;
 
-    public RootRule(double weight = 1.0, ExecutionPhase minPhase = ExecutionPhase.Shallow,
-        params RuleNodeBase[] rules)
-        : base(weight, minPhase)
+    public RootRule(params RuleNodeBase[] rules) : base(1, ExecutionPhase.Shallow)
     {
         Rules = rules;
     }

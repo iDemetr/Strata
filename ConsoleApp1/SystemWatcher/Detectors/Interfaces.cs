@@ -26,9 +26,11 @@ internal sealed class DirectoryEvidence
 
     public DirectoryEvidence(string path, string root, IEnumerable<string> entries)
     {
-        Path = path;
         Name = System.IO.Path.GetFileName(path) ?? "";
         Entries = entries.ToList();
+
+        Path = path;
+        Root = root;
         RelativePath = System.IO.Path.GetRelativePath(root, path);
     }
 }
@@ -37,8 +39,6 @@ internal sealed class RuleContext
 {
     public required DirectoryEvidence Evidence { get; init; }
     public required ExecutionPhase Phase { get; init; }
-
-    //internal Dictionary<string, object> Cache { get; } = new();
 }
 
 internal sealed class DetectionResult

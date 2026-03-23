@@ -1,6 +1,6 @@
 ﻿
-using ConsoleApp1.SystemWatcher.Detectors.Rules;
 using ConsoleApp1.SystemWatcher.Interfaces;
+using ConsoleApp1.SystemWatcher.Detectors.Rules;
 
 namespace ConsoleApp1.SystemWatcher.Detectors;
 
@@ -8,7 +8,10 @@ internal sealed class DetectionEngine
 {
     readonly List<EntityRules> EntityDetectors = new();
 
-    public void Register(EntityRules set) => EntityDetectors.Add(set);
+    public void Register(EntityRules set) {
+        EntityDetectors.Add(set);
+        EntityDetectors.Sort(new EntityRulesPriorityComparer(reverse:true));
+    }
 
     public DetectionResult? Evaluate(DirectoryEvidence evidence, ExecutionPhase phase)
     {
@@ -19,12 +22,19 @@ internal sealed class DetectionEngine
         };
 
         var results = new List<DetectionResult>();
+        var lastPriopity = -1;
 
         foreach (var set in EntityDetectors)
         {
+            // Остановка детекции, если сработал наиболее преоритетный детектор
+            if (lastPriopity < set.Priority && results.Count > 0)
+                break;
+            
             var r = set.Evaluate(context);
             if (r != null)
                 results.Add(r);
+
+            lastPriopity = set.Priority;
         }
 
         return ConflictResolver.Resolve(results);

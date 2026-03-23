@@ -17,13 +17,13 @@ namespace ConsoleApp1.SystemWatcher.Applications.Assembly;
 
 internal interface IAppSignatureParser
 {
-    bool CanParse(DetectionResult detection);
+    bool CanParse(DirectoryEvidence dir);
 
     /// <summary>
     /// Возвращает упорядоченную цепочку дескрипторов:
     /// Namespace → Product → (Release →) Artifact → (Component →)
     /// </summary>
-    IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult detection);
+    IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -36,13 +36,13 @@ internal sealed class AppSignatureParsersFactory
 
     public void Register(IAppSignatureParser parser) => Parsers.Add(parser);
 
-    public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult detection)
+    public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)
     {
         foreach (var p in Parsers)
-            if (p.CanParse(detection))
-                return p.Parse(detection);
+            if (p.CanParse(dir))
+                return p.Parse(dir);
 
-        return DefaultParser.Instance.Parse(detection);
+        return DefaultParser.Instance.Parse(dir);
     }
 }
 
@@ -53,15 +53,15 @@ internal sealed class AppSignatureParsersFactory
 
 internal sealed class WindowsAppsParser : IAppSignatureParser
 {
-    public bool CanParse(DetectionResult d) => d.EntityId == "WindowsStoreApp";
+    public bool CanParse(DirectoryEvidence dir) => dir.Path.Contains(@"\WindowsApps\");
 
-    public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult d)
+    public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)
     {
         var chain = new List<ArtifactDescriptor>();
-        var name = Path.GetFileName(d.Evidence.Path);
-        //var segments = Tokenizer.SplitPath(d.Evidence.RelativePath);
+        var tokens = WindowasAppTokenizer.Tokenize(dir.Name, 0);
 
-        var tokens = WindowasAppTokenizer.Tokenize(name, 0);
+        if (tokens is null)
+            return chain;
 
         string? nsName = null;
         string? prodName = null;
@@ -110,7 +110,7 @@ internal sealed class WindowsAppsParser : IAppSignatureParser
         }
         else Debugger.Break();
 
-        chain.Add(ArtifactDescriptorFabric.Artifact(d.Evidence.Path, releaseArch));   
+        chain.Add(ArtifactDescriptorFabric.Artifact(dir.Path, releaseArch));   
 
         return chain;
     }
@@ -123,14 +123,14 @@ internal sealed class WindowsAppsParser : IAppSignatureParser
 
 internal sealed class ScoopParser : IAppSignatureParser
 {
-    public bool CanParse(DetectionResult d) => d.EntityId == "Scoop";
+    public bool CanParse(DirectoryEvidence dir) => dir.Root.Contains(@"\Scoop\");
 
-    public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult d)
+    public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)
     {
-        var parts = Tokenizer.SplitPath(d.Evidence.RelativePath);
+        var parts = Tokenizer.SplitPath(dir.RelativePath);
         // parts[0] = "apps", parts[1] = product, parts[2] = version
         if (parts.Length < 3 || !Version.TryParse(parts[2], out var version))
-            return DefaultParser.Instance.Parse(d);
+            return DefaultParser.Instance.Parse(dir);
 
         var product = Tokenizer.NormalizeName(parts[1]);
         return
@@ -138,7 +138,7 @@ internal sealed class ScoopParser : IAppSignatureParser
             ArtifactDescriptorFabric.Ns(product),
             ArtifactDescriptorFabric.Product(product),
             ArtifactDescriptorFabric.Release(version, string.Empty),
-            ArtifactDescriptorFabric.Artifact(d.Evidence.Path, Architecture.X64)
+            ArtifactDescriptorFabric.Artifact(dir.Path, Architecture.X64)
         ];
     }
 }
@@ -151,8 +151,8 @@ internal sealed class DefaultParser : IAppSignatureParser
 {
     public static DefaultParser Instance { get; } = new();
 
-    public bool CanParse(DetectionResult d) => true;
+    public bool CanParse(DirectoryEvidence dir) => true;
 
-    public IReadOnlyList<ArtifactDescriptor> Parse(DetectionResult d)
-        => PathTopology.Analyze(d.Evidence.RelativePath, d.Evidence.Path);
+    public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)
+        => PathTopology.Analyze(dir.RelativePath, dir.Path);
 }

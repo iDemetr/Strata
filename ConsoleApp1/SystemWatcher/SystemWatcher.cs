@@ -1,5 +1,4 @@
-﻿using System;
-
+﻿
 using ConsoleApp1.SystemWatcher.Applications;
 using ConsoleApp1.SystemWatcher.Indexer;
 using ConsoleApp1.SystemWatcher.Scaners;
@@ -81,6 +80,18 @@ internal class SystemWatcher
         start = DateTime.Now;
         AppBuilder.Build(detections);
         Console.WriteLine($"... {DateTime.Now - start}");
+
+        Console.WriteLine("================ Application bonding ================");
+
+        start = DateTime.Now;
+        AppBuilder.Bonding(notDetected, out var remains);
+        Console.WriteLine($"... {DateTime.Now - start}");
+
+#if DEBUG
+        Console.WriteLine($"============================================================= Remains: {remains.Count}");
+        Console.WriteLine(string.Join("\n", remains.Select(x=>x.Path)));
+        Console.WriteLine("=============================================================");
+#endif
 
         // TODO: Перед сканированием остальной истемы - нужен индекс обнаруженных приложений
         //FSScanner.ScanData();

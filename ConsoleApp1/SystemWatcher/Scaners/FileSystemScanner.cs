@@ -59,7 +59,8 @@ internal class FileSystemScanner
         AppDetectorEngine.Register(DetectionRules.DetectorInstaller);
         AppDetectorEngine.Register(DetectionRules.DetectorUpdater);
         AppDetectorEngine.Register(DetectionRules.DetectorUninstaller);
-        AppDetectorEngine.Register(DetectionRules.DetectorApplication);
+        AppDetectorEngine.Register(DetectionRules.DetectorPortableApp);
+        AppDetectorEngine.Register(DetectionRules.DetectorSingleApp);
 
         DataDetectorEngine = new();
         DataDetectorEngine.Register(DetectionRules.DetectorUpdater);
@@ -75,7 +76,7 @@ internal class FileSystemScanner
     /// </summary>
     /// <param name="notDetected"></param>
     /// <returns></returns>
-    internal List<DetectionResult> ScanSource(IEnumerable<string> repos, out List<string> notDetected)
+    internal List<DetectionResult> ScanSource(IEnumerable<string> repos, out List<DirectoryEvidence> notDetected)
     {
         notDetected = [];
         var collection = new List<DetectionResult>();
@@ -87,9 +88,9 @@ internal class FileSystemScanner
         }
 
 #if DEBUG
-        Console.WriteLine("============================================================= Not detected");
-        Console.WriteLine(string.Join("\n", notDetected));
-        Console.WriteLine("============================================================= Candidates");
+        Console.WriteLine($"============================================================= Not detected: {notDetected.Count}");
+        Console.WriteLine(string.Join("\n", notDetected.Select(x => x.Path)));
+        Console.WriteLine($"============================================================= Candidates: {collection.Count}");
         Console.WriteLine(string.Join("\n", collection.Select(x => x.Evidence.Path)));
         Console.WriteLine("=============================================================");
 #endif
@@ -103,7 +104,7 @@ internal class FileSystemScanner
     /// <param name="root"></param>
     /// <param name="notDetected"></param>
     /// <returns></returns>
-    internal List<DetectionResult> DetectApps(string root, out List<string> notDetected)
+    internal List<DetectionResult> DetectApps(string root, out List<DirectoryEvidence> notDetected)
     {
         return ScanRepo(root, AppScannerFactory, AppDetectorEngine, out notDetected);
     }
@@ -114,7 +115,7 @@ internal class FileSystemScanner
     /// <param name="root"></param>
     /// <param name="notDetected"></param>
     /// <returns></returns>
-    internal List<DetectionResult> DetectData(string root, out List<string> notDetected)
+    internal List<DetectionResult> DetectData(string root, out List<DirectoryEvidence> notDetected)
     {
         return ScanRepo(root, ScannerFactory, DataDetectorEngine, out notDetected);
     }
@@ -128,10 +129,10 @@ internal class FileSystemScanner
     /// <param name="notDetected">Список просканнированных директорий, для которых не сработал ни один детектор</param>
     /// <returns>Список кандидатов, сгенеренных детекторами</returns>
     internal List<DetectionResult> ScanRepo(string root, ScannerFactory scanners, DetectionEngine detectionEngine, 
-        out List<string> notDetected)
+        out List<DirectoryEvidence> notDetected)
     {
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var notDetectedRecurv = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var notDetectedRecurv = new HashSet<DirectoryEvidence>();
         var detections = new List<DetectionResult>();
 
         bool ScanNode(string path, int depth)
@@ -140,7 +141,7 @@ internal class FileSystemScanner
                 return false;
 
             var isDetectedInSubtree = false;
-            var notDetectedSubtree = new List<string>();
+            var notDetectedSubtree = new List<DirectoryEvidence>();
 
             var scanner = scanners.Get(path);
             if (scanner is null)
@@ -159,19 +160,21 @@ internal class FileSystemScanner
 
                 if (result != null)
                 {
+#if DEBUG
                     Console.WriteLine(dir+":"+ result.EntityId+" "+ result.Type+" " + result.Score);
+#endif
                     detections.Add(result);
                     isDetectedInSubtree = true;
                 }
                 else
                 {
-                    notDetectedSubtree.Add(dir);
+                    notDetectedSubtree.Add(evidence);
                 }
             }
 
             if (depth < Config.MaxScanDepth) foreach (var dir in notDetectedSubtree.ToArray())
             {
-                if (ScanNode(dir, depth + 1))
+                if (ScanNode(dir.Path, depth + 1))
                 {
                     isDetectedInSubtree = true;
                     notDetectedSubtree.Remove(dir);
@@ -180,7 +183,7 @@ internal class FileSystemScanner
 
             if (isDetectedInSubtree)
             {
-                notDetectedSubtree.ForEach(x => notDetectedRecurv.Add(x));
+                notDetectedRecurv.UnionWith(notDetectedSubtree);
             }
 
             return isDetectedInSubtree;
@@ -188,7 +191,7 @@ internal class FileSystemScanner
 
         ScanNode(root, 0);
 
-        notDetected = notDetectedRecurv.ToList();
+        notDetected = [.. notDetectedRecurv];
         return detections;
     }
 

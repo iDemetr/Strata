@@ -243,9 +243,30 @@ public sealed class ProductArtifact(Product? product, string path, TypeArtifact 
 
     public override string ToString(string tabs)
     {
-        string ttabs = $"{tabs}\t";
         return $"""
             {tabs}Product{base.ToString(tabs)}
+            """;
+    }
+}
+
+/// <summary>
+/// Произвольный артифакт домена - может быть произвольного типа - кеши, логи, 
+/// какая угодна папка или файл, имеющий отношение к неустановленному продукту домена
+/// </summary>
+/// <param name="product"></param>
+/// <param name="path"></param>
+/// <param name="type"></param>
+public sealed class NSArtifact(Namespace? ns, string path, TypeArtifact type) :ArtifactBase(path, type)
+{
+    /// <summary>
+    /// Ссыла на пространство\домен
+    /// </summary>
+    public Namespace? Ns { get; set; } = ns;
+
+    public override string ToString(string tabs)
+    {
+        return $"""
+            {tabs}NS{base.ToString(tabs)}
             """;
     }
 }
