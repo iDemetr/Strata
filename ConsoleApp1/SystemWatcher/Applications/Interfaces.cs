@@ -46,6 +46,11 @@ public sealed class Namespace(string name)
     /// 
     /// </summary>
     public HashSet<string> Fingerprint { get; set; } = new();
+    /// <summary>
+    /// Namespace создан из бесхозного пути — не подтверждён детектором.
+    /// Вероятно остаточные данные удалённой программы или неизвестное приложение.
+    /// </summary>
+    public bool IsGhost { get; set; } = false;
 
     public override string ToString()
     {
@@ -119,6 +124,11 @@ public sealed class Product(Namespace parent, string name, TypeEntity type, stri
     /// 
     /// </summary>
     public List<Release> Releases = new();
+    /// <summary>
+    /// Продукт создан из бесхозного пути — не подтверждён детектором.
+    /// Вероятно остаточные данные удалённой программы или неизвестное приложение.
+    /// </summary>
+    public bool IsGhost { get; set; } = false;
 
     public string ToString(string tabs)
     {

@@ -1,10 +1,7 @@
 ﻿
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.RegularExpressions;
 
 using ConsoleApp1.SystemWatcher.Interfaces;
 using ConsoleApp1.SystemWatcher.TopologyAnalyzer;
@@ -18,6 +15,13 @@ namespace ConsoleApp1.SystemWatcher.Applications.Assembly;
 internal interface IAppSignatureParser
 {
     bool CanParse(DirectoryEvidence dir);
+
+    /// <summary>
+    /// Возвращает true если парсер работает с детерминированным форматом пути
+    /// (WindowsApps, Scoop и т.д.) — т.е. структура пути однозначно задаёт иерархию.
+    /// Используется Bonding для выбора BuildMode.CreateGhost.
+    /// </summary>
+    bool IsDeterministic(DirectoryEvidence evidence);
 
     /// <summary>
     /// Возвращает упорядоченную цепочку дескрипторов:
@@ -36,6 +40,22 @@ internal sealed class AppSignatureParsersFactory
 
     public void Register(IAppSignatureParser parser) => Parsers.Add(parser);
 
+    /// <summary>
+    /// Возвращает true если путь будет обработан детерминированным парсером.
+    /// </summary>
+    public bool IsDeterministic(DirectoryEvidence evidence)
+    {
+        foreach (var p in Parsers)
+            if (p.CanParse(evidence))
+                return p.IsDeterministic(evidence);
+        return false;  // DefaultParser — не детерминированный
+    }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="dir"></param>
+    /// <returns></returns>
     public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)
     {
         foreach (var p in Parsers)
@@ -54,6 +74,8 @@ internal sealed class AppSignatureParsersFactory
 internal sealed class WindowsAppsParser : IAppSignatureParser
 {
     public bool CanParse(DirectoryEvidence dir) => dir.Path.Contains(@"\WindowsApps\");
+       
+    public bool IsDeterministic(DirectoryEvidence evidence) => true;
 
     public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)
     {
@@ -124,6 +146,8 @@ internal sealed class WindowsAppsParser : IAppSignatureParser
 internal sealed class ScoopParser : IAppSignatureParser
 {
     public bool CanParse(DirectoryEvidence dir) => dir.Root.Contains(@"\Scoop\");
+    
+    public bool IsDeterministic(DirectoryEvidence evidence) => true;
 
     public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)
     {
@@ -152,6 +176,8 @@ internal sealed class DefaultParser : IAppSignatureParser
     public static DefaultParser Instance { get; } = new();
 
     public bool CanParse(DirectoryEvidence dir) => true;
+
+    public bool IsDeterministic(DirectoryEvidence evidence) => false;
 
     public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)
         => PathTopology.Analyze(dir.RelativePath, dir.Path);

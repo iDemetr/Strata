@@ -14,50 +14,22 @@ namespace ConsoleApp1.SystemWatcher.Applications;
 //  Потребляет коллекцию DetectionResult и собирает из них дерево:
 //  Namespace → Product → Release → ReleaseArtifact → Component
 //          |         |
-//          |         | → ProductArtifact (без Release)
+//          |         └→ ProductArtifact (без Release)
 //          |
-//          | → NSArtifact (Orphan)
+//          └→ NSArtifact (Orphan)
 //
-//  Состояние хранится внутри AppLibrary, поэтому Build() можно вызывать инкрементально.
+//  Состояние хранится внутри AppLibrary — Build() можно вызывать инкрементально.
 // ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/// <summary>
-/// 
-/// </summary>
-class AppBuildingState()
-{
-    internal ArtifactDescriptor Desc;
-
-    internal Namespace? ns = null;
-    internal Product? product = null;
-    internal Release? release = null;
-    internal ArtifactBase? artifact = null;
-
-    internal string? nsKey = null;
-    internal string? productKey = null;
-    internal string? releaseKey = null;
-
-    internal string currentPath;
-    internal string fullPath { get; init; }
-
-    internal bool isEnd;
-    internal bool isBuildNew { get; init; }
-
-    internal BuildIntent intent { get; init; }
-    internal TypeArtifact artifactType { get; init; }
-    internal TypeEntity entityType { get; init; }
-    internal TypeEntity compEntityType { get; init; }
-}
 
 internal sealed class AppBuilder
 {
-    // ── зависимости ─────────────────────────────────────────────────────────────────────────────────────────────────
+    // ── зависимости ──────────────────────────────────────────────────────────
 
     readonly AppIndexer _indexer;
     readonly AppLibrary _library;
     readonly AppSignatureParsersFactory _parsers = new();
 
-    // ── конструктор ─────────────────────────────────────────────────────────────────────────────────────────────────
+    // ── конструктор ──────────────────────────────────────────────────────────
 
     internal AppBuilder(AppIndexer indexer, AppLibrary library)
     {
@@ -66,45 +38,37 @@ internal sealed class AppBuilder
 
         _parsers.Register(new WindowsAppsParser());
         _parsers.Register(new ScoopParser());
-        // DefaultParser используется как fallback внутри фабрики
+        // DefaultParser — fallback внутри фабрики
     }
 
-    // ── основной метод ──────────────────────────────────────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────────────────
+    //  Build — детектор подтвердил путь
+    // ─────────────────────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="detections"></param>
     public void Build(IEnumerable<DetectionResult> detections)
     {
         foreach (var detection in detections)
         {
-            // ── контекст сборки ──────────────────────────────────────────────────────────────────────────────────────
             var state = new AppBuildingState()
             {
+                mode = BuildMode.Full,
                 intent = DetectionIntent.Resolve(detection.Type),
-                // Применяем маппинг TypeDetection → TypeArtifact / TypeEntity
                 artifactType = TypeConversions.ToArtifact(detection.Type),
                 entityType = TypeConversions.ToEntity(detection.Type),
                 compEntityType = TypeConversions.ComponentEntity(detection.Type),
-
                 fullPath = detection.Evidence.Path,
-                // Позволяем генератору порождать новые сущности
-                isBuildNew = true
             };
 
             var chain = _parsers.Parse(detection.Evidence);
-            if(!BuildingMachine(state, chain))
-            {
+            if (!BuildingMachine(state, chain))
                 Debugger.Break();
-            }
         }
     }
 
-    /// <summary>
-    /// Связывает совпадающие файловые артифакты с инициализированными программами
-    /// </summary>
-    /// <param name="paths">Коллекция путей, на которые не сработали детекторы - пытаемся тоже заграбить по приложениям</param>
+    // ─────────────────────────────────────────────────────────────────────────
+    //  Bonding — пути не прошедшие детектор
+    // ─────────────────────────────────────────────────────────────────────────
+
     public void Bonding(IEnumerable<DirectoryEvidence> paths, out List<DirectoryEvidence> remains)
     {
         remains = [];
@@ -112,241 +76,204 @@ internal sealed class AppBuilder
         {
             var chain = _parsers.Parse(dir);
 
-            // ── контекст сборки ─────────────────────────────────────────────────────────────────────────────────────
+            // Детерминированный репозиторий → CreateGhost, иначе → AttachOnly
+            var mode = _parsers.IsDeterministic(dir)
+                ? BuildMode.CreateGhost
+                : BuildMode.AttachOnly;
+
+            // Intent определяем структурно из цепочки — TypeDetection недоступен
+            var intent = chain.Any(x => x.Role is DescriptorRole.Component) ? BuildIntent.Component :
+                         chain.Any(x => x.Role is DescriptorRole.Release) ? BuildIntent.ReleaseArtifact :
+                         chain.Any(x => x.Role is DescriptorRole.Product) ? BuildIntent.ProductArtifact :
+                         BuildIntent.Orphan;
+
             var state = new AppBuildingState()
             {
-                intent = chain.Any(x => x.Role is DescriptorRole.Component) ? BuildIntent.Component :
-                         chain.Any(x => x.Role is DescriptorRole.Release) ? BuildIntent.ReleaseArtifact :
-                         chain.Any(x => x.Role is DescriptorRole.Product) ? BuildIntent.ProductArtifact : 
-                         BuildIntent.Orphan,
-
+                mode = mode,
+                intent = intent,
                 artifactType = TypeArtifact.Unknow,
                 entityType = TypeEntity.Unknow,
                 compEntityType = TypeEntity.Unknow,
-
                 fullPath = dir.Path,
-                // Не позволяем генератору порождать новые сущности
-                isBuildNew = false
             };
 
             if (!BuildingMachine(state, chain))
-            {
                 remains.Add(dir);
-            }
         }
     }
 
-    // ── сборочная машина ────────────────────────────────────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────────────────
+    //  BuildingMachine
+    // ─────────────────────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="detection"></param>
-    /// <param name="state"></param>
-    /// <param name="chain"></param>
     bool BuildingMachine(AppBuildingState state, IReadOnlyList<ArtifactDescriptor> chain)
     {
-        bool isHanded = false;
         foreach (var descriptor in chain)
         {
             state.Desc = descriptor;
             state.currentPath = descriptor.Path ?? state.fullPath;
             state.isEnd = descriptor.Path == state.fullPath;
 
-            switch (descriptor.Role)
+            var ok = descriptor.Role switch
             {
-                case DescriptorRole.Namespace:
-                    isHanded = NamespaceHandler(state);
-                    break;
+                DescriptorRole.Namespace => NamespaceHandler(state),
+                DescriptorRole.Product => ProductHandler(state),
+                DescriptorRole.Release => ReleaseHandler(state),
+                DescriptorRole.Artifact => ArtifactHandler(state),
+                DescriptorRole.Component => ComponentHandler(state),
+                _ => true
+            };
 
-                case DescriptorRole.Product:
-                    isHanded = ProductHandler(state);
-                    break;
-
-                case DescriptorRole.Release:
-                    isHanded = ReleaseHandler(state);
-                    break;
-
-                case DescriptorRole.Artifact:
-                    isHanded = ArtifactHandler(state);
-                    break;
-
-                case DescriptorRole.Component: 
-                    ReleaseComponentHandler(state);
-                    break;
-            }
-
-            if (!isHanded)
-                break;
+            // Только провал Namespace обрывает цепочку — без него некуда деградировать.
+            // Product и Release при неудаче молча обнуляют state.product/release,
+            // ArtifactHandler затем деградирует до NSArtifact или ProductArtifact.
+            if (!ok)
+                return false;
         }
-        return isHanded;
+
+        // Успех — удалось создать хотя бы артефакт
+        return state.artifact is not null;
     }
 
-    // ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────────────────
+    //  Handlers
+    // ─────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// 
+    /// Возвращает false только если Namespace не найден И создавать нельзя.
+    /// Это единственный случай когда путь уходит в remains.
     /// </summary>
-    /// <param name="state"></param>
     bool NamespaceHandler(AppBuildingState state)
     {
         state.nsKey = NamespaceBuilder.GetKey(state.Desc);
-        if (!_library.TryGetNamespace(state.nsKey, out state.ns) && state.isBuildNew)
+
+        if (!_library.TryGetNamespace(state.nsKey, out state.ns))
         {
-            state.ns = NamespaceBuilder.Build(state.Desc, out _);
+            if (!state.CanCreate)
+                return false;
+
+            state.ns = NamespaceBuilder.Build(state.Desc, out _, isGhost: state.IsGhostMode);
             _library.Append(state.nsKey, state.ns);
         }
-        return state.ns is not null;
+
+        return true;
     }
 
     /// <summary>
-    /// 
+    /// Всегда возвращает true — при отсутствии Product в AttachOnly оставляем state.product=null,
+    /// ArtifactHandler деградирует до NSArtifact.
     /// </summary>
-    /// <param name="state"></param>
-    /// <exception cref="Exception"></exception>
     bool ProductHandler(AppBuildingState state)
     {
         if (state.ns is null)
-            throw new Exception("Обнаружен продукт без пространства имён!");
+            throw new InvalidOperationException("Product без Namespace — нарушение инварианта цепочки.");
 
         state.productKey = ProductBuilder.GetKey(state.Desc, state.ns);
-        if (!_library.TryGetApp(state.productKey, out state.product) && state.isBuildNew)
+
+        if (!_library.TryGetApp(state.productKey, out state.product) && state.CanCreate)
         {
-            state.product = ProductBuilder.Build(state.Desc, state.entityType, state.ns);
+            state.product = ProductBuilder.Build(
+                state.Desc, state.entityType, state.ns, isGhost: state.IsGhostMode);
             _library.Append(state.productKey, state.product);
         }
-        return state.product is not null;
+
+        // Не обрываем цепочку — деградация происходит в ArtifactHandler
+        return true;
     }
 
     /// <summary>
-    /// 
+    /// Всегда возвращает true — при отсутствии Release оставляем state.release=null,
+    /// ArtifactHandler деградирует до ProductArtifact.
     /// </summary>
-    /// <param name="state"></param>
-    /// <exception cref="Exception"></exception>
     bool ReleaseHandler(AppBuildingState state)
     {
-        // Release строим только если DetectionIntent требует
-        if (state.product is null || (state.intent > BuildIntent.Component))
-            throw new Exception("Обнаружен релиз без инициализированного продукта!");
+        // Без Product Release некуда крепить — пропускаем
+        if (state.product is null)
+            return true;
+
+        // Убеждаемся что intent требует Release
+        if (state.intent is not (BuildIntent.ReleaseArtifact or BuildIntent.Component))
+            return true;
 
         state.releaseKey = ReleaseBuilder.GetKey(state.Desc, state.product);
-        if (!_library.TryGetRelease(state.releaseKey, out state.release) && state.isBuildNew)
+
+        if (!_library.TryGetRelease(state.releaseKey, out state.release) && state.CanCreate)
         {
             state.release = ReleaseBuilder.Build(state.Desc, state.product);
             _library.Append(state.releaseKey, state.release);
         }
-        return state.release is not null;
+
+        // Не обрываем цепочку — деградация происходит в ArtifactHandler
+        return true;
     }
 
     /// <summary>
-    /// 
+    /// Определяет куда класть артефакт по фактическому состоянию state (стратегия деградации).
+    /// release → ReleaseArtifact
+    /// product → ProductArtifact
+    /// ns      → NSArtifact
+    /// ничего  → false (не должно происходить, NamespaceHandler уже отсёк)
     /// </summary>
-    /// <param name="state"></param>
     bool ArtifactHandler(AppBuildingState state)
     {
+        // Артефакт уже зарегистрирован — фиксируем в state и идём дальше
         if (_library.TryGetArtifact(state.currentPath, out state.artifact))
             return true;
 
-        if (state.intent is BuildIntent.ReleaseArtifact || state.intent is BuildIntent.Component)
-        {
-            ReleaseArtifactHandler(state);
-        }
-        else if (state.intent is BuildIntent.ProductArtifact && state.product is not null)
-        {
-            ProductArtifactHandler(state);
-        }
-        else if (state.intent is BuildIntent.Orphan)
-        {
-            NamespaceArtifactHandler(state);
-        }
-        else
-        {
-            Debugger.Break();
-        }
+        var arch = state.Desc.Arch ?? Config.GetArchitecture();
 
-        if (state.artifact != null)
+        if (state.release is not null)
         {
-            state.artifact.Index = _indexer.BuildLazyIndex(state.currentPath);
-            _library.Append(state.currentPath, state.artifact);
-            return true;
+            state.artifact = ArtifactBuilder.BuildRelease(
+                state.release, state.currentPath, state.artifactType, arch);
+        }
+        else if (state.product is not null)
+        {
+            // Release не найден или не создан → деградация до ProductArtifact
+            state.artifact = ArtifactBuilder.BuildProduct(
+                state.product, state.currentPath, state.artifactType, arch);
+        }
+        else if (state.ns is not null)
+        {
+            // Product не найден или не создан → деградация до NSArtifact
+            state.artifact = ArtifactBuilder.BuildOrphan(
+                state.ns, state.currentPath, state.artifactType, arch);
         }
         else
         {
-            Debug.WriteLine($"Last Artifact:{state.currentPath}");
-            Debugger.Break();
+            // NamespaceHandler уже должен был вернуть false — сюда попасть нельзя
+            Debug.Fail($"ArtifactHandler без Namespace: {state.currentPath}");
             return false;
         }
+
+        state.artifact.Index = _indexer.BuildLazyIndex(state.currentPath);
+        _library.Append(state.currentPath, state.artifact);
+        return true;
     }
 
     /// <summary>
-    /// 
+    /// Компонент крепится к ReleaseArtifact если есть, иначе к Product.
+    /// Никогда не обрывает цепочку.
     /// </summary>
-    /// <param name="state"></param>
-    /// <param name="artifactPath"></param>
-    void ReleaseArtifactHandler(AppBuildingState state)
+    bool ComponentHandler(AppBuildingState state)
     {
-        state.releaseKey ??= ReleaseBuilder.GetKey(state.Desc, state.product);
-        if (!_library.TryGetRelease(state.releaseKey, out state.release) && state.isBuildNew)
-        {
-            state.release = ReleaseBuilder.Build(state.Desc, state.product);
-            _library.Append(state.releaseKey, state.release);
-        }
-        if(state.release is not null)
-        {
-            var arch = state.Desc.Arch ?? Config.GetArchitecture();
-            state.artifact = ArtifactBuilder.BuildRelease(state.release, state.currentPath, state.artifactType, arch);
-        }
-    }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="state"></param>
-    /// <param name="artifactPath"></param>
-    void ProductArtifactHandler(AppBuildingState state)
-    {
-        var arch = state.Desc.Arch ?? Config.GetArchitecture();
-        state.artifact = ArtifactBuilder.BuildProduct(state.product, state.currentPath, state.artifactType, arch);
-    }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="state"></param>
-    /// <param name="artifactPath"></param>
-    void NamespaceArtifactHandler(AppBuildingState state)
-    {
-        var arch = state.Desc.Arch ?? Config.GetArchitecture();
-        state.artifact = ArtifactBuilder.BuildOrphan(state.ns, state.currentPath, state.artifactType, arch);
-    }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="state"></param>
-    /// <param name="compPath"></param>
-    void ReleaseComponentHandler(AppBuildingState state)
-    {
-        if (state.artifact is null || state.Desc.Name is null)
-            Debugger.Break();
-
         var name = state.Desc.Name ?? Path.GetFileName(state.currentPath);
-        var comp = ComponentBuilder.BuildReleaseComp(state.artifact as ReleaseArtifact, name, state.currentPath, state.compEntityType);
+
+        if (state.artifact is ReleaseArtifact releaseArtifact)
+        {
+            ComponentBuilder.BuildReleaseComp(
+                releaseArtifact, name, state.currentPath, state.compEntityType);
+        }
+        else if (state.product is not null)
+        {
+            ComponentBuilder.BuildProductComp(
+                state.product, name, state.currentPath, state.compEntityType);
+        }
+        else
+        {
+            Debug.WriteLine($"Component без владельца пропущен: {state.currentPath}");
+        }
+
+        return true;
     }
-
-    /// <summary>
-    /// 
-    /// </summary>
-    /// <param name="state"></param>
-    /// <param name="compPath"></param>
-    void ProductComponentHandler(AppBuildingState state)
-    {
-        if (state.product is null)
-            Debugger.Break();
-
-        var name = state.Desc.Name ?? Path.GetFileName(state.currentPath);
-        var comp = ComponentBuilder.BuildProductComp(state.product, name, state.currentPath, state.compEntityType);
-    }
-
-    // ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 }

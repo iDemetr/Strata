@@ -1,10 +1,6 @@
 ﻿
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Text;
-using System.Text.RegularExpressions;
 
 using ConsoleApp1.SystemWatcher.Detectors;
 
@@ -170,7 +166,6 @@ internal static class WindowasAppTokenizer
 
             return atoms;
         }
-        Debugger.Break();
         return null;
     }
 }
