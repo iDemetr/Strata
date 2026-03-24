@@ -6,7 +6,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors;
 
 internal sealed class DetectionEngine
 {
-    readonly List<EntityRules> EntityDetectors = new();
+    List<EntityRules> EntityDetectors { get; init; } = new();
 
     public void Register(EntityRules set) {
         EntityDetectors.Add(set);

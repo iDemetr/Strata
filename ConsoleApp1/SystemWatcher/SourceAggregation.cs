@@ -1,22 +1,22 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
+﻿
 namespace ConsoleApp1.SystemWatcher
 {
     internal class SourceAggregation
     {
-        readonly Config Config;
-        static List<string> StatePath;
+        Config Config { get; init; }
+        SystemEnvairment Envairment { get; init; }
 
-        internal SourceAggregation(Config config)
+        static IReadOnlyList<string> StatePath;
+
+        internal SourceAggregation(Config config, SystemEnvairment envairment)
         {
             Config = config;
+            Envairment = envairment;
         }
 
         internal IReadOnlyList<string> GetSources()
         {
-            var apps = Config.GetAppSource();
+            var apps = Envairment.GetAppSource();
             var games = Config.GetGamesSource();
             if (games is not null)
                 StatePath = [.. apps.Union(games)];
@@ -24,6 +24,11 @@ namespace ConsoleApp1.SystemWatcher
                 StatePath = apps;
 
             return StatePath;
+        }
+
+        internal IReadOnlyList<string> GetAppData()
+        {
+            return Envairment.GetAppDataDirs();
         }
 
         internal static string GetRelativePath(string path)

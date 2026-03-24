@@ -5,8 +5,10 @@ using System.Text.RegularExpressions;
 namespace ConsoleApp1.SystemWatcher.Interfaces;
 
 internal enum TypeDetection { 
-    Repos, Application, Installation, Data, UserData, Config, Updaters, Installer, Uninstaller, 
-    Binaries, Executers, Cache, Package, SDK, Logs, Salt, Temp, Unknow, Version, Branch, Arch
+    Repos, Data, UserData, Config,
+    Application, Installation, Updaters, Installer, Uninstaller, 
+    Binaries, Executers, Cache, Package, SDK, Logs, Salt, Temp, Unknow,
+    Version, Branch, Arch
 }
 
 internal enum ExecutionPhase

@@ -1,12 +1,11 @@
 ﻿
-using System;
-using System.Collections.Generic;
-
 using ConsoleApp1.SystemWatcher.Interfaces;
 using ConsoleApp1.SystemWatcher.Detectors;
 using ConsoleApp1.SystemWatcher.Scaners.Factory;
 
 namespace ConsoleApp1.SystemWatcher.Scaners;
+
+delegate List<DetectionResult> Scanner(string root, out List<DirectoryEvidence> notDetected);
 
 internal class FileSystemScanner
 {
@@ -23,7 +22,7 @@ internal class FileSystemScanner
     /// <summary>
     /// Фабрика сканеров
     /// </summary>
-    internal ScannerFactory ScannerFactory { get; init; }
+    internal ScannerFactory DataScannerFactory { get; init; }
 
     /// <summary>
     /// 
@@ -46,8 +45,8 @@ internal class FileSystemScanner
         AppScannerFactory.SetScanner(WindowsAppsScanner.Instance);
         AppScannerFactory.SetScanner(SourceScanner.Instance);
 
-        ScannerFactory = new();
-        ScannerFactory.SetScanner(SourceScanner.Instance);
+        DataScannerFactory = new();
+        DataScannerFactory.SetScanner(SourceScanner.Instance);
 
         AppDetectorEngine = new();
         AppDetectorEngine.Register(DetectionRules.DetectorWindowsApp);
@@ -67,6 +66,8 @@ internal class FileSystemScanner
         DataDetectorEngine.Register(DetectionRules.DetectorInstaller);
         DataDetectorEngine.Register(DetectionRules.DetectorUninstaller);
         DataDetectorEngine.Register(DetectionRules.DetectorSDK);
+        DataDetectorEngine.Register(DetectionRules.DetectorConfig);
+        DataDetectorEngine.Register(DetectionRules.DetectorJunk);
         DataDetectorEngine.Register(DetectionRules.DetectorData);
         DataDetectorEngine.Register(DetectionRules.DetectorExecutables);
     }
@@ -78,22 +79,36 @@ internal class FileSystemScanner
     /// <returns></returns>
     internal List<DetectionResult> ScanSource(IEnumerable<string> repos, out List<DirectoryEvidence> notDetected)
     {
+        return ScanMachine(repos, DetectApps, out notDetected);
+    }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="notDetected"></param>
+    /// <returns></returns>
+    internal List<DetectionResult> ScanData(IEnumerable<string> repos, out List<DirectoryEvidence> notDetected)
+    {
+        return ScanMachine(repos, DetectData, out notDetected);
+    }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    /// <param name="repos"></param>
+    /// <param name="scanner"></param>
+    /// <param name="notDetected"></param>
+    /// <returns></returns>
+    List<DetectionResult> ScanMachine(IEnumerable<string> repos, Scanner scanner, out List<DirectoryEvidence> notDetected)
+    {
         notDetected = [];
         var collection = new List<DetectionResult>();
 
         foreach (var dir in repos)
         {
-            collection.AddRange(DetectApps(dir, out var tmp));
+            collection.AddRange(scanner(dir, out var tmp));
             notDetected.AddRange(tmp);
         }
-
-#if DEBUG
-        Console.WriteLine($"============================================================= Not detected: {notDetected.Count}");
-        Console.WriteLine(string.Join("\n", notDetected.Select(x => x.Path)));
-        Console.WriteLine($"============================================================= Candidates: {collection.Count}");
-        Console.WriteLine(string.Join("\n", collection.Select(x => x.Evidence.Path)));
-        Console.WriteLine("=============================================================");
-#endif
 
         return collection;
     }
@@ -117,7 +132,7 @@ internal class FileSystemScanner
     /// <returns></returns>
     internal List<DetectionResult> DetectData(string root, out List<DirectoryEvidence> notDetected)
     {
-        return ScanRepo(root, ScannerFactory, DataDetectorEngine, out notDetected);
+        return ScanRepo(root, DataScannerFactory, DataDetectorEngine, out notDetected);
     }
 
     /// <summary>
@@ -128,7 +143,7 @@ internal class FileSystemScanner
     /// <param name="detectionEngine">Цепочка детекторов - определяет набор правил детекции сущностей</param>
     /// <param name="notDetected">Список просканнированных директорий, для которых не сработал ни один детектор</param>
     /// <returns>Список кандидатов, сгенеренных детекторами</returns>
-    internal List<DetectionResult> ScanRepo(string root, ScannerFactory scanners, DetectionEngine detectionEngine, 
+    List<DetectionResult> ScanRepo(string root, ScannerFactory scanners, DetectionEngine detectionEngine, 
         out List<DirectoryEvidence> notDetected)
     {
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

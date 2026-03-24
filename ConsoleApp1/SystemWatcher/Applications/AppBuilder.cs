@@ -45,13 +45,13 @@ internal sealed class AppBuilder
     //  Build — детектор подтвердил путь
     // ─────────────────────────────────────────────────────────────────────────
 
-    public void Build(IEnumerable<DetectionResult> detections)
+    public void Build(IEnumerable<DetectionResult> detections, BuildMode mode)
     {
         foreach (var detection in detections)
         {
             var state = new AppBuildingState()
             {
-                mode = BuildMode.Full,
+                mode = mode,
                 intent = DetectionIntent.Resolve(detection.Type),
                 artifactType = TypeConversions.ToArtifact(detection.Type),
                 entityType = TypeConversions.ToEntity(detection.Type),
@@ -74,32 +74,37 @@ internal sealed class AppBuilder
         remains = [];
         foreach (var dir in paths)
         {
-            var chain = _parsers.Parse(dir);
-
-            // Детерминированный репозиторий → CreateGhost, иначе → AttachOnly
-            var mode = _parsers.IsDeterministic(dir)
-                ? BuildMode.CreateGhost
-                : BuildMode.AttachOnly;
-
-            // Intent определяем структурно из цепочки — TypeDetection недоступен
-            var intent = chain.Any(x => x.Role is DescriptorRole.Component) ? BuildIntent.Component :
-                         chain.Any(x => x.Role is DescriptorRole.Release) ? BuildIntent.ReleaseArtifact :
-                         chain.Any(x => x.Role is DescriptorRole.Product) ? BuildIntent.ProductArtifact :
-                         BuildIntent.Orphan;
-
-            var state = new AppBuildingState()
-            {
-                mode = mode,
-                intent = intent,
-                artifactType = TypeArtifact.Unknow,
-                entityType = TypeEntity.Unknow,
-                compEntityType = TypeEntity.Unknow,
-                fullPath = dir.Path,
-            };
-
-            if (!BuildingMachine(state, chain))
+            if (!Bonding(dir))
                 remains.Add(dir);
         }
+    }
+
+    public bool Bonding(DirectoryEvidence directory)
+    {
+        var chain = _parsers.Parse(directory);
+
+        // Детерминированный репозиторий → CreateGhost, иначе → AttachOnly
+        var mode = _parsers.IsDeterministic(directory)
+            ? BuildMode.CreateGhost
+            : BuildMode.AttachOnly;
+
+        // Intent определяем структурно из цепочки — TypeDetection недоступен
+        var intent = chain.Any(x => x.Role is DescriptorRole.Component) ? BuildIntent.Component :
+                     chain.Any(x => x.Role is DescriptorRole.Release) ? BuildIntent.ReleaseArtifact :
+                     chain.Any(x => x.Role is DescriptorRole.Product) ? BuildIntent.ProductArtifact :
+                     BuildIntent.Orphan;
+
+        var state = new AppBuildingState()
+        {
+            mode = mode,
+            intent = intent,
+            artifactType = TypeArtifact.Unknow,
+            entityType = TypeEntity.Unknow,
+            compEntityType = TypeEntity.Unknow,
+            fullPath = directory.Path,
+        };
+
+        return BuildingMachine(state, chain);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -220,7 +225,7 @@ internal sealed class AppBuilder
         if (_library.TryGetArtifact(state.currentPath, out state.artifact))
             return true;
 
-        var arch = state.Desc.Arch ?? Config.GetArchitecture();
+        var arch = state.Desc.Arch ?? SystemEnvairment.GetArchitecture();
 
         if (state.release is not null)
         {

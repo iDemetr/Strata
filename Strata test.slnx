@@ -5,14 +5,11 @@
     <Platform Name="x86" />
   </Configurations>
   <Folder Name="/Artifacts/">
-    <File Path="CORE.md" />
+    <File Path="ARCHITECTURE.md" />
     <File Path="InstallDir templates.txt" />
     <File Path="output.txt" />
-    <File Path="output2.txt" />
-    <File Path="output3.txt" />
     <File Path="output4.txt" />
     <File Path="Path.md" />
-    <File Path="promt.md" />
     <File Path="tmp.txt" />
   </Folder>
   <Project Path="ClassLibrary1/ClassLibrary1.csproj" Id="e0c8348c-6a4e-4a6a-9ffe-fe08a63fba4c" />

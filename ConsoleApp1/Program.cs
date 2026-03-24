@@ -1,9 +1,9 @@
 ﻿
-using ConsoleApp1;
-using ConsoleApp1.SystemWatcher;
-using System.Data;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+
+using ConsoleApp1;
+using ConsoleApp1.SystemWatcher;
 
 Console.WriteLine("Hello, World!");
 //TestRegex();
@@ -11,17 +11,18 @@ Console.WriteLine("Hello, World!");
 //TestRXVersions();
 
 var conf = new Config();
-var watcher = new SystemWatcher(conf);
-
 conf.SetCustomPath(ESourceType.ProgramsDir, "C:\\Programs");
 conf.SetCustomPath(ESourceType.ProgramsDir, "D:\\Programs");
 conf.SetCustomPath(ESourceType.GameDir, "C:\\Game");
 conf.SetCustomPath(ESourceType.GameDir, "D:\\Game");
 
+var env = new SystemEnvairment(conf);
+var watcher = new SystemWatcher(conf, env);
+
 watcher.Refresh();
 
 Console.WriteLine("=======================================================================");
-Console.WriteLine(watcher.Library.ToString());
+//Console.WriteLine(watcher.Library.ToString());
 
 void TestRegex()
 {

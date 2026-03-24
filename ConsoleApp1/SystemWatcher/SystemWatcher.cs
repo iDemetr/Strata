@@ -1,7 +1,8 @@
 ﻿
-using ConsoleApp1.SystemWatcher.Applications;
 using ConsoleApp1.SystemWatcher.Indexer;
 using ConsoleApp1.SystemWatcher.Scaners;
+using ConsoleApp1.SystemWatcher.Applications;
+using ConsoleApp1.SystemWatcher.Applications.Assembly;
 
 namespace ConsoleApp1.SystemWatcher;
 
@@ -12,6 +13,11 @@ internal class SystemWatcher
     /// Содержит большой набор правил
     /// </summary>
     internal Config Config { get; }
+
+    /// <summary>
+    /// 
+    /// </summary>
+    internal SystemEnvairment SystemEnvairment { get; }
 
     /// <summary>
     /// 
@@ -50,13 +56,14 @@ internal class SystemWatcher
     /// 
     /// </summary>
     /// <param name="config"></param>
-    internal SystemWatcher(Config config)
+    internal SystemWatcher(Config config, SystemEnvairment envairment)
     {
         Config = config;
+        SystemEnvairment = envairment;
         FSScanner = new(Config);
         Indexer = new(Stats, Config);
         AppBuilder = new(Indexer, Library);
-        SourceAggregation = new(Config);
+        SourceAggregation = new(Config, envairment);
     }
 
     internal void Refresh()
@@ -65,6 +72,7 @@ internal class SystemWatcher
         Console.WriteLine("Preparing...");
         
         var sources = SourceAggregation.GetSources();
+        var appData = SourceAggregation.GetAppData();
 
         Console.WriteLine("======================= Scan FS ======================");
 
@@ -75,10 +83,18 @@ internal class SystemWatcher
         var detections = FSScanner.ScanSource(sources, out var notDetected);
         Console.WriteLine($"... {DateTime.Now - start}");
 
+#if DEBUG
+        Console.WriteLine($"============================================================= Not detected: {notDetected.Count}");
+        Console.WriteLine(string.Join("\n", notDetected.Select(x => x.Path)));
+        Console.WriteLine($"============================================================= Candidates: {detections.Count}");
+        Console.WriteLine(string.Join("\n", detections.Select(x => x.Evidence.Path)));
+        Console.WriteLine("=============================================================");
+#endif
+
         Console.WriteLine("================ Application assembly ================");
 
         start = DateTime.Now;
-        AppBuilder.Build(detections);
+        AppBuilder.Build(detections, BuildMode.Full);
         Console.WriteLine($"... {DateTime.Now - start}");
 
         Console.WriteLine("================ Application bonding ================");
@@ -93,6 +109,35 @@ internal class SystemWatcher
         Console.WriteLine("=============================================================");
 #endif
 
+        Console.WriteLine("==================== Scan AppData ===================");
+
+        start = DateTime.Now;
+        detections = FSScanner.ScanData(appData, out var notDetected1);
+        Console.WriteLine($"... {DateTime.Now - start}");
+
+#if DEBUG
+        Console.WriteLine($"============================================================= Not detected: {notDetected.Count}");
+        Console.WriteLine(string.Join("\n", notDetected1.Select(x => x.Path)));
+        Console.WriteLine($"============================================================= Candidates: {detections.Count}");
+        Console.WriteLine(string.Join("\n", detections.Select(x => x.Evidence.Path)));
+        Console.WriteLine("=============================================================");
+#endif
+
+        Console.WriteLine("================== AppData bonding ==================");
+
+        start = DateTime.Now;
+        //AppBuilder.Bonding(, out var remains1);
+        Console.WriteLine($"... {DateTime.Now - start}");
+
+#if DEBUG
+        //Console.WriteLine($"============================================================= Remains: {remains1.Count}");
+        //Console.WriteLine(string.Join("\n", remains1.Select(x => x.Path)));
+        //Console.WriteLine("=============================================================");
+#endif
+
+        Console.WriteLine("==================== Drivers scan ===================");
+
+        var scanDrivers = SystemEnvairment.GetDrivers();
         // TODO: Перед сканированием остальной истемы - нужен индекс обнаруженных приложений
         //FSScanner.ScanData();
 

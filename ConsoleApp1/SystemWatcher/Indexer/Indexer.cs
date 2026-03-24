@@ -1,7 +1,6 @@
 ﻿using System.Text.RegularExpressions;
-using ConsoleApp1.SystemWatcher.Detectors;
+
 using ConsoleApp1.SystemWatcher.Interfaces;
-using ConsoleApp1.SystemWatcher.Scaners;
 
 namespace ConsoleApp1.SystemWatcher.Indexer;
 

@@ -29,7 +29,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
 
         internal static RuleNodeBase HasData            = new RequireAnyRegex("data");
 
-        internal static RuleNodeBase RuleJunk           = new RequireAnyRegex("log", "report");
+        internal static RuleNodeBase HasJunk            = new RequireAnyRegex("log", "report");
 
         internal static RuleNodeBase HasConfig          = new RequireAnyRegex("config", "settings", @"\.yaml", @"\.json", @"(?!^desktop\.ini).*\.ini");
 
@@ -52,7 +52,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
             )
         { Threshold = 0.8 };
 
-        internal static EntityRules DetectorEGSGame = new("EpicGame", TypeDetection.Installation, 85,
+        internal static EntityRules DetectorEGSGame = new("EpicGame", TypeDetection.Installation, 90,
                 new RequireRegex(@"egstore") { Weight = 3 },
                 new OrRule(
                     HasBin,
@@ -80,7 +80,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
             )
         { Threshold = 0.6 };
 
-        internal static EntityRules DetectorInstallDir = new("InstallDir", TypeDetection.Installation, 60,
+        internal static EntityRules DetectorInstallDir = new("InstallDir", TypeDetection.Installation, 75,
                 new OrRule(
                     new OptionalRule([HasLicence, HasConfig, HasInstall, HasUpdater, HasUninstall, HasBinary]),
                     new AndRule(HasBinary, HasExecution),
@@ -91,7 +91,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
         { Threshold = 0.65 };
 
         internal static EntityRules DetectorPortableApp = new("PortableApp", TypeDetection.Application, 40, 
-                new OrRule(HasData, RuleJunk, HasLicence, HasConfig, HasInstall, HasUpdater, HasUninstall, HasBinary, HasLib) { Weight = 2 },
+                new OrRule(HasData, HasJunk, HasLicence, HasConfig, HasInstall, HasUpdater, HasUninstall, HasBinary, HasLib) { Weight = 2 },
                 HasExecution
             );
 
@@ -101,15 +101,21 @@ namespace ConsoleApp1.SystemWatcher.Detectors
 
         // ---------------------------------------------------------------------------------------------------------------------------
 
-        internal static EntityRules DetectorUpdater = new("Updater", TypeDetection.Updaters, 55,
-                new RootRule(HasUpdater),                // Содержит *update*
+        internal static EntityRules DetectorSDK = new("SDK", TypeDetection.SDK, 70,
+                new RootPathRegex(Helpers.GetFileNamePattern("sdk.*\\$")) { Weight = 2 },
+                new OptionalRule(HasBin, HasLib) { Weight = 2 }
+            )
+        { Threshold = 0.8 };
+
+        internal static EntityRules DetectorUpdater = new("Updater", TypeDetection.Updaters, 67,
+                new RootRule(HasUpdater),                       // Содержит *update*
                 new OrRule(
                     new NotRule(new HasExtensionRule(".*")),    // Это либо папка
                     HasExecution                                // Либо исполняемый файл
                 )
             );
 
-        internal static EntityRules DetectorInstaller = new("Installer", TypeDetection.Installer, 55,
+        internal static EntityRules DetectorInstaller = new("Installer", TypeDetection.Installer, 65,
                 new RootRule(HasInstall),
                 new OrRule(
                     new NotRule(new HasExtensionRule(".*")),    // Это либо папка
@@ -117,7 +123,7 @@ namespace ConsoleApp1.SystemWatcher.Detectors
                 )
             );
 
-        internal static EntityRules DetectorUninstaller = new("Uninstaller", TypeDetection.Uninstaller, 55,
+        internal static EntityRules DetectorUninstaller = new("Uninstaller", TypeDetection.Uninstaller, 66,
                 new RootRule(HasUninstall),
                 new OrRule(
                     new NotRule(new HasExtensionRule(".*")),    // Это либо папка
@@ -125,17 +131,15 @@ namespace ConsoleApp1.SystemWatcher.Detectors
                 )
             );
 
-        internal static EntityRules DetectorSDK = new("SDK", TypeDetection.SDK, 60,
-                new RootPathRegex(Helpers.GetFileNamePattern("sdk.*\\$")) { Weight = 2},
-                new OptionalRule(HasBin, HasLib) { Weight = 2 }
-            )
-        { Threshold = 0.8 };
+        internal static EntityRules DetectorJunk = new("Junk", TypeDetection.Logs, 55, HasJunk);
+        internal static EntityRules DetectorConfig = new("Config", TypeDetection.Config, 55, HasConfig);
 
         internal static EntityRules DetectorData = new("DataDir", TypeDetection.Data, 50,
                 new OrRule(
-                    new RequireAnyRegex(@"data", @"resources", @"license") {Weight = 1.5},
-                    HasLocalization,
-                    HasConfig
+                    new RequireAnyRegex(@"resources") {Weight = 1.5},
+                    HasData,
+                    HasLicence,
+                    HasLocalization
                 )
             )
         { Threshold = 0.5 };
