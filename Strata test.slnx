@@ -12,9 +12,12 @@
     <File Path="Path.md" />
     <File Path="tmp.txt" />
   </Folder>
-  <Project Path="ClassLibrary1/ClassLibrary1.csproj" Id="e0c8348c-6a4e-4a6a-9ffe-fe08a63fba4c" />
-  <Project Path="ConsoleApp1/ConsoleApp1.csproj" Id="8a4ff89c-1b85-4cd5-983a-7814facb01a7" />
-  <Project Path="StrataCLI/StrataUI.csproj">
+  <Project Path="ClassLibrary1/Strata CORE.csproj" Id="e0c8348c-6a4e-4a6a-9ffe-fe08a63fba4c" />
+  <Project Path="ConsoleApp1/Strata CLI.csproj" Id="8a4ff89c-1b85-4cd5-983a-7814facb01a7">
+    <BuildDependency Project="ClassLibrary1/Strata CORE.csproj" />
+  </Project>
+  <Project Path="StrataCLI/Strata UI.csproj">
+    <BuildDependency Project="ClassLibrary1/Strata CORE.csproj" />
     <Platform Solution="*|ARM64" Project="ARM64" />
     <Platform Solution="*|x64" Project="x64" />
     <Platform Solution="*|x86" Project="x86" />
