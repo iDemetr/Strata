@@ -1,65 +1,64 @@
 ﻿
-namespace CORE.SystemWatcher
+namespace CORE.SystemWatcher;
+
+internal class SourceAggregation
 {
-    internal class SourceAggregation
+    Config Config { get; init; }
+    SystemEnvairment Envairment { get; init; }
+
+    static IReadOnlyList<string> StatePath;
+
+    internal SourceAggregation(Config config, SystemEnvairment envairment)
     {
-        Config Config { get; init; }
-        SystemEnvairment Envairment { get; init; }
+        Config = config;
+        Envairment = envairment;
+    }
 
-        static IReadOnlyList<string> StatePath;
+    internal IReadOnlyList<string> GetSources()
+    {
+        var apps = Envairment.GetAppSource();
+        var games = Config.GetGamesSource();
+        if (games is not null)
+            StatePath = [.. apps.Union(games)];
+        else
+            StatePath = apps;
 
-        internal SourceAggregation(Config config, SystemEnvairment envairment)
+        return StatePath;
+    }
+
+    internal IReadOnlyList<string> GetAppData()
+    {
+        return Envairment.GetAppDataDirs();
+    }
+
+    internal static string GetRelativePath(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return path;
+
+        foreach (string basePath in StatePath)
         {
-            Config = config;
-            Envairment = envairment;
-        }
+            if (string.IsNullOrEmpty(basePath))
+                continue;
 
-        internal IReadOnlyList<string> GetSources()
-        {
-            var apps = Envairment.GetAppSource();
-            var games = Config.GetGamesSource();
-            if (games is not null)
-                StatePath = [.. apps.Union(games)];
-            else
-                StatePath = apps;
-
-            return StatePath;
-        }
-
-        internal IReadOnlyList<string> GetAppData()
-        {
-            return Envairment.GetAppDataDirs();
-        }
-
-        internal static string GetRelativePath(string path)
-        {
-            if (string.IsNullOrEmpty(path))
-                return path;
-
-            foreach (string basePath in StatePath)
+            try
             {
-                if (string.IsNullOrEmpty(basePath))
-                    continue;
+                // Path.GetRelativePath сам обработает регистр и разделители
+                string relativePath = Path.GetRelativePath(basePath, path);
 
-                try
+                // Если путь не начинается с "..", значит он действительно относительно basePath
+                if (!relativePath.StartsWith("..", StringComparison.Ordinal))
                 {
-                    // Path.GetRelativePath сам обработает регистр и разделители
-                    string relativePath = Path.GetRelativePath(basePath, path);
-
-                    // Если путь не начинается с "..", значит он действительно относительно basePath
-                    if (!relativePath.StartsWith("..", StringComparison.Ordinal))
-                    {
-                        return relativePath;
-                    }
-                }
-                catch
-                {
-                    // Продолжаем проверять другие базовые пути
-                    continue;
+                    return relativePath;
                 }
             }
-
-            return path;
+            catch
+            {
+                // Продолжаем проверять другие базовые пути
+                continue;
+            }
         }
+
+        return path;
     }
 }

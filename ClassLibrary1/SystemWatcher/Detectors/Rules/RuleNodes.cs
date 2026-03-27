@@ -59,11 +59,9 @@ internal sealed class RequireRegex : RuleNodeBase
     protected override double EvaluateInternal(RuleContext context)
     {
         var entries = context.Evidence.Entries;
-        foreach (var pattern in Patterns)
-            if (!entries.Any(e => pattern.IsMatch(e)))
-                return 0;
-
-        return 1.0;
+        return Patterns.Any(p => !entries.Any(e => p.IsMatch(e)))
+            ? 0
+            : 1.0;
     }
 
     protected override bool MatchInternal(string context, out List<Match> matches)
@@ -95,7 +93,8 @@ internal sealed class RequireAnyRegex : RuleNodeBase
     {
         var entries = context.Evidence.Entries;
         return Patterns.Any(p => entries.Any(e => p.IsMatch(e)))
-            ? 1.0 : 0;
+            ? 1.0 
+            : 0;
     }
 
     protected override bool MatchInternal(string context, out List<Match> matches)
@@ -127,7 +126,9 @@ internal sealed class OptionalRegex : RuleNodeBase
         int matched = Patterns.Count(p => entries.Any(e => p.IsMatch(e)));
 
         // Возвращаем не абсолютный ноль, чтобы не руинить матч - т.к. эти правила опциональны
-        return Patterns.Length == 0 || matched == 0 ? 0.001 : (double)matched / Patterns.Length;
+        return matched < 0.01 
+            ? 0.001 
+            : Math.Min(1, matched / Patterns.Length);
     }
 
     protected override bool MatchInternal(string context, out List<Match> matches)
@@ -145,29 +146,60 @@ internal sealed class OptionalRegex : RuleNodeBase
     }
 }
 
-internal sealed class RootPathRegex : RuleNodeBase
+internal sealed class PathRegex : RuleNodeBase
 {
     readonly Regex Regex;
 
-    public RootPathRegex(string pattern) : base(1, ExecutionPhase.Shallow)
+    public PathRegex(string pattern) : base(1, ExecutionPhase.Shallow)
     {
         Regex = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
     }
 
     protected override double EvaluateInternal(RuleContext context)
     {
-        return Regex.IsMatch(context.Evidence.Path) ? 1.0 : 0;
+        return Regex.IsMatch(context.Evidence.Path) 
+            ? 1.0 
+            : 0;
     }
 
     protected override bool MatchInternal(string context, out List<Match> matches)
     {
-        matches = new();
+        matches = null;
         var val = Regex.Match(context);
         
         if (!val.Success)
             return false;
 
-        matches.Add(val);
+        matches = [val];
+        return true;
+    }
+}
+
+internal sealed class RootRegex : RuleNodeBase
+{
+    readonly Regex Regex;
+
+    public RootRegex(string pattern) : base(1, ExecutionPhase.Shallow)
+    {
+        Regex = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    }
+
+    protected override double EvaluateInternal(RuleContext context)
+    {
+        return Regex.IsMatch(context.Evidence.Name) 
+            ? 1.0 
+            : 0;
+    }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = null;
+        var val = Regex.Match(context);
+        
+        if (!val.Success)
+            return false;
+
+        matches = [val];
         return true;
     }
 }
@@ -186,13 +218,15 @@ internal sealed class HasExtensionRule : RuleNodeBase
     protected override double EvaluateInternal(RuleContext context)
     {
         var entries = context.Evidence.Entries;
-        int count = entries.Where(x=>new FileInfo(x).Extension == Ext).Count();
-        return count >= MinCount ? 1.0 : 0;
+        int count = entries.Count(x => new FileInfo(x).Extension == Ext);
+        return count >= MinCount 
+            ? 1.0 
+            : 0;
     }
 
     protected override bool MatchInternal(string context, out List<Match> matches)
     {
-        matches = new();
+        matches = null;
         var val = context.Contains(Ext);
         if (!val)
             return false;
@@ -203,6 +237,54 @@ internal sealed class HasExtensionRule : RuleNodeBase
 }
 
 // --------------------------------------------------------------------------------------------------------------------
+
+internal sealed class EntriesRule : RuleNodeBase
+{
+    private readonly IRuleNode[] Rules;
+
+    public EntriesRule(params IRuleNode[] rules) : base(1, ExecutionPhase.Shallow)
+    {
+        Rules = rules;
+    }
+
+    protected override double EvaluateInternal(RuleContext context)
+    {
+        if (Rules.Length == 0)
+            return 0;
+
+        double raw = 0, max = 0;
+
+        foreach (var rule in Rules)
+        {
+            if (context.Phase < rule.MinPhase)
+                continue;
+
+            var score = 0.0;
+            foreach (var item in context.Evidence.Entries)
+            {
+                var childContext = new RuleContext
+                {
+                    Evidence = new DirectoryEvidence(item, context.Evidence.Root, null),
+                    Phase = context.Phase
+                };
+                
+                score += rule.Evaluate(childContext);
+            }
+
+            if (context.Phase == ExecutionPhase.Shallow && score < 0.1)
+                return 0; // агрессивный early stop
+
+            max += rule.Weight;
+            raw += score;
+        }
+        return raw / max;
+    }
+
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        throw new NotImplementedException();
+    }
+}
 
 internal sealed class RegexRule : RuleNodeBase
 {
@@ -216,18 +298,20 @@ internal sealed class RegexRule : RuleNodeBase
     protected override double EvaluateInternal(RuleContext context)
     {
         var entries = context.Evidence.Entries;
-        return entries.Any(x => Regex.IsMatch(x)) ? 1.0 : 0;
+        return entries.Any(x => Regex.IsMatch(x)) 
+            ? 1.0 
+            : 0;
     }
 
     protected override bool MatchInternal(string context, out List<Match> matches)
     {
-        matches = new();
+        matches = null;
         var val = Regex.Match(context);
 
         if (!val.Success)
             return false;
 
-        matches.Add(val);
+        matches = [val];
         return true;
     }
 }
@@ -291,8 +375,8 @@ internal sealed class OrRule : RuleNodeBase
 
     protected override double EvaluateInternal(RuleContext context)
     {
-        double max = 0;
-        double maxWeight = 0;
+        double max = 0, maxWeight = 0;
+
         foreach (var r in Rules)
         {
             var score = r.Evaluate(context);
@@ -302,8 +386,44 @@ internal sealed class OrRule : RuleNodeBase
                 maxWeight = r.Weight;
             }
         }
+        return maxWeight > 0 
+            ? max / maxWeight 
+            : 0;
+    }
 
-        return maxWeight > 0 ? max / maxWeight : 0;
+    protected override bool MatchInternal(string context, out List<Match> matches)
+    {
+        matches = new();
+        foreach (var item in Rules)
+        {
+            if (item.Match(context, out var math))
+            {
+                matches.AddRange(math);
+            }
+        }
+
+        return matches.Count > 0;
+    }
+}
+
+internal sealed class OptionalRule : RuleNodeBase
+{
+    readonly RuleNodeBase[] Rules;
+
+    public OptionalRule(params RuleNodeBase[] rules) : base(1, ExecutionPhase.Shallow)
+    {
+        Rules = rules;
+    }
+
+    protected override double EvaluateInternal(RuleContext context)
+    {
+        var entries = context.Evidence.Entries;
+        var matched = Rules.Sum(r => r.Evaluate(context));
+
+        // Возвращаем не абсолютный ноль, чтобы не руинить матч - т.к. эти правила опциональны
+        return matched < 0.01
+            ? 0.001
+            : Math.Min(1, matched / Rules.Length);
     }
 
     protected override bool MatchInternal(string context, out List<Match> matches)
@@ -332,46 +452,14 @@ internal sealed class NotRule : RuleNodeBase
 
     protected override double EvaluateInternal(RuleContext context)
     {
-        return Inner.Evaluate(context) > 0 ? 0 : 1.0;
+        return Inner.Evaluate(context) > 0 
+            ? 0 
+            : 1.0;
     }
-
 
     protected override bool MatchInternal(string context, out List<Match> matches)
     {
         throw new NotSupportedException("Not Match Rule не поддерживается");
-    }
-}
-
-internal sealed class OptionalRule : RuleNodeBase
-{
-    readonly RuleNodeBase[] Rules;
-
-    public OptionalRule(params RuleNodeBase[] rules) : base(1, ExecutionPhase.Shallow)
-    {
-        Rules = rules;
-    }
-
-    protected override double EvaluateInternal(RuleContext context)
-    {
-        var entries = context.Evidence.Entries;
-        var matched = Rules.Sum(r => r.Evaluate(context));
-
-        // Возвращаем не абсолютный ноль, чтобы не руинить матч - т.к. эти правила опциональны
-        return Rules.Length == 0 || matched < 0.01 ? 0.001 : Math.Min(1, matched / Rules.Length);
-    }
-
-    protected override bool MatchInternal(string context, out List<Match> matches)
-    {
-        matches = new();
-        foreach (var item in Rules)
-        {
-            if (item.Match(context, out var math))
-            {
-                matches.AddRange(math);
-            }
-        }
-
-        return matches.Count > 0;
     }
 }
 
@@ -386,24 +474,17 @@ internal sealed class RootRule : RuleNodeBase
 
     protected override double EvaluateInternal(RuleContext context)
     {
-        IEnumerable<Match>? matched = null;
-        foreach (var r in Rules)
-        {
-            if(r.Match(context.Evidence.Path, out var matches))
-            {
-                matched = matched?.Union(matches) ?? matches;
-            }            
-        }
-
-        return matched is not null && matched.Any() ? 1 : 0;
+        return Rules.Any(r=>r.Match(context.Evidence.Name, out _)) 
+            ? 1 
+            : 0;
     }
 
     protected override bool MatchInternal(string context, out List<Match> matches)
     {
-        matches = new();
-        foreach (var item in Rules)
+        matches = [];
+        foreach (var r in Rules)
         {
-            if (item.Match(context, out var math))
+            if (r.Match(context, out var math))
             {
                 matches.AddRange(math);
             }

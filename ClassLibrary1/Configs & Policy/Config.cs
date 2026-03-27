@@ -15,7 +15,8 @@ public enum ESourceType
 public class Config
 {
     Dictionary<ESourceType, List<string>> UsersPath { get; } = new();
-    public int MaxScanDepth { get; set; } = 2;
+    public short MaxScanDepth { get; set; } = 2;
+    public short MaxDataScanDepth { get; set; } = 1;
     public short MaxAppIndexerDepth { get; set; } = 2;
 
     public Config() {}

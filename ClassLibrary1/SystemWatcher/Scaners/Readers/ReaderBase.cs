@@ -1,8 +1,7 @@
 ﻿
+namespace CORE.SystemWatcher.Scaners.Readers;
 
-namespace CORE.SystemWatcher.Scaners.Factory;
-
-internal abstract class ScannerBase(string repo)
+internal abstract class ReaderBase(string repo)
 {
     /// <summary>
     /// Шаблон пути, который может обработать сканнер

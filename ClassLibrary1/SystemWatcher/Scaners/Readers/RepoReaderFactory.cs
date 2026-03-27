@@ -3,17 +3,17 @@ using System.Text.RegularExpressions;
 
 using CORE.Helpers;
 
-namespace CORE.SystemWatcher.Scaners.Factory;
+namespace CORE.SystemWatcher.Scaners.Readers;
 
-internal class ScannerFactory
+internal class RepoReaderFactory
 {
-    List<ScannerBase> Scaners { get; } = new();
+    List<ReaderBase> Scaners { get; } = new();
 
     /// <summary>
     /// 
     /// </summary>
     /// <param name="scanner"></param>
-    internal void SetScanner(ScannerBase scanner)
+    internal void SetScanner(ReaderBase scanner)
     {
         Scaners.Add(scanner);
     }
@@ -23,7 +23,7 @@ internal class ScannerFactory
     /// </summary>
     /// <param name="path"></param>
     /// <returns></returns>
-    internal ScannerBase? Get(string path)
+    internal ReaderBase? Get(string path)
     {
         foreach (var scanner in Scaners)
         {
@@ -38,11 +38,11 @@ internal class ScannerFactory
 /// <summary>
 /// Легкий сканер репозиториев WindowsStore
 /// </summary>
-internal class WindowsAppsScanner : ScannerBase
+internal class WindowsAppsReader : ReaderBase
 {
-    public static WindowsAppsScanner Instance { get; } = new();
+    public static WindowsAppsReader Instance { get; } = new();
 
-    internal WindowsAppsScanner() : base("WindowsApps") { }
+    internal WindowsAppsReader() : base("WindowsApps") { }
 
     internal override bool Can_Handle(string path)
     {
@@ -67,13 +67,13 @@ internal class WindowsAppsScanner : ScannerBase
     }
 }
 
-internal class SourceScanner : ScannerBase
+internal class SourceReader : ReaderBase
 {
-    public static SourceScanner Instance { get; } = new();
+    public static SourceReader Instance { get; } = new();
 
     string[] Blacklist;
 
-    internal SourceScanner() : base("\\")
+    internal SourceReader() : base("\\")
     {
         Blacklist = ["Common Files", "Microsoft SDK", "WindowsPowerShell", 
             "Microsoft SDKs", "microsoft shared", "Microsoft Shared", 
@@ -99,9 +99,9 @@ internal class SourceScanner : ScannerBase
     }
 }
 
-//internal class DefaultScanner : AScanner
+//internal class DefaultReader : ReaderBase
 //{
-//    internal DefaultScanner() : base("\\") { }
+//    internal DefaultReader() : base("\\") { }
 
 //    internal override bool Can_Handle(string path)
 //    {

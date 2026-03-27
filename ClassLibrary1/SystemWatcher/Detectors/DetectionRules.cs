@@ -28,18 +28,22 @@ namespace CORE.SystemWatcher.Detectors
 
         internal static RuleNodeBase HasLicence         = new RequireAnyRegex("LICENSE");
 
-        internal static RuleNodeBase HasData            = new RequireAnyRegex("data");
+        internal static RuleNodeBase HasData            = new RequireAnyRegex("(?<!app)data");
 
-        internal static RuleNodeBase HasJunk            = new RequireAnyRegex("log", "report");
+        internal static RuleNodeBase HasJunk            = new RequireAnyRegex("log", "report", "cache", "crash", "dump");
 
-        internal static RuleNodeBase HasConfig          = new RequireAnyRegex("config", "settings", @"\.yaml", @"\.json", @"(?!^desktop\.ini).*\.ini");
+        internal static RuleNodeBase HasConfig          = new RequireAnyRegex("config", "manifest", "settings", @"\.yaml", @"\.json", @"(?!^desktop\.ini).*\.ini");
+        
+        internal static RuleNodeBase HasSave            = new RequireAnyRegex("save");
+
+        internal static RuleNodeBase HasModes           = new RequireAnyRegex("mode");
 
         internal static RuleNodeBase HasLocalization    = new RequireAnyRegex("locals", "lang", "localization", @"^[a-z]{2}-[a-z]{2}$", @"^[a-z]{2}$");
 
         // ---------------------------------------------------------------------------------------------------------------------------
 
         internal static EntityRules DetectorWindowsApp = new("WindowsStoreApp", TypeDetection.Application, 100,
-                new NotRule(new RootPathRegex("_neutral_")),
+                new NotRule(new RootRegex("_neutral_")),
                 new RequireRegex(@"AppxSignature\.", @"AppxBlockMap\.") { Weight = 6},
                 //new RequireAnyRegex(6, patterns: [@"\.exe", "^app$", @"\.app\.", @"\\.([^.\\]+)[^\\]*\\\1(?:$|\\)"]),
                 new RequireAnyRegex(@"AppxManifest\.", @"AppxMetadata\.") { Weight = 5}
@@ -47,7 +51,7 @@ namespace CORE.SystemWatcher.Detectors
         { Threshold = 1 };
 
         internal static EntityRules DetectorSteamGame = new("SteamGame", TypeDetection.Installation, 90,
-                new RootPathRegex(@"steamapps\common") { Weight = 2}
+                new PathRegex(@"steamapps\common") { Weight = 2}
             //new RequireRegex(20, patterns: @"steam_api\d*\.dll"),
             //new OptionalRegex(1, patterns: [@"bin\d*", @"engine"])
             )
@@ -103,7 +107,7 @@ namespace CORE.SystemWatcher.Detectors
         // ---------------------------------------------------------------------------------------------------------------------------
 
         internal static EntityRules DetectorSDK = new("SDK", TypeDetection.SDK, 70,
-                new RootPathRegex(RXHelpers.GetFileNamePattern("sdk.*\\$")) { Weight = 2 },
+                new RootRegex(RXHelpers.GetFileNamePattern("sdk.*\\$")) { Weight = 2 },
                 new OptionalRule(HasBin, HasLib) { Weight = 2 }
             )
         { Threshold = 0.8 };
@@ -132,20 +136,23 @@ namespace CORE.SystemWatcher.Detectors
                 )
             );
 
-        internal static EntityRules DetectorJunk = new("Junk", TypeDetection.Logs, 55, HasJunk);
-        internal static EntityRules DetectorConfig = new("Config", TypeDetection.Config, 55, HasConfig);
+        internal static EntityRules DetectorJunk = new("Junk", TypeDetection.Logs, 55, new RootRule(HasJunk));
+        internal static EntityRules DetectorConfig = new("Config", TypeDetection.Config, 55, new RootRule(HasConfig));
+
+        internal static EntityRules DetectorSaves = new("Saves", TypeDetection.Data, 55, new RootRule(HasSave));
+        internal static EntityRules DetectorMods = new("Mods", TypeDetection.Data, 55, new RootRule(HasModes));
 
         internal static EntityRules DetectorData = new("DataDir", TypeDetection.Data, 50,
                 new OrRule(
-                    new RequireAnyRegex(@"resources") {Weight = 1.5},
-                    HasData,
-                    HasLicence,
-                    HasLocalization
+                    new RootRegex(@"resources") {Weight = 1.5},
+                    new RootRule(HasData),
+                    new RootRule(HasLicence),
+                    new RootRule(HasLocalization)
                 )
             )
         { Threshold = 0.5 };
 
-        internal static EntityRules DetectorExecutables = new("Executables", TypeDetection.Executers, 10, HasExecution);
+        internal static EntityRules DetectorExecutables = new("Executables", TypeDetection.Executers, 10, new RootRule(HasExecution));
 
         // ---------------------------------------------------------------------------------------------------------------------------
 

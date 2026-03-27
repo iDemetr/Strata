@@ -1,7 +1,4 @@
-﻿using System;
-using System.Text;
-using System.Text.RegularExpressions;
-
+﻿
 namespace CORE.SystemWatcher.Interfaces;
 
 internal enum TypeDetection { 
@@ -19,17 +16,17 @@ internal enum ExecutionPhase
 
 internal sealed class DirectoryEvidence
 {
-    public string Path { get; }
-    public string Name { get; }
-    public string Root { get; }
-    public string RelativePath { get; }
+    public string Path                          { get; init; }
+    public string Name                          { get; init; }
+    public string Root                          { get; init; }
+    public string RelativePath                  { get; init; }
 
-    public IReadOnlyList<string> Entries { get; }
+    public IReadOnlyList<string> Entries        { get; init; }
 
     public DirectoryEvidence(string path, string root, IEnumerable<string> entries)
     {
         Name = System.IO.Path.GetFileName(path) ?? "";
-        Entries = entries.ToList();
+        Entries = entries?.ToList();
 
         Path = path;
         Root = root;
@@ -39,17 +36,17 @@ internal sealed class DirectoryEvidence
 
 internal sealed class RuleContext
 {
-    public required DirectoryEvidence Evidence { get; init; }
-    public required ExecutionPhase Phase { get; init; }
+    public required DirectoryEvidence Evidence  { get; init; }
+    public required ExecutionPhase Phase        { get; init; }
 }
 
 internal sealed class DetectionResult
 {
-    public required string EntityId { get; init; }
-    public required TypeDetection Type { get; init; }
-    public required int Priority { get; init; }
-    public required DirectoryEvidence Evidence { get; init; }
+    public required string EntityId             { get; init; }
+    public required TypeDetection Type          { get; init; }
+    public required int Priority                { get; init; }
+    public required DirectoryEvidence Evidence  { get; init; }
 
     /// <summary>Нормализованный score 0..1</summary>
-    public required double Score { get; init; }
+    public required double Score                { get; init; }
 }

@@ -1,8 +1,8 @@
 ﻿
 using CORE.SystemWatcher.Indexer;
-using CORE.SystemWatcher.Scaners;
 using CORE.SystemWatcher.Applications;
 using CORE.SystemWatcher.Applications.Assembly;
+using CORE.SystemWatcher.Scaners.FSScanner;
 
 namespace CORE.SystemWatcher;
 
@@ -60,7 +60,7 @@ public class SystemWatcher
     {
         Config = config;
         SystemEnvairment = envairment;
-        FSScanner = new(Config);
+        FSScanner = new(Config, Library);
         Indexer = new(Stats, Config);
         AppBuilder = new(Indexer, Library);
         SourceAggregation = new(Config, envairment);
@@ -85,9 +85,9 @@ public class SystemWatcher
 
 #if DEBUG
         Console.WriteLine($"============================================================= Not detected: {notDetected.Count}");
-        Console.WriteLine(string.Join("\n", notDetected.Select(x => x.Path)));
+        //Console.WriteLine(string.Join("\n", notDetected.Select(x => x.Path)));
         Console.WriteLine($"============================================================= Candidates: {detections.Count}");
-        Console.WriteLine(string.Join("\n", detections.Select(x => x.Evidence.Path)));
+        //Console.WriteLine(string.Join("\n", detections.Select(x => x.Evidence.Path)));
         Console.WriteLine("=============================================================");
 #endif
 
@@ -105,7 +105,7 @@ public class SystemWatcher
 
 #if DEBUG
         Console.WriteLine($"============================================================= Remains: {remains.Count}");
-        Console.WriteLine(string.Join("\n", remains.Select(x=>x.Path)));
+        //Console.WriteLine(string.Join("\n", remains.Select(x=>x.Path)));
         Console.WriteLine("=============================================================");
 #endif
 
@@ -116,10 +116,10 @@ public class SystemWatcher
         Console.WriteLine($"... {DateTime.Now - start}");
 
 #if DEBUG
-        Console.WriteLine($"============================================================= Not detected: {notDetected.Count}");
+        Console.WriteLine($"============================================================= Not detected: {notDetected1.Count}");
         Console.WriteLine(string.Join("\n", notDetected1.Select(x => x.Path)));
         Console.WriteLine($"============================================================= Candidates: {detections.Count}");
-        Console.WriteLine(string.Join("\n", detections.Select(x => x.Evidence.Path)));
+        //Console.WriteLine(string.Join("\n", detections.Select(x => x.Evidence.Path)));
         Console.WriteLine("=============================================================");
 #endif
 
