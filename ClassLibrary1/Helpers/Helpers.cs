@@ -7,7 +7,7 @@ namespace CORE.Helpers;
 //  Хелпер: GetOrAdd для Dictionary
 // ─────────────────────────────────────────────────────────────────────────────
 
-internal static class DictionaryExtensions
+public static class DictionaryExtensions
 {
     public static TValue GetOrAdd<TKey, TValue>(
         this Dictionary<TKey, TValue> dict, TKey key,
@@ -33,6 +33,42 @@ public static class Similarity
             return 0;
 
         return (double)intersection / union;
+    }
+}
+
+public static class StringExtensions
+{
+    // ── Prefix (симметричный) ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// Возвращает true если один нормализованный string является префиксом другого.
+    /// Симметрично: A prefix B ИЛИ B prefix A.
+    /// Минимальная длина префикса — MinPrefixLength.
+    /// </summary>
+    public static bool IsPrefixMatch(this string a, string b, int MinPrefixLength)
+    {
+        if (a.Length < MinPrefixLength || b.Length < MinPrefixLength)
+            return false;
+
+        return b.StartsWith(a, StringComparison.Ordinal)
+            || a.StartsWith(b, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// В IsPrefixMatch возвращай не bool а int? (null = не совпало, иначе расстояние)
+    /// </summary>
+    /// <param name="a"></param>
+    /// <param name="b"></param>
+    /// <returns></returns>
+    public static int? PrefixDistance(this string a, string b, int MinPrefixLength)
+    {
+        if (a.Length < MinPrefixLength || b.Length < MinPrefixLength)
+            return null;
+        if (b.StartsWith(a, StringComparison.Ordinal))
+            return b.Length - a.Length;  // "Microsoft" → "Microsoft SQL Server" = 11
+        if (a.StartsWith(b, StringComparison.Ordinal))
+            return a.Length - b.Length;
+        return null;
     }
 }
 

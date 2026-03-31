@@ -36,7 +36,7 @@ internal sealed class EntityRules
 
         return new DetectionResult
         {
-            EntityId = Id,
+            DetectorID = Id,
             Type = Type,
             Evidence = context.Evidence,
             Priority = this.Priority,

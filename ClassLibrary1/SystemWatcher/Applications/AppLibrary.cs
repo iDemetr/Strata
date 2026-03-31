@@ -1,9 +1,11 @@
 ﻿
 using System.Text;
 
+using CORE.SystemWatcher.Applications.Assembly;
+
 namespace CORE.SystemWatcher.Applications;
 
-internal class AppLibrary
+public class AppLibrary
 {
     // ── Состояние ─────────────────────────────────────────────────────────────
 
@@ -42,45 +44,97 @@ internal class AppLibrary
         _artifacts.Add(key, value);
     }
 
-    //internal App Set(string appName, TypeDir type, string value)
-    //{
-    //    App app = Get(appName) ?? new App(appName);
-    //    app.SetDir(type, value);
-    //    library.TryAdd(appName, app);
-    //    return app;
-    //}
-
-    internal bool TryGetNamespace(string key, out Namespace ns)
+    public bool TryGetNamespace(string key, out Namespace ns)
     {
         ns = _namespaces.FirstOrDefault(kvp =>
             kvp.Key == key || kvp.Value.Alliases.Contains(key)
         ).Value;
-        
+
         return ns is not null;
     }
 
-    internal bool TryGetApp(string appName, out Product product)
+    public bool TryGetApp(string key, out Product product)
     {
         product = _products.FirstOrDefault(kvp =>
-            kvp.Key == appName || kvp.Value.Alliases.Contains(appName)
+            kvp.Key == key || kvp.Value.Alliases.Contains(key)
         ).Value;
 
         return product is not null;
     }
 
-    internal bool TryGetRelease(string key, out Release release)
+    public bool TryGetRelease(string key, out Release release)
     {
-        return _releases.TryGetValue(key, out release);        
+        return _releases.TryGetValue(key, out release);
     }
 
-    internal bool TryGetArtifact(string key, out ArtifactBase artifact)
+    public bool TryGetArtifact(string key, out ArtifactBase artifact)
     {
         return _artifacts.TryGetValue(key, out artifact);
     }
 
+    public bool DeepSearch(string key, out ILogicEntity item)
+    {
+        //try
+        //{
+            if (DeepSearchConflictResolver(LibraryMatcher.FindNamespace(key, _namespaces), out var ns))
+            {
+                item = ns;
+                return true;
+            }
+            if (DeepSearchConflictResolver(LibraryMatcher.FindProduct(key, _products), out var prod))
+            {
+                item = prod;
+                return true;
+            }
+        //}
+        //catch (Exception)
+        //{
+        //    throw;
+        //}
+
+        item = null;
+        return false;
+    }
+
+    /// <summary>
+    /// FindInternal уже возвращает IReadOnlyList отсортированный по Distance.
+    /// Берём первый (наименьшее Distance = наиболее точное совпадение).
+    /// Если первые несколько имеют одинаковый Distance — берём первый из них
+    /// (дальнейший disambiguation на усмотрение вызывающего).
+    /// </summary>
+    bool DeepSearchConflictResolver<T>(IReadOnlyList<LibMatch<T>> matches, out T item) where T : class, ILogicEntity
+    {
+        if (matches.Count == 0)
+        {
+            item = null;
+            return false;
+        }
+
+        item = matches[0].Value;
+        return true;
+
+        //// Fuzzy поиск через матчер
+        //if (matches.Count() == 1)
+        //{
+        //    // Единственное совпадение — используем
+        //    item = matches.First().Value;
+        //    return true;
+        //}
+        //else if (matches.Any())
+        //{
+        //    // Несколько кандидатов — берём с наибольшей стратегией (меньший enum = лучше)
+        //    // При равенстве — первый. Вызывающий может расширить логику позже.
+        //    item = matches.MinBy(m => m.Distance).Value;
+        //    return true;
+        //}
+
+        //item = null;
+        //return false;
+    }
+
     public override string ToString()
     {
-        StringBuilder sb = new StringBuilder();
+        var sb = new StringBuilder();
         foreach (var app in _namespaces)
         {
             sb.AppendLine(app.Value.ToString());

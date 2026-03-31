@@ -47,12 +47,14 @@ internal class WindowsAppsReader : ReaderBase
     internal override bool Can_Handle(string path)
     {
         //return false;
+        // TODO: вынести в конфиги
         var res = Regex.IsMatch(path, $@"\\{Repo}$") ||
             Regex.IsMatch(path, $@"\\ModifiableWindowsApps$") ||
-            Regex.IsMatch(path, $@"\\{Repo}\\Deleted$") ||
-            Regex.IsMatch(path, $@"\\{Repo}\\MovedPackage$") ||
-            Regex.IsMatch(path, $@"\\{Repo}\\Mutable$") ||
-            Regex.IsMatch(path, $@"\\{Repo}\\MutableBackup$");
+            Regex.IsMatch(path, $@"{Repo}\\Deleted$") ||
+            Regex.IsMatch(path, $@"{Repo}\\MovedPackage$") ||
+            Regex.IsMatch(path, $@"{Repo}\\Mutable$") ||
+            Regex.IsMatch(path, $@"{Repo}\\MutableBackup$");
+            //Regex.IsMatch(path, $@"AppData\\Local\\Packages$");
 
         return res;
     }
@@ -75,6 +77,7 @@ internal class SourceReader : ReaderBase
 
     internal SourceReader() : base("\\")
     {
+        // TODO: вынести в конфиги
         Blacklist = ["Common Files", "Microsoft SDK", "WindowsPowerShell", 
             "Microsoft SDKs", "microsoft shared", "Microsoft Shared", 
             "Windows Kits", "WindowsApps", "Reference Assemblies"];
@@ -92,6 +95,24 @@ internal class SourceReader : ReaderBase
     internal override IEnumerable<string> Scan(string path)
     {
         if (IOHelpers.TryEnumerateDirectories(path, "*", out var childs, opt: SearchOption.TopDirectoryOnly))
+        {
+            foreach (var dir in childs) yield return dir;
+        }
+        yield break;
+    }
+}
+
+internal class RepoFileReader : ReaderBase
+{
+    public static RepoFileReader Instance { get; } = new();
+
+    internal RepoFileReader() : base("\\") { }
+
+    internal override bool Can_Handle(string path) => true;
+
+    internal override IEnumerable<string> Scan(string path)
+    {
+        if (IOHelpers.TryEnumerateFiles(path, "*", out var childs, opt: SearchOption.TopDirectoryOnly))
         {
             foreach (var dir in childs) yield return dir;
         }

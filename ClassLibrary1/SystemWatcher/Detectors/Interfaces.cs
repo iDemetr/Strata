@@ -21,12 +21,12 @@ internal sealed class DirectoryEvidence
     public string Root                          { get; init; }
     public string RelativePath                  { get; init; }
 
-    public IReadOnlyList<string> Entries        { get; init; }
+    public IReadOnlyList<string>? Entries        { get; init; }
 
-    public DirectoryEvidence(string path, string root, IEnumerable<string> entries)
+    public DirectoryEvidence(string path, string root, IEnumerable<string>? entries)
     {
         Name = System.IO.Path.GetFileName(path) ?? "";
-        Entries = entries?.ToList();
+        Entries = entries?.ToList() ?? null;
 
         Path = path;
         Root = root;
@@ -42,10 +42,11 @@ internal sealed class RuleContext
 
 internal sealed class DetectionResult
 {
-    public required string EntityId             { get; init; }
+    public required string DetectorID             { get; init; }
     public required TypeDetection Type          { get; init; }
     public required int Priority                { get; init; }
     public required DirectoryEvidence Evidence  { get; init; }
+    public string? Key { get; init; } = null;
 
     /// <summary>Нормализованный score 0..1</summary>
     public required double Score                { get; init; }

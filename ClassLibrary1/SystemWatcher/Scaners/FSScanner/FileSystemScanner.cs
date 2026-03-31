@@ -42,6 +42,7 @@ internal class FileSystemScanner
         var ASF = new RepoReaderFactory();
         ASF.SetScanner(WindowsAppsReader.Instance);
         ASF.SetScanner(SourceReader.Instance);
+        //ASF.SetScanner(RepoFileReader.Instance); // TODO: Найти применение в другом месте. Конфликтует с SourceReader
 
         var DSF = new RepoReaderFactory();
         DSF.SetScanner(SourceReader.Instance);
@@ -59,20 +60,20 @@ internal class FileSystemScanner
         ADE.Register(DetectionRules.DetectorPortableApp);
         ADE.Register(DetectionRules.DetectorSingleApp);
 
-        var DDE = new DetectionEngine();
-        DDE.Register(DetectionRules.DetectorUpdater);
-        DDE.Register(DetectionRules.DetectorInstaller);
-        DDE.Register(DetectionRules.DetectorUninstaller);
-        DDE.Register(DetectionRules.DetectorSDK);
-        DDE.Register(DetectionRules.DetectorConfig);
-        DDE.Register(DetectionRules.DetectorJunk);
-        DDE.Register(DetectionRules.DetectorData);
-        DDE.Register(DetectionRules.DetectorMods);
-        DDE.Register(DetectionRules.DetectorSaves);
-        DDE.Register(DetectionRules.DetectorExecutables);
+        //var DDE = new DetectionEngine();
+        //DDE.Register(DetectionRules.DetectorUpdater);
+        //DDE.Register(DetectionRules.DetectorInstaller);
+        //DDE.Register(DetectionRules.DetectorUninstaller);
+        //DDE.Register(DetectionRules.DetectorSDK);
+        //DDE.Register(DetectionRules.DetectorConfig);
+        //DDE.Register(DetectionRules.DetectorJunk);
+        //DDE.Register(DetectionRules.DetectorData);
+        //DDE.Register(DetectionRules.DetectorMods);
+        //DDE.Register(DetectionRules.DetectorSaves);
+        //DDE.Register(DetectionRules.DetectorExecutables);
 
         AppScanStrategy = new(ASF, ADE, Config.MaxScanDepth);
-        DataScanStrategy = new(DSF, DDE, Library, Config.MaxDataScanDepth);
+        DataScanStrategy = new(DSF, Library, Config.MaxDataScanDepth);
     }
 
     /// <summary>

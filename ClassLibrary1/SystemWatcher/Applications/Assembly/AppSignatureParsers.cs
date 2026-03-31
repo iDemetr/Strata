@@ -48,7 +48,8 @@ internal sealed class AppSignatureParsersFactory
         foreach (var p in Parsers)
             if (p.CanParse(evidence))
                 return p.IsDeterministic(evidence);
-        return false;  // DefaultParser — не детерминированный
+
+        return DefaultParser.Instance.IsDeterministic(evidence);
     }
 
     /// <summary>
@@ -73,8 +74,8 @@ internal sealed class AppSignatureParsersFactory
 
 internal sealed class WindowsAppsParser : IAppSignatureParser
 {
-    public bool CanParse(DirectoryEvidence dir) => dir.Path.Contains(@"\WindowsApps\");
-       
+    public bool CanParse(DirectoryEvidence dir) => dir.Path.Contains(@"\WindowsApps\"); // TODO: вынести в конфиги
+
     public bool IsDeterministic(DirectoryEvidence evidence) => true;
 
     public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)
@@ -124,7 +125,7 @@ internal sealed class WindowsAppsParser : IAppSignatureParser
 
         // ── Топология WindowsApps
         chain.Add(ArtifactDescriptorFabric.Ns(nsName));
-        chain.Add(ArtifactDescriptorFabric.Product(prodName));
+        chain.Add(ArtifactDescriptorFabric.Product(prodName.Replace("Microsoft", ""))); // TODO: вынести в конфиги
 
         if (releaseChannel != null || releaseVersion != null)
         {
@@ -145,8 +146,8 @@ internal sealed class WindowsAppsParser : IAppSignatureParser
 
 internal sealed class ScoopParser : IAppSignatureParser
 {
-    public bool CanParse(DirectoryEvidence dir) => dir.Root.Contains(@"\Scoop\");
-    
+    public bool CanParse(DirectoryEvidence dir) => dir.Root.Contains(@"\Scoop\"); // TODO: вынести в конфиги
+
     public bool IsDeterministic(DirectoryEvidence evidence) => true;
 
     public IReadOnlyList<ArtifactDescriptor> Parse(DirectoryEvidence dir)

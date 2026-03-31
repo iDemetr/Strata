@@ -87,14 +87,15 @@ internal static class PathTopology
 
     static void NameHandler(PathBuildingState state, in PathAtom atom)
     {
-        if (state.nsName is null)
+        if (state.nsName is null && state.prodName is null)
         {
             state.nsName = atom.Normal;
             state.chain.Add(ArtifactDescriptorFabric.Ns(state.nsName));
         }
         else if (state.prodName is null)
         {
-            state.prodName = atom.Normal;
+            var nm = atom.Normal.Replace("Microsoft", "").Trim(); // TODO: вынести в конфиги или найти другое решение
+            state.prodName = nm;
             state.chain.Add(ArtifactDescriptorFabric.Product(state.prodName));
         }
         else //if (state.compName is null)
@@ -140,7 +141,8 @@ internal static class PathTopology
     {
         if (state.prodName is null)
         {
-            state.prodName = state.nsName;
+            state.prodName = state.nsName.Replace("Microsoft", "").Trim(); // TODO: вынести в конфиги или найти другое решение
+            //state.chain.Remove(state.chain.First(x=>x.Role == DescriptorRole.Namespace));   // Удаляем ноду пространства имён, т.к. 
             state.chain.Add(ArtifactDescriptorFabric.Product(state.prodName));
         }
     }

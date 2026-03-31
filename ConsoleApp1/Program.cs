@@ -9,6 +9,7 @@ Console.WriteLine("Hello, World!");
 var conf = new Config();
 conf.SetCustomPath(ESourceType.ProgramsDir, "C:\\Programs");
 conf.SetCustomPath(ESourceType.ProgramsDir, "D:\\Programs");
+conf.SetCustomPath(ESourceType.ProgramsDir, "D:\\Programs\\portables");
 conf.SetCustomPath(ESourceType.GameDir, "C:\\Game");
 conf.SetCustomPath(ESourceType.GameDir, "D:\\Game");
 
@@ -19,3 +20,6 @@ watcher.Refresh();
 
 Console.WriteLine("=======================================================================");
 //Console.WriteLine(watcher.Library.ToString());
+
+var path = Path.GetFullPath("..\\..\\..\\..\\AppLibrary.txt");
+File.WriteAllText(path, watcher.Library.ToString());

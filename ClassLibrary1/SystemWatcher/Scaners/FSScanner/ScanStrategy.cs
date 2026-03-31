@@ -151,7 +151,7 @@ internal sealed class InstallDetectionPolicy : IScanPolicy
     public void OnDetected(DetectionResult result, ScanResult acc)
     {
 #if DEBUG
-        //Console.WriteLine($"{result.Evidence.Path}:{result.EntityId} {result.Type} {result.Score}");
+        //Console.WriteLine($"{result.Evidence.Path}:{result.DetectorID} {result.Type} {result.Score}");
 #endif
         acc.Detections.Add(result);
     }
@@ -164,12 +164,10 @@ internal sealed class InstallDetectionPolicy : IScanPolicy
 /// </summary>
 internal sealed class LibraryBindingPolicy : IScanPolicy
 {
-    DetectionEngine Engine { get; init; }
     AppLibrary Library { get; init; }
 
-    public LibraryBindingPolicy(DetectionEngine engine, AppLibrary library)
+    public LibraryBindingPolicy(AppLibrary library)
     {
-        Engine = engine;
         Library = library;
     }
 
@@ -178,19 +176,21 @@ internal sealed class LibraryBindingPolicy : IScanPolicy
         IOHelpers.TryEnumerateFileSystemEntries(dir, "*", out var entries, SearchOption.TopDirectoryOnly);
         evidence = new DirectoryEvidence(dir, root, entries);
 
-        // Если имя директории известно библиотеке — это уже binding, не detection
-        if (Library.TryGetNamespace(evidence.Name, out _) || Library.TryGetApp(evidence.Name, out _))
+        if (Library.DeepSearch(evidence.Name, out ILogicEntity item))
         {
+            var key = (item as Product)?.Key ?? item.Name;
+
             result = new DetectionResult()
             {
-                EntityId = "LibraryBinding",
+                DetectorID = $"Just binding with {key}",
                 Evidence = evidence,
-                Type = TypeDetection.Data,
+                Type = TypeDetection.Unknow,
+                Key = key,
                 Priority = 0,
                 Score = 0,
             };
 
-            return true; // пойдёт в OnNotDetected для дальнейшего связывания
+            return true;
         }
 
         result = null;
@@ -200,7 +200,7 @@ internal sealed class LibraryBindingPolicy : IScanPolicy
     public void OnDetected(DetectionResult result, ScanResult acc)
     {
 #if DEBUG
-        Console.WriteLine($"{result.Evidence.Path}:{result.EntityId} {result.Type} {result.Score}");
+        Console.WriteLine($"{result.Evidence.Path}:{result.DetectorID} {result.Type} {result.Score}");
 #endif
         acc.Detections.Add(result);
     }
@@ -236,7 +236,7 @@ internal sealed class DeepClassifierPolicy : IScanPolicy
     public void OnDetected(DetectionResult result, ScanResult acc)
     {
 #if DEBUG
-        Console.WriteLine($"{result.Evidence.Path}:{result.EntityId} {result.Type} {result.Score}");
+        Console.WriteLine($"{result.Evidence.Path}:{result.DetectorID} {result.Type} {result.Score}");
 #endif
         acc.Detections.Add(result);
     }
@@ -265,11 +265,11 @@ internal class DataScanner: ScanStrategyBase
 {
     AppLibrary AppLibrary { get; init; }
 
-    public DataScanner(RepoReaderFactory sf, DetectionEngine de, AppLibrary library, short maxScanDepth)
+    public DataScanner(RepoReaderFactory sf, AppLibrary library, short maxScanDepth)
     {
         AppLibrary = library;
         Traversal = new RecursiveTraversal(sf, maxScanDepth);
-        Policy = new LibraryBindingPolicy(de, AppLibrary);
+        Policy = new LibraryBindingPolicy(AppLibrary);
     }    
 }
 

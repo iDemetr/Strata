@@ -18,18 +18,18 @@ internal static class NamespaceBuilder
 
 internal static class ProductBuilder
 {
-    internal static Product Build(ArtifactDescriptor desc, TypeEntity type, Namespace ns, bool isGhost = false)
+    internal static Product Build(ArtifactDescriptor desc, TypeEntity type, Namespace? ns, bool isGhost = false)
     {
         var key = GetKey(desc, ns);
-        var p = new Product(ns, desc.Name!, type, key) { IsGhost = isGhost };
+        var p = new Product(desc.Name!, type, key, parent: ns) { IsGhost = isGhost };
         p.Fingerprint.Add(desc.Name!);
 
-        ns.Products.Add(p);
-        ns.Fingerprint.Add(p.Name!);
+        ns?.Products.Add(p);
+        ns?.Fingerprint.Add(p.Name!);
         return p;
     }
 
-    internal static string GetKey(ArtifactDescriptor desc, Namespace ns) => $"{ns.ID}::{desc.Name}";
+    internal static string GetKey(ArtifactDescriptor desc, Namespace? ns) => $"{ns?.Name}::{desc.Name}";
 }
 
 internal static class ReleaseBuilder

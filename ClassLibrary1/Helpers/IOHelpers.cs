@@ -29,13 +29,16 @@ internal static class IOHelpers
         result = null;
         try
         {
-            result = Directory.EnumerateFileSystemEntries(path, pattern, opt);
-            return true;
+            if (Directory.Exists(path))
+            {
+                result = Directory.EnumerateFileSystemEntries(path, pattern, opt);
+                return true;
+            }
         }
         catch (UnauthorizedAccessException)
         {
             // Пропускаем директории без доступа
-            Console.WriteLine("{0} Inaccessable.", path);
+            Console.WriteLine("ERROR: {0} Inaccessable.", path);
         }
         return false;
     }
@@ -45,13 +48,35 @@ internal static class IOHelpers
         result = null;
         try
         {
-            result = Directory.EnumerateDirectories(path, pattern, opt);
-            return true;
+            if (Directory.Exists(path))
+            {
+                result = Directory.EnumerateDirectories(path, pattern, opt);
+                return true;
+            }
         }
         catch (UnauthorizedAccessException)
         {
             // Пропускаем директории без доступа
-            Console.WriteLine("{0} Inaccessable.", path);
+            Console.WriteLine("ERROR: {0} Inaccessable.", path);
+        }
+        return false;
+    }
+
+    public static bool TryEnumerateFiles(string path, string pattern, out IEnumerable<string>? result, SearchOption opt = SearchOption.AllDirectories)
+    {
+        result = null;
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                result = Directory.EnumerateFiles(path, pattern, opt);
+                return true;
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Пропускаем директории без доступа
+            Console.WriteLine("ERROR: {0} Inaccessable.", path);
         }
         return false;
     }

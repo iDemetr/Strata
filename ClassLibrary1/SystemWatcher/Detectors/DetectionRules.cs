@@ -100,9 +100,7 @@ namespace CORE.SystemWatcher.Detectors
                 HasExecution
             );
 
-        internal static EntityRules DetectorSingleApp = new("SingleApp", TypeDetection.Application, 30,
-                new RootRule(HasExecution)
-            );
+        internal static EntityRules DetectorSingleApp = new("SingleApp", TypeDetection.Application, 30, new RootRule(HasExecution) );
 
         // ---------------------------------------------------------------------------------------------------------------------------
 
@@ -159,12 +157,12 @@ namespace CORE.SystemWatcher.Detectors
         internal static EntityRules DetectorBranch = new("Branch", TypeDetection.Branch, 10,
                new RequireAnyRegex(
                    "branch", "stable", "demo", "preview", "insider", "alfa", "beta", 
-                   "lts", "latest", "release", "dev", "test"
+                   "lts", "latest", "release", "dev", "test", "portable"
                    )
             );
 
         internal static EntityRules DetectorArch = new("Arch", TypeDetection.Arch, 10,
-               new RequireAnyRegex("x64", "x86", "arm64", "arm", "amd64")
+               new RequireAnyRegex("x64", "x86", "arm64", @"[^\s]arm", "amd64")
             );
 
     }

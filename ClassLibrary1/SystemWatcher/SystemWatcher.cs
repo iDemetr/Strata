@@ -22,7 +22,7 @@ public class SystemWatcher
     /// <summary>
     /// 
     /// </summary>
-    internal AppLibrary Library { get; } = new();
+    public AppLibrary Library { get; } = new();
 
     /// <summary>
     /// Дополняет индексатор для ведения различной статистики по системе.
@@ -88,7 +88,7 @@ public class SystemWatcher
         //Console.WriteLine(string.Join("\n", notDetected.Select(x => x.Path)));
         Console.WriteLine($"============================================================= Candidates: {detections.Count}");
         //Console.WriteLine(string.Join("\n", detections.Select(x => x.Evidence.Path)));
-        Console.WriteLine("=============================================================");
+        //Console.WriteLine("=============================================================");
 #endif
 
         Console.WriteLine("================ Application assembly ================");
@@ -106,7 +106,7 @@ public class SystemWatcher
 #if DEBUG
         Console.WriteLine($"============================================================= Remains: {remains.Count}");
         //Console.WriteLine(string.Join("\n", remains.Select(x=>x.Path)));
-        Console.WriteLine("=============================================================");
+        //Console.WriteLine("=============================================================");
 #endif
 
         Console.WriteLine("==================== Scan AppData ===================");
@@ -120,13 +120,19 @@ public class SystemWatcher
         Console.WriteLine(string.Join("\n", notDetected1.Select(x => x.Path)));
         Console.WriteLine($"============================================================= Candidates: {detections.Count}");
         //Console.WriteLine(string.Join("\n", detections.Select(x => x.Evidence.Path)));
-        Console.WriteLine("=============================================================");
+        //Console.WriteLine("=============================================================");
 #endif
+
+        Console.WriteLine("================== AppData assembly ==================");
+
+        start = DateTime.Now;
+        AppBuilder.Build(detections, BuildMode.AttachOnly);
+        Console.WriteLine($"... {DateTime.Now - start}");
 
         Console.WriteLine("================== AppData bonding ==================");
 
         start = DateTime.Now;
-        //AppBuilder.Bonding(, out var remains1);
+        //AppBuilder.Bonding(notDetected1, out var remains1);
         Console.WriteLine($"... {DateTime.Now - start}");
 
 #if DEBUG

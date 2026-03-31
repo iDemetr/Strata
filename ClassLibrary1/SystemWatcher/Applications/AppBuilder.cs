@@ -38,7 +38,6 @@ internal sealed class AppBuilder
 
         _parsers.Register(new WindowsAppsParser());
         _parsers.Register(new ScoopParser());
-        // DefaultParser — fallback внутри фабрики
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -49,14 +48,25 @@ internal sealed class AppBuilder
     {
         foreach (var detection in detections)
         {
+            string? nsKey = null, prodKey = null;
+            if(detection.Key is not null)
+            {
+                var keys = detection.Key.Split("::");
+                nsKey = keys[0];
+                prodKey = keys.ElementAtOrDefault(1);
+            }
+
             var state = new AppBuildingState()
             {
-                mode = mode,
-                intent = DetectionIntent.Resolve(detection.Type),
-                artifactType = TypeConversions.ToArtifact(detection.Type),
-                entityType = TypeConversions.ToEntity(detection.Type),
-                compEntityType = TypeConversions.ComponentEntity(detection.Type),
-                fullPath = detection.Evidence.Path,
+                mode            = mode,
+                intent          = DetectionIntent.Resolve(detection.Type),
+                artifactType    = TypeConversions.ToArtifact(detection.Type),
+                entityType      = TypeConversions.ToEntity(detection.Type),
+                compEntityType  = TypeConversions.ComponentEntity(detection.Type),
+                fullPath        = detection.Evidence.Path,
+
+                nsKey = nsKey,
+                productKey = prodKey,
             };
 
             var chain = _parsers.Parse(detection.Evidence);
@@ -96,12 +106,12 @@ internal sealed class AppBuilder
 
         var state = new AppBuildingState()
         {
-            mode = mode,
-            intent = intent,
-            artifactType = TypeArtifact.Unknow,
-            entityType = TypeEntity.Unknow,
-            compEntityType = TypeEntity.Unknow,
-            fullPath = directory.Path,
+            mode            = mode,
+            intent          = intent,
+            artifactType    = TypeArtifact.Unknow,
+            entityType      = TypeEntity.Unknow,
+            compEntityType  = TypeEntity.Unknow,
+            fullPath        = directory.Path,
         };
 
         return BuildingMachine(state, chain);
@@ -121,12 +131,12 @@ internal sealed class AppBuilder
 
             var ok = descriptor.Role switch
             {
-                DescriptorRole.Namespace => NamespaceHandler(state),
-                DescriptorRole.Product => ProductHandler(state),
-                DescriptorRole.Release => ReleaseHandler(state),
-                DescriptorRole.Artifact => ArtifactHandler(state),
-                DescriptorRole.Component => ComponentHandler(state),
-                _ => true
+                DescriptorRole.Namespace    => NamespaceHandler(state),
+                DescriptorRole.Product      => ProductHandler(state),
+                DescriptorRole.Release      => ReleaseHandler(state),
+                DescriptorRole.Artifact     => ArtifactHandler(state),
+                DescriptorRole.Component    => ComponentHandler(state),
+                _ => throw new NotImplementedException()
             };
 
             // Только провал Namespace обрывает цепочку — без него некуда деградировать.
@@ -150,7 +160,7 @@ internal sealed class AppBuilder
     /// </summary>
     bool NamespaceHandler(AppBuildingState state)
     {
-        state.nsKey = NamespaceBuilder.GetKey(state.Desc);
+        state.nsKey ??= NamespaceBuilder.GetKey(state.Desc);
 
         if (!_library.TryGetNamespace(state.nsKey, out state.ns))
         {
@@ -172,13 +182,13 @@ internal sealed class AppBuilder
     {
         if (state.ns is null)
             throw new InvalidOperationException("Product без Namespace — нарушение инварианта цепочки.");
-
-        state.productKey = ProductBuilder.GetKey(state.Desc, state.ns);
+        
+        state.productKey ??= ProductBuilder.GetKey(state.Desc, state.ns);
 
         if (!_library.TryGetApp(state.productKey, out state.product) && state.CanCreate)
         {
-            state.product = ProductBuilder.Build(
-                state.Desc, state.entityType, state.ns, isGhost: state.IsGhostMode);
+            state.product = ProductBuilder.Build(state.Desc, state.entityType, state.ns, isGhost: state.IsGhostMode);
+
             _library.Append(state.productKey, state.product);
         }
 

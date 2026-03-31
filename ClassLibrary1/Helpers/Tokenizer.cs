@@ -57,6 +57,21 @@ internal static class Tokenizer
         return name.Trim();
     }
 
+    /// <summary>
+    /// Убирает разделители [-_. ] и приводит к нижнему регистру.
+    /// "NVIDIA Corporation" → "nvidiacorporation"
+    /// "EpicGamesLauncher"  → "epicgameslauncher"
+    /// "Epic Games"         → "epicgames"
+    /// </summary>
+    internal static string Normalize(string s)
+        => s.Replace("-", "")
+             .Replace("_", "")
+             .Replace(".", "")
+             .Replace("`", "")
+             .Replace("'", "")
+             .Replace(" ", "")
+             .ToLowerInvariant();
+
     internal static string[] SplitPath(string path)
     {
         return path.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);

@@ -5,6 +5,7 @@
     <Platform Name="x86" />
   </Configurations>
   <Folder Name="/Artifacts/">
+    <File Path="AppLibrary.txt" />
     <File Path="ARCHITECTURE.md" />
     <File Path="InstallDir templates.txt" />
     <File Path="output.txt" />
