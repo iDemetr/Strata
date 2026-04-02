@@ -1,23 +1,18 @@
 ﻿
-namespace CORE;
+using CORE.SystemWatcher;
 
-/// <summary>
-/// 
-/// </summary>
-public enum ESourceType
-{
-    GameDir, ProgramsDir, ManagersDir, WinAppsDir, AppData
-}
+namespace CORE.ConfigsAndPolicy;
 
 /// <summary>
 /// 
 /// </summary>
 public class Config
 {
-    Dictionary<ESourceType, List<string>> UsersPath { get; } = new();
+    Dictionary<ESourceType, List<string>> UsersPath { get; } = [];
     public short MaxScanDepth { get; set; } = 2;
     public short MaxDataScanDepth { get; set; } = 1;
-    public short MaxAppIndexerDepth { get; set; } = 2;
+    public short MaxAppIndexerDepth { get; set; } = 4;
+    public short AppLazyIndexerDepth { get; set; } = 3;
 
     public Config() {}
 
@@ -39,9 +34,16 @@ public class Config
         return res;
     }
 
-
     public List<string>? GetGamesSource()
     {
         return UsersPath.GetValueOrDefault(ESourceType.GameDir, null);
+    }
+
+    internal HashSet<string> GetBlackListIndexer()
+    {
+        return new() { "cache", "stats", "dump",
+            "localization", "local(?=es)", "translation", "lang",
+            "config", "(log)s{0,1}"
+        };
     }
 }

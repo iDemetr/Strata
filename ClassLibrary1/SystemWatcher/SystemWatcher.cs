@@ -1,8 +1,10 @@
 ﻿
-using CORE.SystemWatcher.Indexer;
-using CORE.SystemWatcher.Applications;
-using CORE.SystemWatcher.Applications.Assembly;
-using CORE.SystemWatcher.Scaners.FSScanner;
+using CORE.Library;
+using CORE.Logic.Indexer;
+using CORE.Logic.AppAssembler;
+using CORE.Logic.AppAssembler.Helpers;
+using CORE.Logic.Scaners.FSScanner;
+using CORE.ConfigsAndPolicy;
 
 namespace CORE.SystemWatcher;
 

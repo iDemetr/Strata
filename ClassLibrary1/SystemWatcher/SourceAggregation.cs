@@ -1,4 +1,6 @@
 ﻿
+using CORE.ConfigsAndPolicy;
+
 namespace CORE.SystemWatcher;
 
 internal class SourceAggregation
