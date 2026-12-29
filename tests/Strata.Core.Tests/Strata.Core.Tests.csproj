@@ -4,8 +4,13 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Strata.Cli/CatalogCommands.cs" Link="Cli/CatalogCommands.cs" />
+    <Compile Include="../../src/Strata.Cli/BrowseCommands.cs" Link="Cli/BrowseCommands.cs" />
+    <Compile Include="../../src/Strata.Cli/PassportCommands.cs" Link="Cli/PassportCommands.cs" />
+    <Compile Include="../../src/Strata.Cli/HistoryCommands.cs" Link="Cli/HistoryCommands.cs" />
     <ProjectReference Include="../../src/Strata.Core/Strata.Core.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />

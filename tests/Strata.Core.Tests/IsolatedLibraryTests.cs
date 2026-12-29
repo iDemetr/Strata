@@ -10,6 +10,31 @@ namespace Strata.Core.Tests;
 public sealed class IsolatedLibraryTests
 {
     [Fact]
+    public void FolderCorrectionDoesNotBindToSameSizeSameTimestampReplacement()
+    {
+        using var fixture = new ConfinedFixture();
+        fixture.DirectoryAt("apps");
+        fixture.DirectoryAt("apps/InkPad");
+        fixture.DirectoryAt("data");
+        fixture.Write("apps/InkPad/InkPad.exe", Encoding.UTF8.GetBytes("fictional A"));
+        var apps = fixture.PathFor("apps");
+        var product = fixture.PathFor("apps/InkPad");
+        var data = fixture.PathFor("data");
+        var corrections = fixture.FileAt("corrections.json");
+        var discovery = ApplicationDiscovery.Discover(new[] { apps });
+        FolderLinks.SetCorrection(data, product, corrections, discovery);
+        Assert.Equal("Manual", FolderLinks.Inspect(data, discovery, [data], corrections).Ownership);
+        var exe = fixture.PathFor("apps/InkPad/InkPad.exe");
+        var timestamp = File.GetLastWriteTimeUtc(exe);
+        File.WriteAllBytes(exe, Encoding.UTF8.GetBytes("fictional B"));
+        File.SetLastWriteTimeUtc(exe, timestamp);
+        var replacement = ApplicationDiscovery.Discover(new[] { apps });
+        var report = FolderLinks.Inspect(data, replacement, [data], corrections);
+        Assert.Equal("UnresolvedCorrection", report.Ownership);
+        Assert.Empty(report.Owners);
+    }
+
+    [Fact]
     public void ChoicesAndLinksStayWithTheExplicitCopyAcrossRestartMoveAndReplacement()
     {
         using var fixture = new ConfinedFixture();
