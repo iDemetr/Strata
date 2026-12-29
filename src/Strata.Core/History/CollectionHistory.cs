@@ -96,15 +96,29 @@ public static class CollectionHistory
         var redirects = new List<(string Alias, string Target)>();
         foreach (var root in roots)
         {
-            foreach (var product in ApplicationDiscovery.Discover(root).Products.Values)
+            var discovery = ApplicationDiscovery.Discover(new[] { root });
+            foreach (var entry in discovery.Entries.Where(e => e.Status != DiscoveryStatus.InsufficientEvidence))
             {
-                var files = new DirectoryInfo(product.Key).EnumerateFiles("*")
-                    .Where(f => f.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                // A missing unique launch target cannot establish an identity signature.
+                var executablePaths = new List<string>();
+                if (!entry.Ambiguous && entry.MainExecutable != null)
+                {
+                    var options = new EnumerationOptions
+                    {
+                        RecurseSubdirectories = false,
+                        AttributesToSkip = FileAttributes.ReparsePoint,
+                        IgnoreInaccessible = false
+                    };
+                    executablePaths.AddRange(new DirectoryInfo(entry.Path).EnumerateFiles("*", options)
+                        .Where(f => f.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)).Select(f => f.FullName));
+                    executablePaths.Add(entry.MainExecutable);
+                    executablePaths.AddRange(entry.Components.Select(c => c.Path));
+                }
+                var files = executablePaths.Distinct(Paths).Select(path => new FileInfo(path))
                     .OrderBy(f => f.Name, Paths)
                     .Select(f => new ExecutableEvidence(f.Name, f.Length, f.LastWriteTimeUtc.Ticks)).ToArray();
-                products[product.Key] = new("", product.Name, product.Type.ToString(), [product.Key], files) { PhysicalPath = product.Key };
+                products[entry.Path] = new("", entry.Name, entry.Type.ToString(), [entry.Path], files) { PhysicalPath = entry.Path };
             }
-
             // Only resolve immediate redirects to products already observed in selected roots.
             foreach (var folder in new DirectoryInfo(root).EnumerateDirectories())
             {
@@ -168,7 +182,9 @@ public static class CollectionHistory
                 changes.Add(new("AmbiguousIdentity", oldBySignature[signature!], item.Paths));
 
             foreach (var old in item.Paths.SelectMany(path => oldByPath[path]).DistinctBy(p => p.Id))
-                if (signature == null || oldSignatures[old.Id] != signature)
+                if (signature == null || oldSignatures[old.Id] == null)
+                    changes.Add(new("AmbiguousIdentity", old.Paths, item.Paths));
+                else if (oldSignatures[old.Id] != signature)
                     changes.Add(new("PossibleReplacement", old.Paths, item.Paths));
             result[i] = item with { Id = id };
         }
@@ -233,7 +249,13 @@ public static class CollectionHistory
             throw new InvalidOperationException("Файл истории относится к другой коллекции.");
 
         bool ValidPath(string p) => !string.IsNullOrWhiteSpace(p) &&
-            Path.IsPathFullyQualified(p) && storedRoots.Contains(Path.GetDirectoryName(p), Paths) &&
+            Path.IsPathFullyQualified(p) && storedRoots.Any(root =>
+            {
+                var relative = Path.GetRelativePath(root, p);
+                return relative != "." && relative != ".." && !Path.IsPathRooted(relative) &&
+                    !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+                    !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal);
+            }) &&
             Path.GetFileName(p) is not ("" or "." or "..") && Paths.Equals(p, Path.GetFullPath(p));
 
         foreach (var snapshot in history.Snapshots)

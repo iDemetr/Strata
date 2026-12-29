@@ -101,10 +101,7 @@ public sealed class DiscoveryComparisonTests(ITestOutputHelper output)
                     {
                         foreach (var path in result.Except(expected, StringComparer.OrdinalIgnoreCase).Order())
                             output.WriteLine($"  Extra: {Path.GetRelativePath(root.FullName, path)}");
-                        var optionalNestedProducts = new[] { PathAt(@"CollectionA\Vector"), PathAt(@"CollectionA\Nova") };
-                        var supported = expected.Except(optionalNestedProducts, StringComparer.OrdinalIgnoreCase);
-                        Assert.True(supported.ToHashSet(StringComparer.OrdinalIgnoreCase)
-                            .SetEquals(result.Except(optionalNestedProducts, StringComparer.OrdinalIgnoreCase)));
+                        Assert.True(expected.SetEquals(result));
                         Assert.DoesNotContain(PathAt(@"CollectionA\Maintenance"), result);
                     }
                 }

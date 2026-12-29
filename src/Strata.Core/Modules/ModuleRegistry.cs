@@ -3,7 +3,7 @@ using CORE.Logic.Detectors;
 
 namespace CORE.Modules;
 
-public enum ModuleKind { Recognition, Monitoring, Maintenance }
+public enum ModuleKind { Recognition, Monitoring, Maintenance, Source, Search }
 
 public sealed record ModuleInfo(string Id, string Name, ModuleKind Kind, int ApiVersion,
     bool Enabled, string Description);
@@ -86,6 +86,9 @@ public sealed partial class ModuleRegistry
     public const string FolderModule = "folder-inspector";
     public const string CacheModule = "cache-suggestion";
     public const string HistoryModule = "collection-history";
+    public const string CandidateSourceModule = "collection-folders";
+    public const string SearchModule = "library-text-search";
+    public const string ArtifactModule = "collection-artifacts";
     private readonly Dictionary<string, IStrataModule> modules = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> disabled = new(StringComparer.OrdinalIgnoreCase);
 
@@ -97,6 +100,9 @@ public sealed partial class ModuleRegistry
         registry.Register(new FolderRecognitionModule());
         registry.Register(new CacheSuggestionModule());
         registry.Register(new CollectionHistoryModule());
+        registry.Register(new CollectionFolderSource());
+        registry.Register(new TextSearchModule());
+        registry.Register(new CollectionArtifactSource());
         return registry;
     }
 
@@ -145,6 +151,24 @@ public sealed partial class ModuleRegistry
             PackHints = hints,
             PackConflicts = PackEvidence.Conflicts(candidates, owners, hints)
         };
+    }
+    internal CandidateFolder[] EnumerateCandidates(IReadOnlyList<string> roots, List<DiscoveryIssue>? issues = null)
+    {
+        var sources = Active<ICandidateSource>().ToArray();
+        if (sources.Length == 0) throw new InvalidOperationException("No candidate source is enabled.");
+        return sources.SelectMany(source => source.Enumerate(roots, issues))
+            .DistinctBy(folder => folder.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+    internal DiscoveredArtifact[] FindArtifacts(IEnumerable<string> roots, IEnumerable<CandidateFolder> candidates,
+        List<DiscoveryIssue>? issues) =>
+        Active<IArtifactSource>().SelectMany(source => source.Scan(roots, candidates, issues))
+            .DistinctBy(artifact => artifact.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+    internal DiscoveryEntry[] SearchEntries(IReadOnlyList<DiscoveryEntry> entries, string query)
+    {
+        var search = Active<ISearchModule>().ToArray();
+        if (search.Length == 0) throw new InvalidOperationException("No library search module is enabled.");
+        return search.SelectMany(module => module.Search(entries, query))
+            .DistinctBy(entry => entry.Path, StringComparer.OrdinalIgnoreCase).ToArray();
     }
     public ModuleSource[] MonitorSources() => Active<IMonitoringModule>().SelectMany(m => m.Sources()).ToArray();
 

@@ -21,6 +21,8 @@ This can leave ownership unresolved. Preserve equally good candidates and skip a
 
 ## D3 Compare successful snapshots of one root
 
+Superseded by [D7](#d7-observe-selected-roots-and-preserve-identity-uncertainty).
+
 A missing path alone cannot distinguish removal from a move or a failed read.
 [CollectionHistory](../../../src/Strata.Core/History/CollectionHistory.cs) stores full paths
 and capture times in JSON and compares against the last successful scan, ignoring case.
@@ -47,3 +49,20 @@ Contributors and agents need a single visible queue across machines.
 Use [GitHub Issues](../../../TASKS.md) for assignments, dependencies and evidence.
 This requires network access and appropriate GitHub permissions for updates.
 A Git clone alone does not include subsequent issue history.
+
+## D7 Observe selected roots and preserve identity uncertainty
+
+[ApplicationDiscovery](../../../src/Strata.Core/Library/ApplicationDiscovery.cs)
+accepts explicitly selected collection roots. The single-root API remains available.
+[CollectionFolderSource](../../../src/Strata.Core/Library/CollectionFolderSource.cs)
+limits traversal to supported collection and launch locations, skips directory redirects,
+and records maintenance executables as components. Source and search implementations
+are selected through [ModuleRegistry](../../../src/Strata.Core/Modules/ModuleRegistry.cs).
+
+Strict discovery rejects failed reads. Browse can return partial results with issues.
+Entries retain evidence, status and ambiguity. Only supported products enter the library.
+[CollectionHistory](../../../src/Strata.Core/History/CollectionHistory.cs) compares
+successful observations of a fixed root set. Multi-root updates require explicit opt-in.
+Executable metadata can suggest a move or replacement, and junction aliases can refer
+to one observed installation. Equal metadata cannot prove identity. Failed root reads
+leave the previous snapshot intact. This costs a metadata read and additional JSON storage.

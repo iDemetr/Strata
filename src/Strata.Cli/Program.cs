@@ -14,6 +14,9 @@ const string usage = """
     """;
 try
 {
+    if (FolderLinksCommands.Run(args)) return;
+    if (BrowseCommands.Run(args)) return;
+    if (CatalogCommands.Run(args)) return;
     if (PluginCommands.Run(args)) return;
 
     switch (args)
@@ -21,6 +24,9 @@ try
         case [] or ["--help"] or ["-h"]:
             Console.WriteLine(usage);
             Console.WriteLine(PluginCommands.Help);
+            Console.WriteLine(CatalogCommands.Help);
+            Console.WriteLine(BrowseCommands.Help);
+            Console.WriteLine(FolderLinksCommands.Help);
 
             break;
         case ["scan", _] or ["scan", _, "--inspect", _]:
@@ -90,7 +96,7 @@ try
     }
 }
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
-    or InvalidDataException or InvalidOperationException or NotSupportedException)
+    or InvalidDataException or InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
 {
     Console.Error.WriteLine(ex.Message);
     Environment.ExitCode = 1;

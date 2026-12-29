@@ -1,0 +1,186 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace CORE.Library;
+
+/// <summary>A user entry for one copy. DetectedName is retained when the display name changes.</summary>
+public sealed record CatalogEntry(Guid Id, string Path, string Executable, string Sha256,
+    string DetectedName, string? DisplayName, string? Category, string[] Tags, bool Favorite, bool Hidden);
+
+public sealed record CatalogEdit(string? DisplayName = null, string? Category = null, string[]? Tags = null,
+    bool? Favorite = null, bool ToggleFavorite = false, bool? Hidden = null, string? Executable = null);
+
+public enum CatalogStatus { Available, Missing, Changed, Unavailable }
+
+public static partial class CatalogStore
+{
+    private sealed record Document(int Version, CatalogEntry[] Entries);
+    private const int Version = 1;
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false
+    };
+    private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+
+    public static void Initialize(string path)
+    {
+        path = Path.GetFullPath(path);
+        using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        JsonSerializer.Serialize(output, new Document(Version, []), Json);
+        output.Flush(true);
+    }
+
+    public static CatalogEntry[] Read(string path) => Parse(File.ReadAllBytes(path)).Entries;
+
+    public static CatalogEntry Add(string path, string folder, string executable, string? detectedName = null)
+    {
+        folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var relative = ValidateExecutable(folder, executable);
+        var hash = Hash(Path.Combine(folder, relative));
+        var name = RequiredText(detectedName ?? new DirectoryInfo(folder).Name);
+        CatalogEntry? added = null;
+        Change(path, entries =>
+        {
+            if (entries.Any(e => Paths.Equals(e.Path, folder) && Check(e) == CatalogStatus.Available))
+                throw new InvalidOperationException("This copy is already in the catalog.");
+            added = new(Guid.NewGuid(), folder, relative, hash, name, null, null, [], false, false);
+            return [.. entries, added];
+        });
+        return added!;
+    }
+
+    public static CatalogEntry Edit(string path, Guid id, CatalogEdit edit)
+    {
+        ArgumentNullException.ThrowIfNull(edit);
+        CatalogEntry? updated = null;
+        Change(path, entries =>
+        {
+            var index = Array.FindIndex(entries, e => e.Id == id);
+            if (index < 0) throw new ArgumentException("Unknown catalog ID.");
+            var current = entries[index];
+            var status = Check(current);
+            if (status != CatalogStatus.Available)
+                throw new InvalidOperationException($"Copy is {status}; its metadata was not changed. Add a replacement as a new copy.");
+            if (edit.Favorite.HasValue && edit.ToggleFavorite)
+                throw new ArgumentException("Choose a favorite value or toggle.");
+            var exe = edit.Executable == null ? current.Executable : ValidateExecutable(current.Path, edit.Executable);
+            var hash = edit.Executable == null ? current.Sha256 : Hash(Path.Combine(current.Path, exe));
+            updated = current with
+            {
+                DisplayName = edit.DisplayName == null ? current.DisplayName : OptionalText(edit.DisplayName),
+                Category = edit.Category == null ? current.Category : OptionalText(edit.Category),
+                Tags = edit.Tags == null ? current.Tags : edit.Tags.Select(RequiredText).Distinct(Paths).ToArray(),
+                Favorite = edit.ToggleFavorite ? !current.Favorite : edit.Favorite ?? current.Favorite,
+                Hidden = edit.Hidden ?? current.Hidden,
+                Executable = exe,
+                Sha256 = hash
+            };
+            var result = entries.ToArray();
+            result[index] = updated;
+            return result;
+        });
+        return updated!;
+    }
+
+    public static CatalogStatus Check(CatalogEntry entry)
+    {
+        try
+        {
+            var relative = ValidateExecutable(entry.Path, entry.Executable);
+            return Paths.Equals(Hash(Path.Combine(entry.Path, relative)), entry.Sha256)
+                ? CatalogStatus.Available : CatalogStatus.Changed;
+        }
+        catch (FileNotFoundException) { return CatalogStatus.Missing; }
+        catch (DirectoryNotFoundException) { return CatalogStatus.Missing; }
+        catch (IOException) { return CatalogStatus.Unavailable; }
+        catch (UnauthorizedAccessException) { return CatalogStatus.Unavailable; }
+        catch (ArgumentException) { return CatalogStatus.Unavailable; }
+    }
+
+    private static string ValidateExecutable(string folder, string executable)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(executable);
+        if (!Path.IsPathFullyQualified(folder) || Path.IsPathRooted(executable) || executable.Contains(':') ||
+            executable.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Any(part => part is "." or ".." or ""))
+            throw new ArgumentException("Executable must be a relative path inside the copy.");
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var full = Path.GetFullPath(Path.Combine(root, executable));
+        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetExtension(full), ".exe", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Select an .exe inside the copy.");
+        // Do not follow junctions or symbolic links into another location.
+        for (var item = new FileInfo(full) as FileSystemInfo; item != null;
+             item = item is FileInfo file ? file.Directory : ((DirectoryInfo)item).Parent)
+        {
+            if ((File.GetAttributes(item.FullName) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Catalog paths cannot contain reparse points.");
+        }
+        if (!File.Exists(full)) throw new FileNotFoundException("Executable not found.", full);
+        return Path.GetRelativePath(root, full);
+    }
+
+    private static string Hash(string path)
+    {
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Convert.ToHexString(SHA256.HashData(input));
+    }
+
+    private static string RequiredText(string value) =>
+        OptionalText(value) ?? throw new ArgumentException("Text cannot be empty.");
+
+    private static string? OptionalText(string value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static Document Parse(byte[] bytes)
+    {
+        Document? doc;
+        try { doc = JsonSerializer.Deserialize<Document>(bytes, Json); }
+        catch (JsonException ex) { throw new InvalidDataException("Invalid catalog JSON.", ex); }
+        if (doc is null || doc.Version != Version || doc.Entries is null)
+            throw new InvalidDataException("Unsupported or invalid catalog.");
+        var ids = new HashSet<Guid>();
+        foreach (var e in doc.Entries)
+        {
+            if (e is null || e.Id == Guid.Empty || !ids.Add(e.Id) ||
+                string.IsNullOrWhiteSpace(e.Path) || !Path.IsPathFullyQualified(e.Path) ||
+                !Paths.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Path)), e.Path) ||
+                string.IsNullOrWhiteSpace(e.Executable) || Path.IsPathRooted(e.Executable) || e.Executable.Contains(':') ||
+                e.Executable.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                    .Any(p => p is "." or ".." or "") ||
+                string.IsNullOrWhiteSpace(e.DetectedName) || e.Tags is null ||
+                e.Tags.Any(string.IsNullOrWhiteSpace) || e.Sha256 is null ||
+                e.Sha256.Length != 64 || !e.Sha256.All(Uri.IsHexDigit))
+                throw new InvalidDataException("Invalid catalog entry.");
+        }
+        return doc;
+    }
+
+    private static void Change(string path, Func<CatalogEntry[], CatalogEntry[]> edit)
+    {
+        path = Path.GetFullPath(path);
+        // All writers take the same lock. Check the original bytes again before replacement.
+        using var gate = new FileStream(path + ".lock", FileMode.CreateNew, FileAccess.ReadWrite,
+            FileShare.None, 1, FileOptions.DeleteOnClose);
+        var original = File.ReadAllBytes(path);
+        var entries = edit(Parse(original).Entries);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Document(Version, entries), Json);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                output.Write(bytes);
+                output.Flush(true);
+            }
+            if (!original.SequenceEqual(File.ReadAllBytes(path)))
+                throw new IOException("Catalog changed during the edit; retry.");
+            File.Move(temp, path, true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+}

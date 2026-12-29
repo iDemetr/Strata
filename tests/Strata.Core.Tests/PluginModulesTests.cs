@@ -18,7 +18,7 @@ public sealed class PluginModulesTests : IDisposable
         var file = Path.Combine(cache, "data.cache");
         File.WriteAllText(file, "keep this");
         var modules = ModuleRegistry.CreateBundled();
-        Assert.Equal(3, modules.List().Length);
+        Assert.Equal(6, modules.List().Length);
         Assert.Equal("Matched", FolderInspector.Inspect(cache, modules: modules).Outcome);
         Assert.Equal(ModuleRegistry.CacheModule, Assert.Single(modules.Suggest(cache)).ModuleId);
 

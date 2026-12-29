@@ -7,13 +7,16 @@ Two rules may pass their thresholds even though `Evaluate` returns null.
 Inspect `Explain` for `Outcome` and `Candidates`.
 [DetectionTests](../../../tests/Strata.Core.Tests/DetectionTests.cs) distinguishes `NoMatch` from `Ambiguous`.
 
-## P2 An explicit owner appears in inspect but disappears in scan
+## P2 An explicit owner appears in inspect but is absent from discovery
 
-[FromApplicationFolders](../../../src/Strata.Core/Library/AppLibrary.cs) accepts the supplied application folder without checking for an executable.
-[Discover](../../../src/Strata.Core/Library/ApplicationDiscovery.cs) needs a qualifying file directly inside a child of the collection.
-Check the product list before changing name matching.
-See `IgnoresUnrelatedFilesAndApplicationsOutsideImmediateChildren` in [DiscoveryTests](../../../tests/Strata.Core.Tests/DiscoveryTests.cs).
-
+The earlier immediate-child-only behavior has been replaced by [D7](DECISIONS.md#d7-observe-selected-roots-and-preserve-identity-uncertainty).
+[FromApplicationFolders](../../../src/Strata.Core/Library/AppLibrary.cs) accepts explicitly
+selected folders. Discovery instead uses the enabled candidate source and requires
+sufficient executable evidence in supported locations. A folder may appear in
+`Entries` with insufficient evidence and be absent from `Library.Products`.
+Check status, ambiguity, source configuration and Browse issues before changing
+owner matching. A partial browse cannot establish that an installation is absent.
+See [DiscoveryTests](../../../tests/Strata.Core.Tests/DiscoveryTests.cs).
 ## P3 A returning program still appears only in history
 
 [Trace](../../../src/Strata.Core/History/CollectionHistory.cs) reads the specified data folder and history.

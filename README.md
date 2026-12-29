@@ -35,10 +35,12 @@ dotnet run --project src/Strata.Cli -- inspect "D:\Data\InkPad\Settings"
 dotnet run --project src/Strata.Cli -- inspect "D:\Data\Editor\Settings" "D:\Apps\Editor" "D:\Portable\Editor"
 ```
 
-`scan` finds at most one product per immediate subfolder with a qualifying executable.
-It ignores common maintenance executables and skips subfolders marked as reparse points.
-A read failure interrupts the scan. Engine and platform markers suggest a game.
-The resulting library lives in memory for the duration of the command.
+`scan` discovers products in selected collections. Discovery examines product
+folders, supported `bin` and `bin/x64` launch locations and known collection
+containers. It ignores common maintenance executables and skips reparse points.
+A read failure interrupts strict scans. Use `browse` for partial results and
+reported issues. Engine and platform markers suggest a game. The resulting
+library lives in memory for the duration of the command.
 
 `inspect` uses the folder name and the names of files directly inside it.
 Each matching group contributes 0.5 points per role regardless of file count.
@@ -48,6 +50,70 @@ Use `scan --inspect` for automatic discovery.
 To suggest an owner, Strata tries the folder name and up to two parent segments.
 It stops at the nearest matching name or alias and shows equally strong alternatives.
 A prefix or edit-distance match alone is insufficient.
+
+See [folder links](docs/FolderLinks.md) for owner inspection, data search and corrections.
+
+### Browse and edit the library
+
+Browse selected collections together. Discovery reads names and metadata in the
+selected folders. Evidence may be insufficient or ambiguous. An installed status
+is a heuristic based on an uninstaller, and a folder-runnable status suggests a
+portable copy. Components and package, plugin and extension artifacts are shown separately.
+
+```powershell
+dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --root "E:\Portable"
+dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --search "InkPad" --type Application
+dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --status FolderRunnable
+dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --ambiguous
+dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --component Updater
+dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --artifact NuGetPackage --search "InkPad"
+```
+
+Artifact kinds include `WindowsPackage`, `PackageArchive`, `Plugin`,
+`Extension` and `NuGetPackage`. Artifact results are separate from products.
+`--artifact` selects one kind and can be combined with `--search` for names or
+paths. Product filters cannot be combined with `--artifact`. Artifact detection
+uses filenames and directory context and does not verify package contents.
+Create a new catalog explicitly. Add a detected or missed copy by selecting its
+folder and an executable relative to that folder. Each copy receives its own ID.
+Use the ID printed by `catalog add` to edit that copy.
+
+```powershell
+dotnet run --project src/Strata.Cli -- catalog init "catalog.json"
+$id = ((dotnet run --project src/Strata.Cli -- catalog add "catalog.json" "E:\Portable\InkPad" "InkPad.exe" | Select-Object -First 1) -split ' \| ')[0]
+dotnet run --project src/Strata.Cli -- catalog edit "catalog.json" $id --name "InkPad Portable" --category Editors --tag writing --favorite toggle
+dotnet run --project src/Strata.Cli -- catalog edit "catalog.json" $id --hidden on
+dotnet run --project src/Strata.Cli -- catalog edit "catalog.json" $id --hidden off
+dotnet run --project src/Strata.Cli -- catalog list "catalog.json"
+dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --root "E:\Portable" --catalog "catalog.json" --favorites
+```
+
+Use existing fictional paths or substitute your own. Initialization never
+replaces an existing file. `--tag` replaces the tag list with the supplied tags,
+and `--clear-tags` removes them. `--exe` selects another relative executable.
+The catalog stores the detected name separately from the display name. Edits
+change only the catalog and never launch, move or delete a copy.
+
+Launch is a separate, explicit action. The command starts the executable
+recorded for the selected catalog ID with the copy folder as its working
+directory. It passes no arguments and does not use a shell or select another
+copy as a fallback. Missing or changed executables are rejected. The following
+command starts the copy identified by `$id` above.
+
+```powershell
+dotnet run --project src/Strata.Cli -- catalog launch "catalog.json" $id
+```
+
+Browse does not rewrite the catalog. It applies metadata only when the selected
+executable still has the recorded SHA-256 at the recorded path. A changed or
+missing copy retains its catalog record. Register a replacement as a new copy
+to avoid transferring the old settings. Identical executable bytes at the same
+path cannot distinguish a replacement. Catalog checks read the selected
+executable to verify its hash. Keep the catalog private.
+
+Use `--hidden` to include hidden entries. Catalog-only browsing is also available
+with `browse --catalog catalog.json`. Filters include `--category`, `--tag`,
+`--favorites` and `--search`.
 
 ### Bundled plugins
 

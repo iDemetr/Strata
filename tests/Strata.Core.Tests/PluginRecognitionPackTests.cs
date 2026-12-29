@@ -87,7 +87,7 @@ public sealed class PluginRecognitionPackTests : IDisposable
     {
         var modules = ModuleRegistry.CreateBundled();
         Assert.Throws<InvalidDataException>(() => modules.AddRecognitionPack(json));
-        Assert.Equal(3, modules.List().Length);
+        Assert.Equal(6, modules.List().Length);
     }
 
     [Fact]
