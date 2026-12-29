@@ -45,15 +45,9 @@ Never report a partial test run as the full suite.
 ## Start here
 
 Read the [product brief](docs/PROJECT.md). For implementation work, inspect the assigned
-issue or query [the board](TASKS.md) from the repository root in PowerShell.
-
-```powershell
-.\backlog.cmd task list -s "In Progress" --limit 5 --plain
-.\backlog.cmd task list --ready --unassigned --sort priority --limit 5 --plain
-```
-
-Use [Backlog.md records](backlog) as the sole task tracker.
-The board guide covers first-time setup. Keep task numbers stable.
+issue or use [the board guide](TASKS.md) to find work in GitHub Issues.
+Use [strata-work](.agents/skills/strata-work/SKILL.md) for claims, blockers and verification.
+GitHub Issues is the sole tracker. Keep public updates in English and redact local data.
 The [README](README.md) describes the current CLI and WinUI application.
 
 ## Code map

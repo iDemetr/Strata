@@ -1,22 +1,15 @@
-# Strata work board
+# Strata issues
 
-[Backlog.md](https://github.com/MrLesk/Backlog.md) stores each issue in its own file.
-Browse [active tasks](backlog/tasks) or [completed work](backlog/completed) directly.
-The [work guide](.agents/skills/strata-work/SKILL.md) covers assignment, dependencies and handoff.
+[Next up](https://github.com/iDemetr/Strata/issues?q=is%3Aissue+is%3Aopen+label%3Anext) · [Open issues](https://github.com/iDemetr/Strata/issues) · [Completed work](https://github.com/iDemetr/Strata/issues?q=is%3Aissue+is%3Aclosed+reason%3Acompleted)
 
-From the repository root in PowerShell, install the pinned tool once with Node.js and npm.
-
-```powershell
-npm.cmd ci --prefix tools/tracker --ignore-scripts --no-audit --no-fund
-```
+GitHub Issues is the shared tracker. Use the website or install [GitHub CLI](https://cli.github.com/)
+and run `gh auth login` once per machine. Check the active account with `gh auth status`.
 
 ```powershell
-.\backlog.cmd task list --ready --unassigned --sort priority --limit 5 --plain
-.\backlog.cmd task flow --plain
-.\backlog.cmd browser
+gh issue list -R iDemetr/Strata --label next --limit 5
+gh issue list -R iDemetr/Strata --label "in progress" --limit 5
 ```
 
-For the optional local board open the loopback address printed by `browser`.
-Stop the server with Ctrl+C. Keep the listener on loopback.
-The imported records use their import time as the creation date.
-Their final summaries preserve the original verification results.
+See the [work guide](.agents/skills/strata-work/SKILL.md) before taking an issue.
+Historical IDs STR-01 through STR-24 map to issues #1 through #24.
+Each imported issue links to its original record. GitHub dates reflect the import.

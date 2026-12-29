@@ -30,12 +30,9 @@ and replacement at an unchanged path is invisible.
 
 ## D4 Keep work items queryable and reviewable in Git
 
-A single task list forces every reader to load old work and every writer to edit the same file.
-Use [Backlog.md](https://github.com/MrLesk/Backlog.md) with one file per task and the original STR IDs.
-The [configuration](../../../backlog/config.yml) limits reads and writes to this checkout.
-Git carries the records. The tracker performs no commits or remote operations.
-The trade-off is a local Node.js tool install and coordination across separate worktrees.
-Revision checks cover the copy being edited. They cannot reserve work in another clone.
+Superseded by [D6](#d6-coordinate-work-in-github-issues). Separate task files
+kept reviews small, but independent clones could claim the same work.
+See the [original records](https://github.com/iDemetr/Strata/tree/16cf23d1bd4dd2db1f9788bfe3d12760457893a9/backlog).
 
 ## D5 Use English for durable project knowledge
 
@@ -43,3 +40,10 @@ The operator chose a single working language to reduce the context spent on inst
 Write agent guidance, memory, issues, evidence and new documentation in English.
 Speak Russian with the operator. Preserve exact UI strings, test literals and direct quotes.
 Keep historical source material in its original language until there is a reason to revise it.
+
+## D6 Coordinate work in GitHub Issues
+
+Contributors and agents need a single visible queue across machines.
+Use [GitHub Issues](../../../TASKS.md) for assignments, dependencies and evidence.
+This requires network access and appropriate GitHub permissions for updates.
+A Git clone alone does not include subsequent issue history.

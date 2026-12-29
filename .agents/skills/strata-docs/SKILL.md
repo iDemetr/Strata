@@ -55,7 +55,7 @@ and `.agents/skills`, skipping the archive and reports. Keep `AGENTS.md` within
 directory and matching `name`, with a one-line `description` in front matter.
 Review each `file:line` diagnostic, fix the source and rerun the checks.
 
-Use `.\backlog.cmd doctor` for task IDs and dependencies.
+Verify issue links and blockers with [strata-work](../strata-work/SKILL.md).
 Manually check anchors, reference-style links and the meaning of moved text.
 For changed instructions, try the affected steps using a temporary example
 after checking the read and write locations. Report what you verified and

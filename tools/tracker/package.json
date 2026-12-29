@@ -1,7 +1,0 @@
-{
-  "name": "strata-work-tracker",
-  "private": true,
-  "dependencies": {
-    "backlog.md": "2.1.1"
-  }
-}
