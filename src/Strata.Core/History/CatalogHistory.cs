@@ -3,7 +3,10 @@ using CORE.Library;
 namespace CORE.History;
 
 /// <summary>One explicit external report, never inferred from a missing path.</summary>
-public sealed record ExternalUninstallEvidence(string InstallationId, DateTimeOffset OccurredUtc, string Source);
+public sealed record ExternalUninstallEvidence(string InstallationId, DateTimeOffset OccurredUtc, string Source)
+{
+    public int? AfterSnapshotCount { get; init; }
+}
 
 /// <summary>Explicit catalog association as observed in successful snapshots.</summary>
 public sealed record FolderAssociation(string InstallationId, string ProductName, string? InstallationPath,
@@ -64,19 +67,29 @@ public static partial class CollectionHistory
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         var path = NormalizeRoot(folder);
         var history = Read(Path.GetFullPath(historyPath), null, false);
-        var latest = history.Snapshots[^1];
-        var rows = history.Snapshots.SelectMany(snapshot => (snapshot.Installations ?? [])
+        var rows = history.Snapshots.Select((snapshot, index) => new { Snapshot = snapshot, Index = index })
+            .SelectMany(s => (s.Snapshot.Installations ?? [])
             .Where(i => i.CatalogId != null)
             .SelectMany(i => i.Folders.Where(f => Paths.Equals(f.Path, path))
-                .Select(f => new { Item = i, Folder = f, Snapshot = snapshot })));
-        return rows.GroupBy(r => (Id: r.Item.CatalogId!, r.Folder.Role), new AssociationKeyComparer())
-            .Select(g =>
+                .Select(f => new { Item = i, Folder = f, s.Snapshot, s.Index })));
+        var intervals = new List<(FolderAssociation Association, int End)>();
+        foreach (var group in rows.GroupBy(r => (Id: r.Item.CatalogId!, r.Folder.Role), new AssociationKeyComparer()))
+        {
+            var observations = group.OrderBy(r => r.Index).ToArray();
+            var start = 0;
+            for (var end = 0; end < observations.Length; end++)
             {
-                var last = g.Last();
-                return new FolderAssociation(g.Key.Id, last.Item.ProductName, last.Item.PhysicalPath,
-                    last.Folder.Path, g.Key.Role, g.Min(r => r.Snapshot.CapturedAtUtc),
-                    g.Max(r => r.Snapshot.CapturedAtUtc), g.Any(r => ReferenceEquals(r.Snapshot, latest)));
-            }).OrderByDescending(a => a.LastSeenUtc).ToArray();
+                if (end + 1 < observations.Length && observations[end + 1].Index == observations[end].Index + 1)
+                    continue;
+                var first = observations[start];
+                var last = observations[end];
+                intervals.Add((new(group.Key.Id, last.Item.ProductName, last.Item.PhysicalPath,
+                    last.Folder.Path, group.Key.Role, first.Snapshot.CapturedAtUtc,
+                    last.Snapshot.CapturedAtUtc, last.Index == history.Snapshots.Count - 1), last.Index));
+                start = end + 1;
+            }
+        }
+        return intervals.OrderByDescending(i => i.End).Select(i => i.Association).ToArray();
     }
 
     /// <summary>Summarize successful observations without probing recorded paths.</summary>
@@ -84,15 +97,16 @@ public static partial class CollectionHistory
     {
         var history = Read(Path.GetFullPath(historyPath), null, false);
         var latest = history.Snapshots[^1];
-        var rows = history.Snapshots.SelectMany(s => (s.Installations ?? [])
-            .Select(i => new { Item = i, Snapshot = s }));
+        var rows = history.Snapshots.Select((snapshot, index) => new { Snapshot = snapshot, Index = index })
+            .SelectMany(s => (s.Snapshot.Installations ?? [])
+            .Select(i => new { Item = i, s.Snapshot, s.Index }));
         return rows.GroupBy(r => r.Item.Id, Paths).Select(g =>
         {
             var last = g.Last();
             var id = g.Key;
             var state = (latest.Installations ?? []).Any(i => Paths.Equals(i.Id, id)) ? "Observed" :
                 (latest.UnresolvedInstallations ?? []).Any(i => Paths.Equals(i.Id, id)) ? "Unresolved" :
-                history.Uninstalls.Any(e => Paths.Equals(e.InstallationId, id)) ? "ConfirmedUninstall" : "NotObserved";
+                HasCurrentUninstall(history, id, last.Index, last.Snapshot.CapturedAtUtc) ? "ConfirmedUninstall" : "NotObserved";
             var ambiguous = last.Item.PassportIdentityAmbiguous || last.Snapshot.IdentityChanges.Any(c =>
                 c.Kind == "AmbiguousIdentity" && c.CurrentPaths.Intersect(last.Item.Paths, Paths).Any());
             return new InstallationTimeline(id, last.Item.CatalogId, last.Item.ProductName,
@@ -107,6 +121,21 @@ public static partial class CollectionHistory
             Paths.Equals(x.Id, y.Id) && Paths.Equals(x.Role, y.Role);
         public int GetHashCode((string Id, string Role) value) =>
             HashCode.Combine(Paths.GetHashCode(value.Id), Paths.GetHashCode(value.Role));
+    }
+
+    // An observed return invalidates the state implied by earlier evidence, while
+    // retaining that evidence as history. Legacy evidence has no snapshot count.
+    private static bool HasCurrentUninstall(HistoryFile history, string id, int lastObservedIndex, DateTimeOffset lastSeen)
+    {
+        foreach (var evidence in history.Uninstalls.Where(e => Paths.Equals(e.InstallationId, id)))
+        {
+            if (evidence.AfterSnapshotCount is { } count)
+            {
+                if (count > lastObservedIndex && evidence.OccurredUtc >= lastSeen) return true;
+            }
+            else if (evidence.OccurredUtc > lastSeen) return true;
+        }
+        return false;
     }
 
     /// <summary>Record an operator-confirmed external uninstall after a successful absence observation.</summary>
@@ -127,13 +156,17 @@ public static partial class CollectionHistory
         bool HasId(InstallationObservation i) => Paths.Equals(i.Id, installationId);
         if ((latest.Installations ?? []).Any(HasId) || (latest.UnresolvedInstallations ?? []).Any(HasId))
             throw new InvalidOperationException("The installation is present or unresolved in the latest snapshot.");
-        var seen = history.Snapshots.Where(s => (s.Installations ?? []).Any(HasId)).ToArray();
-        if (seen.Length == 0 || occurredUtc < seen.Max(s => s.CapturedAtUtc) ||
+        var seen = history.Snapshots.Select((s, index) => new { Snapshot = s, Index = index })
+            .Where(s => (s.Snapshot.Installations ?? []).Any(HasId)).ToArray();
+        if (seen.Length == 0 || occurredUtc < seen.Max(s => s.Snapshot.CapturedAtUtc) ||
             occurredUtc > DateTimeOffset.UtcNow)
             throw new ArgumentException("Provide a known installation and an event date after its last observation.");
-        if (history.Uninstalls.Any(e => Paths.Equals(e.InstallationId, installationId)))
+        var last = seen[^1];
+        if (HasCurrentUninstall(history, installationId, last.Index, last.Snapshot.CapturedAtUtc) ||
+            history.Uninstalls.Any(e => Paths.Equals(e.InstallationId, installationId) && e.OccurredUtc >= occurredUtc))
             throw new InvalidOperationException("An external uninstall is already recorded.");
-        history.Uninstalls.Add(new(installationId, occurredUtc.ToUniversalTime(), source.Trim()));
+        history.Uninstalls.Add(new(installationId, occurredUtc.ToUniversalTime(), source.Trim())
+            { AfterSnapshotCount = history.Snapshots.Count });
         Save(historyPath, history, overwrite: true);
     }
 

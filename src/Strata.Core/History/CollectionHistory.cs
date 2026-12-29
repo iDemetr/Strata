@@ -331,7 +331,8 @@ public static partial class CollectionHistory
         if ((history.CatalogPath != null && !Path.IsPathFullyQualified(history.CatalogPath)) ||
             history.Uninstalls == null || history.Uninstalls.Any(e => e == null ||
                 string.IsNullOrWhiteSpace(e.InstallationId) || string.IsNullOrWhiteSpace(e.Source) ||
-                e.OccurredUtc == default))
+                e.OccurredUtc == default || e.AfterSnapshotCount is { } count &&
+                (count < 1 || count > history.Snapshots.Count)))
             throw new InvalidDataException("Invalid history evidence.");
         if (storedRoots.Length == 0 || storedRoots.Any(r => string.IsNullOrWhiteSpace(r) || !Path.IsPathFullyQualified(r)) ||
             storedRoots.Distinct(Paths).Count() != storedRoots.Length ||

@@ -25,7 +25,7 @@ internal static class PassportCommands
                 Console.WriteLine(JsonSerializer.Serialize(passport, new JsonSerializerOptions { WriteIndented = true }));
                 foreach (var evidence in CollectionHistory.UninstallEvidence(history)
                              .Where(e => string.Equals(e.InstallationId, passport.ObservationId, StringComparison.OrdinalIgnoreCase)))
-                    Console.WriteLine($"Confirmed external uninstall | {evidence.OccurredUtc:O} | {evidence.Source}");
+                    Console.WriteLine($"Historical external uninstall evidence | {evidence.OccurredUtc:O} | {evidence.Source}");
                 break;
             case ["passport", "add", var history, var id, var source, var reference, var evidence, "--confirm"]:
                 var kind = source switch

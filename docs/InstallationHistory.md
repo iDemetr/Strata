@@ -21,7 +21,10 @@ dotnet run --project src/Strata.Cli -- passport show "history.json" <passport-id
 
 Installation timelines distinguish catalog identities from tentative matches.
 Folder associations come from explicit catalog choices and include the first and
-last observation dates. Historical links do not establish current ownership.
+last observation dates for each consecutive run of successful snapshots.
+An association that disappears and later returns has separate intervals.
+A relink within a continuous run retains the interval and shows the latest
+observed installation path. Historical links do not establish current ownership.
 Recognition metadata may suggest continuity, but identical metadata can describe
 different copies. Ambiguous matches can be omitted from passports.
 
@@ -39,6 +42,9 @@ After a successful absence observation, an operator can record a confirmed
 external uninstall using the installation ID from the timeline. Supply a
 round-trip ISO-8601 timestamp with an offset, after the last observation and no
 later than now. Strata records the supplied source and does not uninstall anything.
+If the installation is observed again, the earlier evidence remains in history
+and no longer establishes a current confirmed uninstall. After another absence,
+the operator may record a new, later event with its own source and date.
 
 ```powershell
 dotnet run --project src/Strata.Cli -- history confirm-uninstall "history.json" <installation-id> "2026-01-02T12:00:00.0000000+00:00" "Operator confirmation"
