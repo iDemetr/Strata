@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Strata.Desktop (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "Strata.Desktop (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

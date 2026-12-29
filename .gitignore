@@ -185,6 +185,10 @@ publish/
 # Note: Comment the next line if you want to checkin your web deploy settings,
 # but database connection strings (with potential passwords) will be unencrypted
 *.pubxml
+# Desktop uses these portable filesystem profiles during a regular build.
+!/src/Strata.Desktop/Properties/PublishProfiles/win-x64.pubxml
+!/src/Strata.Desktop/Properties/PublishProfiles/win-x86.pubxml
+!/src/Strata.Desktop/Properties/PublishProfiles/win-arm64.pubxml
 *.publishproj
 
 # Microsoft Azure Web App publish settings. Comment the next line if you want to
@@ -361,3 +365,15 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Local machine inventories, environment dumps and private history backups
+/AppLibrary.txt
+/output.txt
+/output[0-9]*.txt
+/tmp.txt
+/Path.md
+/InstallDir templates.txt
+/docs/archive/reports/
+/docs/archive/notes/Path.md
+/docs/archive/notes/InstallDir templates.txt
+*.bundle
