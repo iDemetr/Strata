@@ -66,3 +66,22 @@ successful observations of a fixed root set. Multi-root updates require explicit
 Executable metadata can suggest a move or replacement, and junction aliases can refer
 to one observed installation. Equal metadata cannot prove identity. Failed root reads
 leave the previous snapshot intact. This costs a metadata read and additional JSON storage.
+
+## D8 Keep recognition hypotheses separate from installation identity
+
+A path can contain several products, components or releases. A matching filename,
+uninstaller or directory layout supplies evidence, and can leave identity unresolved.
+[ApplicationDiscovery](../../../src/Strata.Core/Library/ApplicationDiscovery.cs)
+retains executable hypotheses and competing roles. [CollectionHistory](../../../src/Strata.Core/History/CollectionHistory.cs)
+keeps present but unresolved paths separate from missing ones. Explicit
+[CatalogStore](../../../src/Strata.Core/Library/CatalogStore.cs) choices identify a
+specific executable by path and hash. A replacement must not inherit those choices.
+
+For #30, #31 and #32, check each issue's current scope and prerequisites before
+implementation. Preserve evidence and uncertainty across boundaries. A graph is
+one possible representation of relationships, subject to evaluation. Verify
+positive and near-miss cases in [DiscoveryHypothesisTests](../../../tests/Strata.Core.Tests/DiscoveryHypothesisTests.cs)
+[HistoryTests](../../../tests/Strata.Core.Tests/HistoryTests.cs) and
+[CatalogStoreTests](../../../tests/Strata.Core.Tests/CatalogStoreTests.cs), including
+a changed executable at the same path. A recognition hint must not authorize
+launch or cleanup. This limits automatic matches and can require user review.

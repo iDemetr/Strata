@@ -6,13 +6,17 @@ data folders might contain. Discovery does not launch software or delete user da
 ## Build and run
 
 Use PowerShell at the repository root on Windows with the .NET 10 SDK and WinUI 3 build tools.
+Read the [safety invariant](AGENTS.md#mandatory-safety-invariant) and
+[strata-verify](.agents/skills/strata-verify/SKILL.md) before verification.
+The full test suite is VM-only. All write or launch tests require the isolation
+described there. Select only reviewed in-memory tests on the host.
 
 ```powershell
 dotnet build Strata.slnx -p:Platform=x64
 dotnet test tests/Strata.Core.Tests
 ```
 
-To run without installing an MSIX package, build with the Windows App SDK alongside the app.
+To exercise the Desktop in an isolated VM, build with the Windows App SDK alongside the app. Do not use the running UI to test against personal data.
 
 ```powershell
 dotnet build src/Strata.Desktop -p:Platform=x64 -p:WindowsPackageType=None
@@ -25,7 +29,10 @@ Search by name or path, filter games and programs, or refresh the collection.
 
 ## CLI
 
-Use existing directories in place of these fictional paths.
+These examples use fictional paths. For tests that write files or launch
+processes, use the isolation in [strata-verify](.agents/skills/strata-verify/SKILL.md)
+and the [safety invariant](AGENTS.md#mandatory-safety-invariant). On the real PC,
+limit discovery to authorized read-only program roots.
 To try the CLI without preparing folders, see the [synthetic smoke test](.agents/skills/strata-verify/SKILL.md).
 
 ```powershell
@@ -185,13 +192,13 @@ dotnet run --project src/Strata.Cli -- catalog list "catalog.json"
 dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --root "E:\Portable" --catalog "catalog.json" --favorites
 ```
 
-Use existing fictional paths or substitute your own. Initialization never
+Use disposable fictional paths in an isolated environment. Initialization never
 replaces an existing file. `--tag` replaces the tag list with the supplied tags,
 and `--clear-tags` removes them. `--exe` selects another relative executable.
 The catalog stores the detected name separately from the display name. Edits
 change only the catalog and never launch, move or delete a copy.
 
-Launch is a separate, explicit action. The command starts the executable
+Launch is a separate, explicit action. In an isolated VM, use only a fictional dummy executable. The command starts the executable
 recorded for the selected catalog ID with the copy folder as its working
 directory. It passes no arguments and does not use a shell or select another
 copy as a fallback. Missing or changed executables are rejected. The following
@@ -284,7 +291,7 @@ A missing product could have moved, changed names or acquired a different direct
 It neither rescans the collection nor updates the history file.
 
 Without arguments the CLI prints help.
-The separate `legacy-scan <new report file>` command can read the user profile and
+Do not run `legacy-scan` on the real PC. The separate `legacy-scan <new report file>` command can read the user profile and
 additional paths on C and D. It is a system scan even if the output file already exists.
 
 ## Repository

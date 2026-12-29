@@ -1,5 +1,27 @@
 # GLOBAL RULES
 
+## Mandatory safety invariant
+
+This applies to every agent before any verification, including after compaction,
+restart or handoff. Reread this file and pass this rule to every subagent, requiring
+them to reread it before work.
+
+- On the owner's real Windows PC, allow only necessary read-only discovery, scanning
+  and analysis of authorized program roots and metadata. Never launch discovered
+  software or installers, write to real targets or profiles, change permissions,
+  OS configuration, services or registry, delete or move user data, start active
+  watchers, install, uninstall or restore software.
+- Other tests require disposable isolation with fictional data. Pure file fixtures
+  may use a temporary sandbox only when real path boundaries are checked before
+  and after resolving links. Tests that can affect processes, programs, the OS
+  or registry require an isolated VM or equivalent environment without host data,
+  or mocks. Real uninstall, restore and system actions require that isolation.
+- Repository source edits, builds, documentation and private local reports under
+  `docs/reports` are permitted workspace outputs. Starting a repository build or
+  test runner does not authorize launching target programs. If isolation or path
+  boundaries cannot be established, fail closed, continue safe work and report
+  skipped checks accurately.
+
 ## Working with the operator
 
 - Speak Russian in chat. Write all durable workspace material in English, including
@@ -57,7 +79,7 @@ Keep C# and .NET 10 on Windows. CLI and Desktop call Strata.Core directly.
 | Question | Entry point |
 | --- | --- |
 | Which command reads or writes a path? | [Program.cs](src/Strata.Cli/Program.cs) |
-| Why does a program appear in both `scan` and WinUI? | [ApplicationDiscovery.Discover and CreateEngine](src/Strata.Core/Library/ApplicationDiscovery.cs) |
+| Why does a program appear in both `scan` and WinUI? | [ApplicationDiscovery.Discover and Browse](src/Strata.Core/Library/ApplicationDiscovery.cs) |
 | How does the window load and filter products? | [MainWindow.LoadAsync and ApplyFilter](src/Strata.Desktop/MainWindow.xaml.cs) |
 | How are roles and possible owners found? | [FolderInspector](src/Strata.Core/Logic/Detectors/FolderInspector.cs) and [AppLibrary.BestMatches](src/Strata.Core/Library/AppLibrary.cs) |
 | Where do thresholds and conflicts apply? | [EntityRules](src/Strata.Core/Logic/Detectors/Rules/EntityRules.cs) and [DetectionEngine.Explain](src/Strata.Core/Logic/Detectors/DetectionEngine.cs) |
@@ -70,22 +92,13 @@ Keep C# and .NET 10 on Windows. CLI and Desktop call Strata.Core directly.
 - `IsGhost` means the detector has not confirmed the entity. Missing paths, offline drives
   and failed scans cannot establish uninstallation. Preserve the last successful snapshot.
 - Never authorize cleanup from a name, dictionary entry or lack of a known owner.
-- Inspect read roots and write targets before running a command. Test on disposable fictional
-  collections. Never write to real profiles or use `legacy-scan` for routine testing.
-  Keep machine paths, inventories and new scan reports out of Git.
+- Keep machine paths, inventories and new scan reports out of Git.
 
 ## Verification
 
-Use [strata-verify](.agents/skills/strata-verify/SKILL.md) for rule changes, comparison
-and a one-command CLI exercise. Include both a positive fixture and a near miss for recognition.
-
-```powershell
-dotnet --list-sdks
-dotnet test tests/Strata.Core.Tests
-dotnet build src/Strata.Cli/Strata.Cli.csproj
-dotnet build Strata.slnx -p:Platform=x64
-```
+Use [strata-verify](.agents/skills/strata-verify/SKILL.md) to select checks within
+the safety invariant. Full tests and UI exercises require an isolated VM.
+Include a positive fixture and a near miss for recognition within verified isolation.
 
 The CLI build covers Core and CLI. The x64 build includes Desktop.
-Verify UI changes in a running window separately.
-For workspace-only changes, run the relevant document and tracker checks.
+For workspace-only changes, use the relevant documentation checks.

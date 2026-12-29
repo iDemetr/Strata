@@ -75,3 +75,21 @@ gh issue close $n -R $repo --reason completed --comment $evidence
 gh issue edit $n -R $repo --remove-label 'in progress' --remove-label next
 gh issue view $n -R $repo --json state,stateReason,labels
 ```
+
+## Resume and hand off safely
+
+After a restart or context compaction, reread [AGENTS.md](../../../AGENTS.md)
+and the current live Windows policy first. On live Windows, scans are read-only
+and restricted to authorized program roots. Run all other operations on disposable
+fixtures in isolation. Never scan personal documents, run discovered programs,
+change permissions or use legacy scanning. Include this boundary in every
+delegate's brief, along with its write scope and verification.
+
+Recheck the board, issue state and blocked-by dependencies using the commands
+above. Compare the assignment with current code and local changes before
+resuming. Read [D8](../../state/memory/DECISIONS.md#d8-keep-recognition-hypotheses-separate-from-installation-identity)
+when work touches recognition or identity. GitHub Issues remains the sole tracker.
+
+At handoff or closure, record the changed scope, verification commands and results,
+remaining uncertainty or blockers, and the next check in the issue. Keep private
+paths and raw inventories out of the handoff. Preserve other contributors' changes.

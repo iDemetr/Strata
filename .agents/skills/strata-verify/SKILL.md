@@ -1,65 +1,100 @@
 ---
 name: strata-verify
-description: Verify Strata discovery, folder roles, ownership, collection history, and CLI behavior. Use after changing recognition rules or commands, when reproducing a false positive, or when comparing the two scanners on identical inputs.
+description: Verify Strata discovery, folder roles, ownership, collection history, and CLI behavior within the mandatory safety boundaries.
 ---
 
 # Verify Strata
 
-Run the commands below from the repository root in PowerShell on Windows with the .NET 10 SDK. Check `dotnet --list-sdks` if the SDK is in doubt.
+Read [AGENTS.md](../../../AGENTS.md) before verification, including after a handoff
+or restart. Pass its safety invariant to every subagent and require a reread.
+The owner's real PC is read-only for necessary authorized program discovery.
+Never run target software, alter the OS or access personal data for testing.
 
-## Choose the xUnit coverage
+## Choose a safe check
 
-| Changed behavior | Test class | Include a counterexample |
+Inspect the current test source and its dependencies before running it. The
+repository build and test runner are workspace operations. They do not authorize
+launching discovered programs. Use fictional data only.
+
+| Check | Isolation required |
+| --- | --- |
+| Pure in-memory rule tests | Review the selected tests for side effects first. |
+| File fixtures | Disposable temporary sandbox with real path boundaries verified before and after resolving links. |
+| Process, junction, system or registry behavior | Isolated VM or equivalent without host data, or mocks. |
+
+If the required isolation cannot be established, skip the check and report it.
+Do not treat a test's temporary directory as proof of confinement. Do not run
+the full suite on the host as a substitute for isolated verification.
+
+## Select scenarios inside verified isolation
+
+Use these examples to select a positive case and a near miss. Review the
+current test source and dependencies before selecting a class.
+
+| Changed behavior | Test class | Positive / near miss |
 | --- | --- | --- |
-| Rule scoring or precedence | `DetectionTests` | Conflicting rules or a partial match |
-| Application or game discovery | `DiscoveryTests` | Maintenance executable alone or an executable one level too deep |
-| Data folder role | `FolderInspectorTests` | Conflicting signals or a misleading substring |
-| Owner matching | `OwnershipTests` | Shared publisher, similar name or two locations |
-| Snapshots or former owners | `HistoryTests` | Missing collection, damaged history or unchanged bytes after a read |
+| Rule scoring or precedence | `DetectionTests` | Specific rule wins / conflicting rules remain ambiguous |
+| Application or game discovery | `DiscoveryTests`, `DiscoveryHypothesisTests` | Matching executable / maintenance executable alone |
+| Data folder role | `FolderInspectorTests` | Save file / misleading substring |
+| Owner matching | `OwnershipTests`, `FolderLinksTests` | Matching owner / similar name or two locations |
+| Snapshots or former owners | `HistoryTests` | Stable identity / missing collection or damaged history |
+| Catalog launch | `CatalogLaunchTests` | Selected dummy copy / missing or changed executable |
 
-For a rule change, add a reproducible positive case and a false-positive check to the relevant class. Use fictional paths or a disposable directory. Assert the classification and the evidence or owner that distinguishes the cases.
-
-Use the class name to focus a run while iterating. Run the full suite before reporting a cross-cutting change.
+For the current in-memory rule tests, review
+[DetectionTests](../../../tests/Strata.Core.Tests/DetectionTests.cs) and its
+dependencies first. If still free of side effects, select only that class.
 
 ```powershell
-dotnet test tests/Strata.Core.Tests --filter "FullyQualifiedName~DiscoveryTests"
-dotnet test tests/Strata.Core.Tests
+dotnet test tests/Strata.Core.Tests --filter "FullyQualifiedName~Strata.Core.Tests.DetectionTests"
 ```
+
+The following tests require special care. `CatalogLaunchTests` builds and launches
+a dummy executable. `HistoryTests.JunctionIsAnAliasForOneObservedInstallation`
+and `FolderLinksTests.DoesNotFollowDirectoryRedirects` invoke `cmd /c mklink /J`.
+Run them only in an isolated VM without host data or replace those operations
+with mocks. A filter excluding them does not establish safety for other tests.
+After reviewing the remaining fixtures and establishing their path boundaries,
+a narrower selection can be made with the following filter.
+
+```powershell
+dotnet test tests/Strata.Core.Tests --filter "FullyQualifiedName!~CatalogLaunchTests&FullyQualifiedName!~HistoryTests.JunctionIsAnAliasForOneObservedInstallation&FullyQualifiedName!~FolderLinksTests.DoesNotFollowDirectoryRedirects"
+```
+
+This selection still includes file fixtures and is not approved for an unconfined
+host. Use it only with the verified sandbox or equivalent isolation. Recheck
+the exclusions when tests change. In an isolated VM, the full suite is
+`dotnet test tests/Strata.Core.Tests`.
 
 ## Exercise the CLI
 
-Run this check when discovery, inspection, history or the command-line interface changes.
+[Smoke.cs](scripts/Smoke.cs) builds and starts the CLI against temporary fictional
+collections, moving fixture folders and writing history. Run it only in an
+isolated environment with verified fixture boundaries and no host data.
 
 ```powershell
 dotnet run --file .agents/skills/strata-verify/scripts/Smoke.cs
 ```
 
-The script builds the CLI and creates a temporary collection, separate saves and a history file. It takes no paths. It checks that `scan --inspect` finds only Star Voyage and InkPad, identifies the game as the sole possible owner of the saves, and skips a setup tool and a nested executable. It snapshots the collection twice, moving the game outside it between snapshots. The editor stays in the collection. The second snapshot must report the game as missing. Its absence does not prove uninstallation. Finally, `trace` must identify the former owner and leave the history byte-for-byte unchanged.
+Expect a `PASS` line and exit code 0. The exercise checks discovery, ownership,
+two snapshots and read-only history tracing. Never substitute installed software
+or real profiles for the fixtures.
 
-Expect a `PASS` line and exit code 0. On failure, identify the command and failed expectation. Keep any reproduction in a fresh temporary directory. Never substitute installed software, real profile data, or a system-wide scan for these fixtures.
+## Recognition reports and comparison
 
-## Refresh the recognition report
+For an authorized read-only recognition run, follow the
+[README instructions](../../../README.md#recognition-topology-report).
+Keep reports private under `docs/reports`. Do not launch discovered files.
+Routine builds and synthetic tests do not require a real scan.
 
-After a relevant real recognition run on authorized program roots, refresh
-`docs/reports/latest.html` using the [README instructions](../../../README.md#recognition-topology-report).
-Keep reports private and excluded from Git. Do not scan personal folders or
-run discovered files. Routine builds and synthetic tests do not require a real scan.
-
-## Compare scanners
-
-For changes to traversal, filtering or scanner cost, run the comparison in Release mode with detailed output.
+[DiscoveryComparisonTests](../../../tests/Strata.Core.Tests/DiscoveryComparisonTests.cs)
+also exercises the legacy scanner on fictional fixtures. Run only in an isolated
+environment, never against the owner's real drives.
 
 ```powershell
 dotnet test tests/Strata.Core.Tests -c Release --filter "FullyQualifiedName~DiscoveryComparisonTests.CompareImmediateChildren" --logger "console;verbosity=detailed"
 ```
 
-Both scanners see the same [synthetic collection](../../../tests/Strata.Core.Tests/DiscoveryComparisonTests.cs).
-Define the expected paths independently of the scanners, especially for nested `bin` folders.
-Check the Legacy and Discovery rows for hits, extras and misses first.
-The test checks repeatability for both, but requires exact coverage only for Discovery.
-Compare legacy paths before assembly with the keys in the discovered library.
-The medians of five measured runs include set construction and measure allocations on
-the current thread. They cannot establish peak process memory or real disk accuracy.
-Avoid fixed timing thresholds.
-
-Report the commands run, observed classifications, any misses or unexpected matches, and checks left unrun. Keep local paths and software inventories out of tracked files.
+Compare hits, extras and misses against the independently defined fixture paths.
+Timing and thread allocations describe only the measured fixture. Avoid fixed
+timing thresholds. Report commands run, results, unexpected matches and checks
+skipped. Never report a partial selection as the full suite.
