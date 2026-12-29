@@ -14,9 +14,31 @@ dotnet run --project src/Strata.Cli -- links correct "ExampleData/Unrelated/Save
 Pass `--corrections corrections.json` on later inspect or data requests to
 apply the saved correction. Corrections apply to the selected folder and its
 descendants. A changed or unavailable main executable leaves the correction
-unresolved. Executable path, size and modification time are checked, so an
-identical metadata replacement cannot be distinguished. Corrections provide
-navigation evidence and never authorize cleanup.
+unresolved. Executable path, size, modification time and SHA-256 are checked.
+Older corrections without a hash remain unresolved. Repeat `links correct`
+with the intended product to replace such a correction. A replacement with
+identical bytes and metadata can still be indistinguishable. Corrections
+provide navigation evidence and never authorize cleanup.
+
+## Explicit links for a catalog copy
+
+The [catalog](../README.md#browse-and-edit-the-library) stores folder choices
+for one selected copy. Use the ID printed by `catalog add` or `catalog list`.
+The following paths refer to an isolated fictional collection.
+
+```powershell
+dotnet run --project src/Strata.Cli -- catalog link "catalog.json" $id "ExampleData/InkPad/Saves" "Saves"
+dotnet run --project src/Strata.Cli -- catalog exclude "catalog.json" $id "ExampleData/Shared"
+dotnet run --project src/Strata.Cli -- catalog include "catalog.json" $id "ExampleData/Shared"
+dotnet run --project src/Strata.Cli -- catalog unlink "catalog.json" $id "ExampleData/InkPad/Saves"
+```
+
+An exclusion masks the folder and descendants for that copy. Other copies
+can retain their own links. These choices do not establish ownership or
+authorize cleanup. Catalog links are separate from `links correct` navigation
+corrections. To retain an ID after a confirmed move, use
+`catalog relink <json> <id> <new-folder> --confirm` as described in the
+[catalog guide](../README.md#browse-and-edit-the-library).
 
 An exact product name in a path or containment within a discovered installation
 can suggest an owner. Multiple products with the same name remain ambiguous.

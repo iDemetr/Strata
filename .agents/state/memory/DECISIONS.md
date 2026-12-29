@@ -85,3 +85,18 @@ positive and near-miss cases in [DiscoveryHypothesisTests](../../../tests/Strata
 [CatalogStoreTests](../../../tests/Strata.Core.Tests/CatalogStoreTests.cs), including
 a changed executable at the same path. A recognition hint must not authorize
 launch or cleanup. This limits automatic matches and can require user review.
+
+## D9 Retain passports without promoting tentative identity
+
+[Installation history](../../../docs/InstallationHistory.md) records successful
+observations and keeps explicit catalog identities separate from metadata-based
+continuity. [Passports](../../../src/Strata.Core/History/InstallationPassports.cs)
+are updated only from a new successful snapshot. Ambiguous noncatalog identities
+are omitted, and only confirmed catalog copies accept user-supplied associations.
+Missing paths remain unconfirmed until an operator records external evidence.
+
+Deleting a passport leaves a suppression marker and does not change the catalog,
+snapshots or files. This preserves independent histories and prevents replay from
+recreating a deleted passport. Tentative continuity can change, so a later
+observation may receive a new identity. The history file grows with observations
+that change and must be kept private. These records never authorize actions.

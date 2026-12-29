@@ -1,0 +1,75 @@
+# Installation history and passports
+
+Collection history records successful observations of a fixed set of collection
+roots. A missing path does not prove an uninstall. An unavailable or failed root
+does not replace the last successful snapshot. Keep the history and catalog
+private because they contain local paths and user choices.
+
+## Capture and inspect
+
+Use the following fictional paths only in an isolated environment with disposable
+data. The catalog is optional. When supplied, use the same catalog for subsequent
+snapshots of that history.
+
+```powershell
+dotnet run --project src/Strata.Cli -- snapshot "D:\ExampleApps" "history.json" --catalog "catalog.json"
+dotnet run --project src/Strata.Cli -- history installations "history.json"
+dotnet run --project src/Strata.Cli -- history owners "D:\ExampleData\InkPad\Saves" "history.json"
+dotnet run --project src/Strata.Cli -- passport list "history.json"
+dotnet run --project src/Strata.Cli -- passport show "history.json" <passport-id>
+```
+
+Installation timelines distinguish catalog identities from tentative matches.
+Folder associations come from explicit catalog choices and include the first and
+last observation dates. Historical links do not establish current ownership.
+Recognition metadata may suggest continuity, but identical metadata can describe
+different copies. Ambiguous matches can be omitted from passports.
+
+A passport records dated observations of the selected executable, version when
+available, components and explicitly linked folders. A catalog identity can
+record changes in observed path or version. These describe observations of the
+verified catalog copy, including an explicit relink or executable selection.
+Tentative observations do not produce confirmed changes or accept associations.
+Missing from the latest snapshot means not observed. It does not establish
+uninstallation or authorize any action.
+
+## Record external evidence
+
+After a successful absence observation, an operator can record a confirmed
+external uninstall using the installation ID from the timeline. Supply a
+round-trip ISO-8601 timestamp with an offset, after the last observation and no
+later than now. Strata records the supplied source and does not uninstall anything.
+
+```powershell
+dotnet run --project src/Strata.Cli -- history confirm-uninstall "history.json" <installation-id> "2026-01-02T12:00:00.0000000+00:00" "Operator confirmation"
+dotnet run --project src/Strata.Cli -- history uninstalls "history.json"
+```
+
+Use the actual event time for the example above. A confirmed catalog passport
+that was observed in the latest snapshot can also receive an explicitly confirmed
+shortcut or registry association. Supply a reference and concise evidence.
+These commands do not inspect shortcuts or the registry. Do not include file
+contents, raw traces, credentials or unrelated names in evidence.
+
+```powershell
+dotnet run --project src/Strata.Cli -- passport add "history.json" <passport-id> shortcut "InkPad shortcut" "Operator verified target" --confirm
+dotnet run --project src/Strata.Cli -- passport add "history.json" <passport-id> registry "Example registration" "Operator verified copy" --confirm
+```
+
+Evidence is user-supplied and can be stale. Review its source and date before
+relying on it. No passport evidence authorizes launch, cleanup or restoration.
+Passports remain in the history after an installation stops appearing, regardless
+of any detailed file journal.
+
+## Delete a passport
+
+```powershell
+dotnet run --project src/Strata.Cli -- passport delete "history.json" <passport-id> --confirm
+```
+
+This removes the passport and its associations from the history file. A deletion
+marker prevents the same identity from automatically recreating the passport on
+rescan. A tentative identity can change when continuity cannot be established.
+The marker does not suppress a different confirmed catalog identity. Deletion
+does not remove snapshots, catalog entries, application files, sibling passports
+or backups. Old snapshots are never replayed to rebuild deleted passports.

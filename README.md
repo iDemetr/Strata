@@ -211,9 +211,33 @@ dotnet run --project src/Strata.Cli -- catalog launch "catalog.json" $id
 Browse does not rewrite the catalog. It applies metadata only when the selected
 executable still has the recorded SHA-256 at the recorded path. A changed or
 missing copy retains its catalog record. Register a replacement as a new copy
-to avoid transferring the old settings. Identical executable bytes at the same
-path cannot distinguish a replacement. Catalog checks read the selected
+to avoid transferring the old settings. A replacement with identical executable
+bytes at the same path cannot be distinguished. Catalog checks read the selected
 executable to verify its hash. Keep the catalog private.
+
+An explicit relink can retain the copy ID after a move. Select the destination
+folder and confirm it with `--confirm`. The destination executable must match
+the recorded hash, and the old location must be reliably checkable and no
+longer available as the recorded copy. An unavailable old location blocks
+relinking. Matching bytes alone cannot establish that a copy moved.
+Folder links and exclusions inside the old installation folder are rebased.
+Links elsewhere retain their paths.
+
+In an isolated fictional collection, use the ID printed by `catalog add` for
+the following commands.
+
+```powershell
+dotnet run --project src/Strata.Cli -- catalog link "catalog.json" $id "ExampleData/InkPad/Saves" "Saves"
+dotnet run --project src/Strata.Cli -- catalog exclude "catalog.json" $id "ExampleData/Shared"
+dotnet run --project src/Strata.Cli -- catalog include "catalog.json" $id "ExampleData/Shared"
+dotnet run --project src/Strata.Cli -- catalog unlink "catalog.json" $id "ExampleData/InkPad/Saves"
+# After a confirmed move in the isolated collection
+dotnet run --project src/Strata.Cli -- catalog relink "catalog.json" $id "ExampleApps/InkStudio" --confirm
+```
+
+An exclusion masks that folder and its descendants for the selected copy.
+Other copies retain their own links. Catalog links are explicit choices and
+never authorize deletion. Changes require an available, hash-checked copy.
 
 Use `--hidden` to include hidden entries. Catalog-only browsing is also available
 with `browse --catalog catalog.json`. Filters include `--category`, `--tag`,
@@ -267,6 +291,8 @@ only when explicitly supplied. The bundled outcome remains separate from pack hi
 
 ### Compare snapshots and trace possible owners
 
+Use these fictional paths only in an isolated environment with disposable data.
+
 ```powershell
 dotnet run --project src/Strata.Cli -- snapshot "D:\Apps" "artifacts\apps.json"
 dotnet run --project src/Strata.Cli -- trace "D:\Data\InkPad\Settings" "artifacts\apps.json"
@@ -285,10 +311,19 @@ not prove installation identity or authorize actions.
 
 Repeat `snapshot` after changing the collection.
 One JSON file holds capture times, product paths and installation observations for the fixed set of roots. Observations include product type and executable names, lengths and modification times.
-File contents are never copied. Keep this history private.
+Data files are not copied. Catalog checks read executable contents to verify
+their hashes. Keep this history private.
 A missing product could have moved, changed names or acquired a different directory layout.
 `trace` shows name matches in the latest and earlier snapshots and the last observation time.
 It neither rescans the collection nor updates the history file.
+
+For past explicit folder links, including after a confirmed external uninstall,
+use `history owners <folder> <history>`. It reads the saved history and does
+not require the folder to exist. Links appear when snapshots include the
+catalog. See [installation history and passports](docs/InstallationHistory.md)
+for recording external evidence, viewing passports and deleting a passport.
+Deletion retains a marker that suppresses automatic recreation for the same
+identity on rescan. A tentative identity may change and produce a new passport.
 
 Without arguments the CLI prints help.
 Do not run `legacy-scan` on the real PC. The separate `legacy-scan <new report file>` command can read the user profile and
