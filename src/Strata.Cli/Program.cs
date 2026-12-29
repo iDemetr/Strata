@@ -20,6 +20,7 @@ try
     if (PluginCommands.Run(args)) return;
     if (HistoryCommands.Run(args)) return;
     if (PassportCommands.Run(args)) return;
+    if (IndexCommands.Run(args)) return;
 
     switch (args)
     {
@@ -31,6 +32,7 @@ try
             Console.WriteLine(FolderLinksCommands.Help);
             Console.WriteLine(HistoryCommands.Help);
             Console.WriteLine(PassportCommands.Help);
+            Console.WriteLine(IndexCommands.Help);
 
             break;
         case ["scan", _] or ["scan", _, "--inspect", _]:
