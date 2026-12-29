@@ -113,6 +113,43 @@ The study uses the latest published run and creates
 review notes. A new run gets a separate review queue. Carry forward relevant
 notes explicitly when comparing runs. Study errors return exit code 1.
 
+### Compare recognition runs
+
+Capture the baseline ID before starting a new scan. Keep the assessment and
+review notes private. After publishing the new run, compare it with the
+baseline using the ID captured earlier.
+
+```powershell
+$header = Get-Content docs/reports/latest.html -TotalCount 1
+if ($header -notmatch '^<!-- StrataRecognitionReport:v1 run=(\d{8}T\d{9}Z-[a-f0-9]{8}) -->$') {
+    throw "Invalid baseline pointer."
+}
+$beforeId = $Matches[1]
+$baseline = Get-Content -Raw "docs/reports/runs/$beforeId/report.json" | ConvertFrom-Json
+if (-not (Test-Path "docs/reports/study/$beforeId-assessment.json")) {
+    throw "Complete the private baseline assessment first."
+}
+$rootArgs = @($baseline.roots | ForEach-Object { "--root"; $_.path })
+dotnet run --project tools/RecognitionReport -- @rootArgs
+$scanCode = $LASTEXITCODE
+$afterHeader = Get-Content docs/reports/latest.html -TotalCount 1
+if ($scanCode -notin 0, 1 -or $afterHeader -eq $header) {
+    throw "No new report was published."
+}
+if ($scanCode -eq 1) { Write-Warning "The new run is partial." }
+dotnet run --project tools/TopologyStudy -- --latest
+if ($LASTEXITCODE -ne 0) { throw "Study failed." }
+dotnet run --project tools/RecognitionCompare -- --before $beforeId --latest
+if ($LASTEXITCODE -ne 0) { throw "Comparison failed." }
+Start-Process docs/reports/comparison.html
+```
+
+The example reuses exactly the baseline roots. Their origins become explicit
+in the new run, which the comparison records. Review access issues and coverage
+before interpreting changes. A missing entry in a partial run does not establish
+removal. After changing manual labels, rerun the comparison command to
+reevaluate them. See the [comparison guide](tools/RecognitionCompare/README.md).
+
 ### Browse and edit the library
 
 Browse selected collections together. Discovery reads names and metadata in the

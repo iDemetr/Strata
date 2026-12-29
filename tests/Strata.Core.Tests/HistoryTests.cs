@@ -334,4 +334,85 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(3, CollectionHistory.Update(apps, history).SnapshotCount);
     }
     public void Dispose() => sandbox.Delete(recursive: true);
-}
+
+    [Fact]
+    public void PresentButUnresolvedPathIsNotMissingOrAssignedToReplacement()
+    {
+        var publisher = Directory.CreateDirectory(Path.Combine(apps, "Publisher")).FullName;
+        var game = Directory.CreateDirectory(Path.Combine(publisher, "Orbit")).FullName;
+        var exe = Path.Combine(game, "Orbit.exe");
+        var marker = Path.Combine(game, "UnityPlayer.dll");
+        File.WriteAllText(exe, "original");
+        File.WriteAllText(marker, "");
+        var original = Assert.Single(CollectionHistory.Update(apps, history).Installations);
+
+        File.Delete(marker);
+        var uncertain = CollectionHistory.Update(apps, history);
+        Assert.Equal(game, Assert.Single(uncertain.UnresolvedPaths));
+        Assert.Empty(uncertain.Missing);
+        Assert.Empty(uncertain.Installations);
+        Assert.Equal(game, Assert.Single(CollectionHistory.Update(apps, history).UnresolvedPaths));
+
+        File.WriteAllText(exe, "different replacement executable");
+        File.WriteAllText(marker, "");
+        var replacement = CollectionHistory.Update(apps, history);
+        Assert.NotEqual(original.Id, Assert.Single(replacement.Installations).Id);
+        Assert.Contains(replacement.IdentityChanges, c => c.Kind == "PossibleReplacement");
+        Assert.Empty(replacement.UnresolvedPaths);
+        Assert.Empty(replacement.Missing);
+    }
+
+    [Fact]
+    public void UnresolvedThenAbsentIsReportedMissing()
+    {
+        var publisher = Directory.CreateDirectory(Path.Combine(apps, "Publisher")).FullName;
+        var game = Directory.CreateDirectory(Path.Combine(publisher, "Orbit")).FullName;
+        File.WriteAllText(Path.Combine(game, "Orbit.exe"), "");
+        var marker = Path.Combine(game, "UnityPlayer.dll");
+        File.WriteAllText(marker, "");
+        CollectionHistory.Update(apps, history);
+        File.Delete(marker);
+        Assert.Equal(game, Assert.Single(CollectionHistory.Update(apps, history).UnresolvedPaths));
+        Directory.Delete(game, recursive: true);
+        var missing = CollectionHistory.Update(apps, history);
+        Assert.Equal(game, Assert.Single(missing.Missing));
+        Assert.Empty(missing.UnresolvedPaths);
+    }
+
+    [Fact]
+    public void ResolvedAgainWithSameEvidenceKeepsIdentity()
+    {
+        var publisher = Directory.CreateDirectory(Path.Combine(apps, "Publisher")).FullName;
+        var game = Directory.CreateDirectory(Path.Combine(publisher, "Orbit")).FullName;
+        File.WriteAllText(Path.Combine(game, "Orbit.exe"), "original");
+        var marker = Path.Combine(game, "UnityPlayer.dll");
+        File.WriteAllText(marker, "");
+        var original = Assert.Single(CollectionHistory.Update(apps, history).Installations);
+        File.Delete(marker);
+        CollectionHistory.Update(apps, history);
+        File.WriteAllText(marker, "");
+        var restored = CollectionHistory.Update(apps, history);
+        Assert.Equal(original.Id, Assert.Single(restored.Installations).Id);
+        Assert.Empty(restored.IdentityChanges);
+    }
+    [Fact]
+    public void EqualCopyDoesNotInheritIdentityFromPresentUnresolvedPath()
+    {
+        var publisher = Directory.CreateDirectory(Path.Combine(apps, "Publisher")).FullName;
+        var game = Directory.CreateDirectory(Path.Combine(publisher, "Orbit")).FullName;
+        var exe = Path.Combine(game, "Orbit.exe");
+        var marker = Path.Combine(game, "UnityPlayer.dll");
+        File.WriteAllText(exe, "original");
+        File.WriteAllText(marker, "");
+        var original = Assert.Single(CollectionHistory.Update(apps, history).Installations);
+        File.Delete(marker);
+        var other = Directory.CreateDirectory(Path.Combine(publisher, "OtherOrbit")).FullName;
+        var copy = Path.Combine(other, "Orbit.exe");
+        File.Copy(exe, copy);
+        File.SetLastWriteTimeUtc(copy, File.GetLastWriteTimeUtc(exe));
+        File.WriteAllText(Path.Combine(other, "UnityPlayer.dll"), "");
+        var scan = CollectionHistory.Update(apps, history);
+        Assert.Equal(game, Assert.Single(scan.UnresolvedPaths));
+        Assert.NotEqual(original.Id, Assert.Single(scan.Installations).Id);
+        Assert.Empty(scan.Missing);
+    }}

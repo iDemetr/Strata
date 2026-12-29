@@ -85,16 +85,15 @@ public sealed class DiscoveryLibraryTests : IDisposable
         var ambiguous = Folder(@"Collection\Games\Publisher\Mystery", "Alpha.exe", "Beta.exe", "GameAssembly.dll");
         var history = Path.Combine(root.FullName, "history.json");
         var first = CollectionHistory.Update(collection, history);
-        var candidate = first.Installations.Single(i => i.Paths.Contains(ambiguous));
-        Assert.Empty(candidate.Executables);
+
         Assert.Contains(first.Installations, i => i.Paths.Contains(game) && i.Executables.Any(e => e.Name == "Orbit.exe"));
         var result = ApplicationDiscovery.Discover(new[] { collection });
         var entry = result.Entries.Single(e => e.Path == ambiguous);
-        Assert.Equal(TypeEntity.Game, entry.Type);
+        Assert.Equal(DiscoveryDisposition.PossibleCollection, entry.Disposition);
         Assert.True(entry.Ambiguous);
         Assert.Null(entry.MainExecutable);
         var second = CollectionHistory.Update(collection, history);
-        Assert.Contains(second.IdentityChanges, c => c.Kind == "AmbiguousIdentity" && c.CurrentPaths.Contains(ambiguous));
+        Assert.DoesNotContain(second.Installations, i => i.Paths.Contains(ambiguous));
         Assert.DoesNotContain(second.IdentityChanges, c => c.Kind == "PossibleReplacement" && c.CurrentPaths.Contains(ambiguous));
         Assert.Equal(first.Installations.Single(i => i.Paths.Contains(game)).Id,
             second.Installations.Single(i => i.Paths.Contains(game)).Id);

@@ -39,9 +39,14 @@ internal static class ReportRendering
                      .ThenBy(e => e.Path, StringComparer.OrdinalIgnoreCase))
         {
             var evidence = string.Join("", e.Evidence.Select(v => "<li>" + E(v) + "</li>"));
+            var hypotheses = e.ExecutableHypotheses.Length == 0 ? "" :
+                "<li><details><summary>Executable hypotheses (" + e.ExecutableHypotheses.Length +
+                ")</summary><ul>" + string.Join("", e.ExecutableHypotheses.Select(h =>
+                    $"<li><code>{E(h.Path)}</code> · {E(h.Role)} · group {E(h.Group)} · {E(string.Join(", ", h.Evidence))}</li>")) +
+                "</ul></details></li>";
             var components = string.Join("", e.Components.Select(c =>
                 $"<li>{E(c.Kind)} — {E(c.Path)} ({E(string.Join(", ", c.Evidence))})</li>"));
-            b.AppendLine($"<tr><td><code>{E(e.Path)}</code><br>{E(e.Type)}</td><td>{E(e.Status)}{(e.Ambiguous ? " · ambiguous" : "")}</td><td><ul>{evidence}{components}</ul></td></tr>");
+            b.AppendLine($"<tr><td><code>{E(e.Path)}</code><br>{E(e.Type)}</td><td>{E(e.Status)}{(e.Ambiguous ? " · ambiguous" : "")}</td><td><ul>{evidence}{components}{hypotheses}</ul></td></tr>");
         }
         b.AppendLine("</tbody></table><h2>Artifacts</h2><table><tr><th>Path</th><th>Kind</th><th>Evidence</th></tr>");
         foreach (var a in report.Artifacts)

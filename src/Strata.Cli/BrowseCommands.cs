@@ -70,20 +70,22 @@ internal static class BrowseCommands
         var rows = new List<Row>();
         if (discovery != null)
         {
-            foreach (var item in discovery.Entries.Where(e => e.Status != DiscoveryStatus.InsufficientEvidence || e.Ambiguous || e.Components.Length > 0))
+            foreach (var item in discovery.Entries.Where(e => e.Status != DiscoveryStatus.InsufficientEvidence || e.Uncertainty != DiscoveryUncertainty.None ||
+                e.LaunchCandidates.Length > 0 || e.Components.Length > 0))
             {
-                var match = checkedEntries.FirstOrDefault(e => e.Status == CatalogStatus.Available &&
+                var match = checkedEntries.FirstOrDefault(e => !item.Ambiguous && item.Uncertainty == DiscoveryUncertainty.None &&
+                    e.Status == CatalogStatus.Available &&
                     string.Equals(e.Entry.Path, item.Path, StringComparison.OrdinalIgnoreCase));
                 if (match.Entry != null) used.Add(match.Entry.Id);
                 rows.Add(new(item.Path, item.Name, item.Type.ToString(), item.Status.ToString(),
-                    item.Ambiguous, item.Evidence, item.Components, match.Entry));
+                    item.Ambiguous, item.Uncertainty.ToString(), item.Evidence, item.Components, match.Entry));
             }
         }
         foreach (var (entry, state) in checkedEntries)
         {
             if (used.Contains(entry.Id)) continue;
             rows.Add(new(entry.Path, entry.DetectedName, TypeEntity.Unknow.ToString(),
-                state == CatalogStatus.Available ? "Manual" : state.ToString(), false,
+                state == CatalogStatus.Available ? "Manual" : state.ToString(), false, "None",
                 [$"Selected executable: {entry.Executable}"], [], entry));
         }
 
@@ -108,7 +110,8 @@ internal static class BrowseCommands
                 !(entry?.Tags.Any(t => Contains(t, search)) ?? false))
                 continue;
             Console.WriteLine($"{entry?.DisplayName ?? row.Name} | {row.Type} | {row.Status}" +
-                (row.Ambiguous ? " | ambiguous" : "") + (entry?.Favorite == true ? " | favorite" : "") +
+                (row.Ambiguous ? " | ambiguous launch target" : "") +
+                (row.Uncertainty != "None" ? " | uncertainty: " + row.Uncertainty : "") + (entry?.Favorite == true ? " | favorite" : "") +
                 (entry?.Hidden == true ? " | hidden" : ""));
             Console.WriteLine($"  Path: {row.Path} | Catalog ID: {entry?.Id.ToString() ?? "unregistered"}");
             if (entry != null)
@@ -141,6 +144,6 @@ internal static class BrowseCommands
     private static bool Contains(string? value, string query) =>
         value?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false;
 
-    private sealed record Row(string Path, string Name, string Type, string Status, bool Ambiguous,
+    private sealed record Row(string Path, string Name, string Type, string Status, bool Ambiguous, string Uncertainty,
         string[] Evidence, DiscoveryComponent[] Components, CatalogEntry? Entry);
 }

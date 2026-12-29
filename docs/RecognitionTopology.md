@@ -210,3 +210,39 @@ synthetic cases. It does not establish real-world accuracy.
    observation boundary are known. Include inaccessible and skipped directories.
 5. Keep shared or uncertain ownership unresolved. Never use a topology match to
    authorize cleanup.
+
+## Structural hypotheses in CORE
+
+The collection source examines a bounded number of levels and conventional
+launch locations. It probes immediate children of an anchored top-level
+folder because a suite can contain independent products. It does not recursively
+promote arbitrary descendants of an anchored product. Known collection containers
+may extend the bounded traversal. Reparse points and personal or maintenance
+subtrees are excluded. Strict discovery still fails on unreadable locations,
+while browsing records access issues.
+
+An executable name matching its folder is one signal. It cannot distinguish an
+independent application from a component by itself. A nested candidate without
+independent game or uninstaller evidence remains unresolved. An executable-bearing
+ancestor adds a competing component hypothesis. A matching nested executable
+with independent evidence can be a product candidate. These are inferences,
+and an uninstaller does not prove installation.
+
+Each executable retains a path, a proposed role, a stem-based group and reasons.
+A matching stem does not suppress other possible launch targets. Multiple
+targets leave the main executable unselected. Discovery distinguishes
+insufficient evidence, competing roles and multiple launch targets.
+For nested directories with distinct executable stems, a possible collection
+retains the individual hypotheses without becoming one product. The group is
+a hint, not a persistent identity or permission to launch. Version-shaped directories are
+associated as possible releases of their parent and their targets remain
+separate. Package manifests identify a package candidate without establishing
+its contained product or module identities. Filename and directory evidence
+cannot establish ownership. CORE does not inspect PE metadata or the registry
+for these decisions.
+
+The library keeps directory keys for compatibility. Ambiguous executable choices
+do not establish an installation signature for history. Independent metadata
+review can refine hypotheses, but it does not authorize actions or transfer
+manual edits to another copy. A folder may contain several unrelated products,
+so a single directory key cannot represent every possible installation.

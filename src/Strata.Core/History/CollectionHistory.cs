@@ -14,6 +14,7 @@ public sealed record CollectionDelta(
 {
     public IReadOnlyList<InstallationObservation> Installations { get; init; } = [];
     public IReadOnlyList<IdentityChange> IdentityChanges { get; init; } = [];
+    public IReadOnlyList<string> UnresolvedPaths { get; init; } = [];
 }
 
 public sealed record ExecutableEvidence(string Name, long Length, long LastWriteUtcTicks);
@@ -32,7 +33,8 @@ public static class CollectionHistory
     private const int FormatVersion = 1;
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
     private sealed record Snapshot(DateTimeOffset CapturedAtUtc, string[] Products,
-        InstallationObservation[]? Installations = null);
+        InstallationObservation[]? Installations = null,
+        InstallationObservation[]? UnresolvedInstallations = null, string[]? UnresolvedPaths = null);
     private sealed record HistoryFile(int Version, string Root, List<Snapshot> Snapshots, string[]? Roots = null);
 
     /// <summary>The first successful scan reports every discovered path as added.</summary>
@@ -65,22 +67,32 @@ public static class CollectionHistory
 
         var history = Read(historyPath, selected, multiRoot);
         var previous = history.Snapshots.LastOrDefault();
-        var observations = Observe(selected);
+        var (observations, unresolvedPaths) = Observe(selected);
+        var previousKnown = (previous?.Installations ?? []).Concat(previous?.UnresolvedInstallations ?? []).ToArray();
+        var unresolved = previousKnown.Select(i =>
+        {
+            var paths = i.Paths.Where(unresolvedPaths.Contains).ToArray();
+            return i with { Paths = paths, PhysicalPath = i.PhysicalPath != null && paths.Contains(i.PhysicalPath, Paths) ? i.PhysicalPath : null };
+        }).Where(i => i.Paths.Length > 0).ToArray();
         var changes = new List<IdentityChange>();
-        var installations = AssignIdentities(previous?.Installations ?? [], observations, changes);
+        var installations = AssignIdentities(previousKnown, observations, changes, unresolvedPaths);
         var current = installations.SelectMany(i => i.Paths).Distinct(Paths).Order(Paths).ToArray();
-        var previousPaths = previous?.Products ?? [];
-        history.Snapshots.Add(new Snapshot(DateTimeOffset.UtcNow, current, installations));
+
+        var previousPaths = previousKnown.SelectMany(i => i.Paths).Union(previous?.Products ?? [], Paths)
+            .Union(previous?.UnresolvedPaths ?? [], Paths).ToArray();
+        var pending = previousPaths.Where(unresolvedPaths.Contains).Order(Paths).ToArray();
+        history.Snapshots.Add(new Snapshot(DateTimeOffset.UtcNow, current, installations, unresolved, pending));
         Save(historyPath, history);
 
         return new CollectionDelta(history.Snapshots.Count == 1,
             current.Except(previousPaths, Paths).ToArray(),
-            previousPaths.Except(current, Paths).ToArray(),
+            previousPaths.Except(current.Concat(pending), Paths).ToArray(),
             current.Intersect(previousPaths, Paths).ToArray(),
             history.Snapshots.Count)
         {
             Installations = installations,
-            IdentityChanges = changes
+            IdentityChanges = changes,
+            UnresolvedPaths = pending
         };
     }
 
@@ -90,13 +102,16 @@ public static class CollectionHistory
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
     }
 
-    private static InstallationObservation[] Observe(string[] roots)
+    private static (InstallationObservation[] Products, HashSet<string> Unresolved) Observe(string[] roots)
     {
         var products = new Dictionary<string, InstallationObservation>(Paths);
         var redirects = new List<(string Alias, string Target)>();
+        var unresolved = new HashSet<string>(Paths);
         foreach (var root in roots)
         {
             var discovery = ApplicationDiscovery.Discover(new[] { root });
+            foreach (var entry in discovery.Entries.Where(e => e.Status == DiscoveryStatus.InsufficientEvidence))
+                unresolved.Add(entry.Path);
             foreach (var entry in discovery.Entries.Where(e => e.Status != DiscoveryStatus.InsufficientEvidence))
             {
                 // A missing unique launch target cannot establish an identity signature.
@@ -131,13 +146,17 @@ public static class CollectionHistory
         }
 
         foreach (var (alias, target) in redirects)
+        {
+            if (unresolved.Contains(target)) unresolved.Add(alias);
             if (products.TryGetValue(target, out var product))
                 products[target] = product with { Paths = product.Paths.Append(alias).Distinct(Paths).Order(Paths).ToArray() };
-        return products.Values.OrderBy(p => p.Paths[0], Paths).ToArray();
+        }
+        return (products.Values.OrderBy(p => p.Paths[0], Paths).ToArray(), unresolved);
     }
 
     private static InstallationObservation[] AssignIdentities(
-        InstallationObservation[] previous, InstallationObservation[] current, List<IdentityChange> changes)
+        InstallationObservation[] previous, InstallationObservation[] current, List<IdentityChange> changes,
+        HashSet<string> unresolvedPaths)
     {
         // Compare metadata only. Equal signatures are candidates, never proof of identity.
         static string? Signature(InstallationObservation item) => item.Executables.Length == 0 ? null :
@@ -167,7 +186,9 @@ public static class CollectionHistory
         {
             var item = current[i];
             var signature = newSignatures[i];
-            var matches = signature != null && oldItemsBySignature.TryGetValue(signature, out var found) ? found : [];
+            var matches = signature != null && oldItemsBySignature.TryGetValue(signature, out var found)
+                ? found.Where(p => !p.Paths.Any(unresolvedPaths.Contains) || p.Paths.Intersect(item.Paths, Paths).Any()).ToArray()
+                : [];
             string id = Guid.NewGuid().ToString("N");
             if (matches.Length == 1 && newCounts[signature!] == 1)
             {
@@ -264,6 +285,19 @@ public static class CollectionHistory
                 snapshot.Products.Any(p => !ValidPath(p)) ||
                 snapshot.Products.Distinct(Paths).Count() != snapshot.Products.Length)
                 throw new InvalidDataException("Некорректный снимок коллекции.");
+            if (snapshot.UnresolvedPaths is { } pending && (pending.Any(p => !ValidPath(p)) ||
+                pending.Distinct(Paths).Count() != pending.Length || pending.Intersect(snapshot.Products, Paths).Any()))
+                throw new InvalidDataException("Invalid unresolved history paths.");
+            if (snapshot.UnresolvedInstallations is { } unresolved &&
+                (unresolved.Any(i => i == null || string.IsNullOrWhiteSpace(i.Id) || i.Paths == null ||
+                    i.Paths.Length == 0 || i.Paths.Any(p => !ValidPath(p)) ||
+                    (i.PhysicalPath != null && !i.Paths.Contains(i.PhysicalPath, Paths)) ||
+                    i.Executables == null || i.Executables.Any(e => e == null || string.IsNullOrWhiteSpace(e.Name))) ||
+                 unresolved.Select(i => i.Id).Distinct(Paths).Count() != unresolved.Length ||
+                 unresolved.SelectMany(i => i.Paths).Any(p => !(snapshot.UnresolvedPaths ?? []).Contains(p, Paths)) ||
+                 unresolved.SelectMany(i => i.Paths).Distinct(Paths).Count() != unresolved.SelectMany(i => i.Paths).Count() ||
+                 unresolved.Select(i => i.Id).Intersect((snapshot.Installations ?? []).Select(i => i.Id), Paths).Any()))
+                throw new InvalidDataException("Invalid unresolved history installations.");
             if (snapshot.Installations is { } installations &&
                 (installations.Any(i => i == null || string.IsNullOrWhiteSpace(i.Id) ||
                     i.Paths == null || i.Paths.Length == 0 || i.Paths.Any(p => !ValidPath(p)) ||

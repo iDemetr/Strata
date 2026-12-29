@@ -157,7 +157,8 @@ public sealed partial class ModuleRegistry
         var sources = Active<ICandidateSource>().ToArray();
         if (sources.Length == 0) throw new InvalidOperationException("No candidate source is enabled.");
         return sources.SelectMany(source => source.Enumerate(roots, issues))
-            .DistinctBy(folder => folder.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+            .GroupBy(folder => folder.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.OrderBy(folder => folder.Depth).First()).ToArray();
     }
     internal DiscoveredArtifact[] FindArtifacts(IEnumerable<string> roots, IEnumerable<CandidateFolder> candidates,
         List<DiscoveryIssue>? issues) =>

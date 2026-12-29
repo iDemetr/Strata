@@ -8,8 +8,19 @@ public enum DiscoveryStatus { Installed, FolderRunnable, InsufficientEvidence }
 public sealed record DiscoveryIssue(string Path, string Reason);
 
 public sealed record DiscoveryComponent(string Path, TypeEntity Kind, string[] Evidence);
+public enum DiscoveryDisposition { Product, Component, Release, Package, Unknown, PossibleCollection }
+public enum DiscoveryUncertainty { None, InsufficientEvidence, CompetingRoles, MultipleLaunchTargets }
+public enum ExecutableRole { MainCandidate, PossibleProduct, PossibleComponent, Maintenance, ReleaseCandidate }
+public sealed record ExecutableHypothesis(string Path, ExecutableRole Role, string Group, string[] Evidence);
 public sealed record DiscoveryEntry(string Path, string Name, TypeEntity Type, DiscoveryStatus Status,
-    string? MainExecutable, DiscoveryComponent[] Components, string[] Evidence, bool Ambiguous);
+    string? MainExecutable, DiscoveryComponent[] Components, string[] Evidence, bool Ambiguous)
+{
+    public DiscoveryDisposition Disposition { get; init; }
+    public DiscoveryUncertainty Uncertainty { get; init; }
+    public string[] LaunchCandidates { get; init; } = [];
+    public string[] ReleasePaths { get; init; } = [];
+    public ExecutableHypothesis[] ExecutableHypotheses { get; init; } = [];
+}
 
 internal interface IDiscoverySearch
 {
@@ -44,21 +55,6 @@ public sealed class DiscoveryResult
 /// <summary>Discovers products from bounded collection observations, without executing files.</summary>
 public static class ApplicationDiscovery
 {
-    private static readonly Regex Utility = new(
-        @"(?:setup|unins(?:tall(?:er)?)?\d*|uninstall\d*|install(?:er)?|updat(?:e|er)|patcher|crashreporter|crashhandler)(?:[._ 0-9-]*(?:x86|x64|arm64)?\.exe)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly Regex Updater = new(
-        @"(?:updat(?:e|er)|patcher)(?:[._ 0-9-]*(?:x86|x64|arm64)?\.exe)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly Regex Uninstaller = new(
-        @"^unins(?:tall(?:er)?)?\d*\.exe$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly HashSet<string> GameMarkers = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "steam_api.dll", "steam_api64.dll", "UnityPlayer.dll", "GameAssembly.dll",
-        "EOSSDK-Win32-Shipping.dll", "EOSSDK-Win64-Shipping.dll"
-    };
-
     // Preserve the original single-root API for existing clients.
     public static AppLibrary Discover(string root) => Discover(new[] { root }).Library;
 
@@ -128,41 +124,116 @@ public static class ApplicationDiscovery
     private static DiscoveryEntry Recognize(CandidateFolder folder)
     {
         var name = new DirectoryInfo(folder.Path).Name;
-        var executables = folder.Files.Where(f => string.Equals(Path.GetExtension(f.Path), ".exe", StringComparison.OrdinalIgnoreCase))
+        var executables = folder.Files.Where(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToArray();
-        var launch = executables.Where(f => f.LaunchLocation && !Utility.IsMatch(Path.GetFileName(f.Path))).ToArray();
-        var matching = launch.Where(f => Normalize(Path.GetFileNameWithoutExtension(f.Path)) == Normalize(name)).ToArray();
-        var main = matching.Length == 1 ? matching[0] : matching.Length == 0 && launch.Length == 1 ? launch[0] : null;
-        var ambiguous = main == null && launch.Length > 1 || matching.Length > 1;
-        var components = executables.Where(f => Updater.IsMatch(Path.GetFileName(f.Path)))
-            .Select(f => new DiscoveryComponent(f.Path, TypeEntity.Updater, ["Updater executable within product folder."])).ToArray();
-        var evidence = new List<string>();
-        var installed = executables.Any(f => f.LaunchLocation && Uninstaller.IsMatch(Path.GetFileName(f.Path)));
-        var game = folder.Files.Any(f => f.LaunchLocation &&
-            (GameMarkers.Contains(Path.GetFileName(f.Path)) ||
-             Regex.IsMatch(Path.GetFileName(f.Path), @"-Win(?:32|64)-Shipping\.exe$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)));
-        if (main == null)
+        var launch = executables.Where(f => f.LaunchLocation && DiscoverySignals.IsApplicationExecutable(f.Path)).ToArray();
+        var matching = launch.Where(f => DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)) ==
+            DiscoverySignals.Normalize(name)).ToArray();
+        // A matching stem does not erase other possible applications in the same folder.
+        // A launcher can itself be the user-facing product. Keep this weak
+        // hypothesis only for a single direct launcher without another main.
+        var directLaunchers = launch.Where(f => DiscoverySignals.IsLauncher(f.Path) &&
+            StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(f.Path), folder.Path)).ToArray();
+        var standaloneLauncher = folder.Depth == 1 && !folder.ParentHasExecutable &&
+            directLaunchers.Length == 1 && !launch.Any(f => !directLaunchers.Contains(f) &&
+                !DiscoverySignals.IsAuxiliary(f.Path)) ? directLaunchers[0] : null;
+        var viable = launch.Where(f => matching.Contains(f) || !DiscoverySignals.IsAuxiliary(f.Path) ||
+            f == standaloneLauncher).ToArray();
+        var main = viable.Length == 1 ? viable[0] : null;
+        var ambiguous = viable.Length > 1;
+        var hypotheses = executables.Select(f =>
         {
-            evidence.Add(ambiguous ? "Multiple possible executables; no unique main executable." : "No application executable found in a supported launch location.");
-            if (ambiguous && (game || installed))
+            var stem = DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path));
+            var isMatch = matching.Contains(f);
+            var role = !DiscoverySignals.IsApplicationExecutable(f.Path) ? ExecutableRole.Maintenance :
+                !f.LaunchLocation || DiscoverySignals.IsAuxiliary(f.Path) && !isMatch && f != standaloneLauncher ? ExecutableRole.PossibleComponent :
+                f.ReleasePath != null ? ExecutableRole.ReleaseCandidate :
+                isMatch ? ExecutableRole.MainCandidate : ExecutableRole.PossibleProduct;
+            var reason = role switch
             {
-                if (game) evidence.Add("Game runtime marker found.");
-                if (installed) evidence.Add("Uninstaller present; installation is inferred, not verified.");
-                return new(folder.Path, name, game ? TypeEntity.Game : TypeEntity.Application,
-                    installed ? DiscoveryStatus.Installed : DiscoveryStatus.FolderRunnable,
-                    null, components, evidence.ToArray(), true);
-            }
-            return new(folder.Path, name, TypeEntity.Unknow, DiscoveryStatus.InsufficientEvidence, null, components, evidence.ToArray(), ambiguous);
+                ExecutableRole.Maintenance => "Maintenance filename pattern.",
+                ExecutableRole.PossibleComponent => "Support location or auxiliary filename pattern; ownership is unverified.",
+                ExecutableRole.ReleaseCandidate => "Executable in a version-shaped directory.",
+                ExecutableRole.MainCandidate => "Executable stem matches the folder name.",
+                _ => "Executable in a supported launch location; product identity is unresolved."
+            };
+            return new ExecutableHypothesis(f.Path, role, stem, [reason]);
+        }).ToArray();
+        var installed = executables.Any(f => f.LaunchLocation && DiscoverySignals.IsUninstaller(f.Path));
+        var game = folder.Files.Any(f => f.LaunchLocation && DiscoverySignals.IsGameMarker(f.Path));
+        var package = DiscoverySignals.HasPackage(folder.Files);
+        var releases = folder.Files.Where(f => f.ReleasePath != null).Select(f => f.ReleasePath!)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        var components = executables.Where(f => !f.LaunchLocation || DiscoverySignals.IsUpdater(f.Path))
+            .Select(f => new DiscoveryComponent(f.Path,
+                DiscoverySignals.IsUpdater(f.Path) ? TypeEntity.Updater : TypeEntity.Component,
+                ["Possible support component within the product folder; ownership is unverified."])).ToArray();
+        var evidence = new List<string>();
+        var candidates = viable.Select(f => f.Path).ToArray();
+
+        DiscoveryEntry Unresolved(DiscoveryDisposition disposition, string reason, bool uncertain)
+        {
+            evidence.Add(reason);
+            var uncertainty = ambiguous ? DiscoveryUncertainty.MultipleLaunchTargets :
+                disposition == DiscoveryDisposition.Component ? DiscoveryUncertainty.CompetingRoles :
+                uncertain ? DiscoveryUncertainty.InsufficientEvidence : DiscoveryUncertainty.None;
+            return new(folder.Path, name, TypeEntity.Unknow, DiscoveryStatus.InsufficientEvidence,
+                null, components, evidence.ToArray(), ambiguous)
+            {
+                Disposition = disposition, Uncertainty = uncertainty, LaunchCandidates = candidates,
+                ReleasePaths = releases, ExecutableHypotheses = hypotheses
+            };
         }
-        evidence.Add($"Executable: {main.Path}");
-        evidence.Add(matching.Length == 1 ? "Executable name matches the product folder." : "Only one non-maintenance executable was found.");
+
+        if (package)
+            return Unresolved(DiscoveryDisposition.Package,
+                "Package manifests are present. Package identity and its application or modules require separate evidence.", true);
+        if (DiscoverySignals.IsVersion(name))
+            return Unresolved(DiscoveryDisposition.Release, "Version-shaped directory may be a release, not a separate product.", true);
+
+        // A nested matching filename can be an independent product or a component.
+        // Names alone cannot resolve that distinction.
+        var independent = (game || installed) && viable.Length > 0;
+        var coherentRelease = matching.Length > 0 && matching.All(f => f.ReleasePath != null);
+        if (!independent && standaloneLauncher == null && viable.Length > 0 && viable.All(f => DiscoverySignals.IsAuxiliary(f.Path)))
+            return Unresolved(DiscoveryDisposition.Component,
+                "Only auxiliary executable names were found. A standalone product is unconfirmed.", true);
+        var distinctTargets = viable.Select(f => DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        if (folder.Depth > 1 && distinctTargets > 1)
+            return Unresolved(DiscoveryDisposition.PossibleCollection,
+                "Distinct executable stems may represent independent products or components. A single product identity is unconfirmed.", true);
+        var nestedNameOnly = folder.Depth > 1 && !independent && !coherentRelease;
+        if (folder.ParentHasExecutable && !(independent && matching.Length > 0))
+            return Unresolved(DiscoveryDisposition.Unknown,
+                "An ancestor also contains an executable. Independent product and component ownership remain competing hypotheses.", true)
+                with { Uncertainty = DiscoveryUncertainty.CompetingRoles };
+        if (nestedNameOnly)
+            return Unresolved(DiscoveryDisposition.Unknown,
+                "A nested executable may be a product or a component. Filename evidence alone cannot resolve it.", true);
+        if (main == null && !ambiguous)
+            return Unresolved(DiscoveryDisposition.Unknown,
+                "No application executable found in a supported launch location.", false);
+        if (ambiguous && !(independent || matching.Length > 0))
+            return Unresolved(DiscoveryDisposition.Unknown,
+                "Multiple possible executables; no unique main executable or independent product marker.", true);
+
+        if (main != null) evidence.Add($"Executable: {main.Path}");
+        else evidence.Add("Multiple possible executables; no unique main executable was selected.");
+        if (matching.Length > 0) evidence.Add("Executable name matches the product folder.");
+        else if (main != null) evidence.Add("Only one non-maintenance application executable was found.");
+        if (releases.Length > 0) evidence.Add("Version-shaped directories are possible releases of this product.");
+        if (standaloneLauncher != null)
+            evidence.Add("A direct launcher has no other primary executable in this folder. Standalone use is a weak hypothesis.");
         if (game) evidence.Add("Game runtime marker found.");
         evidence.Add(installed ? "Uninstaller present; installation is inferred, not verified." :
             "Folder-runnable candidate; installation was not verified.");
         return new(folder.Path, name, game ? TypeEntity.Game : TypeEntity.Application,
-            installed ? DiscoveryStatus.Installed : DiscoveryStatus.FolderRunnable, main.Path, components, evidence.ToArray(), ambiguous);
+            installed ? DiscoveryStatus.Installed : DiscoveryStatus.FolderRunnable,
+            main?.Path, components, evidence.ToArray(), ambiguous)
+        {
+            Disposition = DiscoveryDisposition.Product, Uncertainty = ambiguous ? DiscoveryUncertainty.MultipleLaunchTargets : DiscoveryUncertainty.None,
+            LaunchCandidates = candidates, ReleasePaths = releases, ExecutableHypotheses = hypotheses
+        };
     }
-
-    private static string Normalize(string value) =>
-        new string(value.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
 }
