@@ -7,6 +7,10 @@ internal static class CatalogCommands
       catalog add <json> <folder> <relative-exe>
       catalog list <json>
       catalog launch <json> <id>
+      catalog relink <json> <id> <new-folder> --confirm
+      catalog link <json> <id> <folder> <role>
+      catalog unlink <json> <id> <folder>
+      catalog exclude|include <json> <id> <folder>
       catalog edit <json> <id> [--name <text>] [--category <text>] [--tag <text> ...]
           [--clear-tags] [--favorite on|off|toggle] [--hidden on|off] [--exe <relative-exe>]
     """;
@@ -31,6 +35,18 @@ internal static class CatalogCommands
                 using (var process = CatalogStore.Launch(path, launchId))
                     Console.WriteLine($"Started selected copy (PID {process.Id}).");
                 break;
+            case ["catalog", "relink", var path, var id, var folder, "--confirm"]:
+                Print(CatalogStore.Relink(path, ParseId(id), folder, confirmed: true));
+                break;
+            case ["catalog", "link", var path, var id, var folder, var role]:
+                Print(CatalogStore.LinkFolder(path, ParseId(id), folder, role));
+                break;
+            case ["catalog", "unlink", var path, var id, var folder]:
+                Print(CatalogStore.UnlinkFolder(path, ParseId(id), folder));
+                break;
+            case ["catalog", "exclude" or "include", var path, var id, var folder]:
+                Print(CatalogStore.SetExclusion(path, ParseId(id), folder, args[1] == "exclude"));
+                break;
             case ["catalog", "edit", var path, var id, .. var options]:
                 if (!Guid.TryParse(id, out var guid)) throw new ArgumentException("Invalid catalog ID.");
                 var edit = ParseEdit(options);
@@ -41,6 +57,9 @@ internal static class CatalogCommands
         }
         return true;
     }
+
+    private static Guid ParseId(string id) => Guid.TryParse(id, out var guid)
+        ? guid : throw new ArgumentException("Invalid catalog ID.");
 
     private static CatalogEdit ParseEdit(string[] options)
     {
@@ -96,5 +115,7 @@ internal static class CatalogCommands
         Console.WriteLine($"  Path: {entry.Path}");
         Console.WriteLine($"  Detected name: {entry.DetectedName} | Exe: {entry.Executable}");
         Console.WriteLine($"  Category: {entry.Category ?? "-"} | Tags: {string.Join(", ", entry.Tags)} | Favorite: {entry.Favorite} | Hidden: {entry.Hidden}");
+        foreach (var folder in entry.Folders) Console.WriteLine($"  Linked folder: {folder.Path} | {folder.Role}");
+        foreach (var folder in entry.Exclusions) Console.WriteLine($"  Excluded folder: {folder}");
     }
 }

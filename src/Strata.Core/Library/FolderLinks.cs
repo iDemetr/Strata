@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Security.Cryptography;
 using CORE.Logic.Detectors;
 
 namespace CORE.Library;
@@ -17,7 +18,8 @@ public static class FolderLinks
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
     private const int MaxDepth = 5;
     private const int MaxDirectories = 10000;
-    private sealed record Correction(string Folder, string ProductPath, string Executable, long Length, long LastWriteUtcTicks);
+    private sealed record Correction(string Folder, string ProductPath, string Executable, long Length,
+        long LastWriteUtcTicks, string? Sha256 = null);
     private sealed record Corrections(int Version, Correction[] Entries);
 
     public static FolderLinksReport Inspect(string folder, DiscoveryResult discovery,
@@ -80,11 +82,12 @@ public static class FolderLinks
     public static void SetCorrection(string folder, string productPath, string correctionsPath, DiscoveryResult discovery)
     {
         var product = discovery.Entries.SingleOrDefault(e => Paths.Equals(e.Path, Full(productPath)) &&
-            e.Status != DiscoveryStatus.InsufficientEvidence && !e.Ambiguous)
+            Eligible(e))
             ?? throw new ArgumentException("Select an unambiguous discovered product.", nameof(productPath));
         var exe = new FileInfo(product.MainExecutable ?? throw new ArgumentException("Product has no executable."));
         if (!exe.Exists) throw new FileNotFoundException("Product executable is unavailable.");
-        var entry = new Correction(Full(folder), product.Path, exe.FullName, exe.Length, exe.LastWriteTimeUtc.Ticks);
+        var entry = new Correction(Full(folder), product.Path, exe.FullName, exe.Length, exe.LastWriteTimeUtc.Ticks,
+            ExecutableHash(exe.FullName));
         EnsurePlainDirectory(entry.Folder);
         var path = Full(correctionsPath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -117,8 +120,16 @@ public static class FolderLinks
             if (entry?.MainExecutable is not { } executable || !Paths.Equals(executable, correction.Executable))
                 return ("UnresolvedCorrection", []);
             var file = new FileInfo(executable);
-            if (!file.Exists || file.Length != correction.Length || file.LastWriteTimeUtc.Ticks != correction.LastWriteUtcTicks)
+            if (!file.Exists || file.Length != correction.Length || file.LastWriteTimeUtc.Ticks != correction.LastWriteUtcTicks ||
+                correction.Sha256 == null)
                 return ("UnresolvedCorrection", []);
+            try
+            {
+                if (!Paths.Equals(ExecutableHash(executable), correction.Sha256))
+                    return ("UnresolvedCorrection", []);
+            }
+            catch (IOException) { return ("UnresolvedCorrection", []); }
+            catch (UnauthorizedAccessException) { return ("UnresolvedCorrection", []); }
             return entry == null ? ("UnresolvedCorrection", []) :
                 ("Manual", [new(entry.Path, entry.Name, "Explicit user correction")]);
         }
@@ -156,7 +167,8 @@ public static class FolderLinks
                     !Path.IsPathFullyQualified(c.ProductPath) || !Paths.Equals(Full(c.Folder), c.Folder) ||
                     !Paths.Equals(Full(c.ProductPath), c.ProductPath) || string.IsNullOrWhiteSpace(c.Executable) ||
                     !Path.IsPathFullyQualified(c.Executable) || !Paths.Equals(Full(c.Executable), c.Executable) ||
-                    !Within(c.Executable, c.ProductPath) || c.Length < 0 || c.LastWriteUtcTicks <= 0) ||
+                    !Within(c.Executable, c.ProductPath) || c.Length < 0 || c.LastWriteUtcTicks <= 0 ||
+                    c.Sha256 != null && (c.Sha256.Length != 64 || !c.Sha256.All(Uri.IsHexDigit))) ||
                 data.Entries.Select(c => c.Folder).Distinct(Paths).Count() != data.Entries.Length)
                 throw new InvalidDataException("Invalid folder corrections.");
             return data.Entries;
@@ -165,7 +177,18 @@ public static class FolderLinks
     }
 
     private static bool Eligible(DiscoveryEntry entry) =>
-        entry.Status != DiscoveryStatus.InsufficientEvidence && !entry.Ambiguous;
+        entry.Status != DiscoveryStatus.InsufficientEvidence && !entry.Ambiguous &&
+        entry.Uncertainty == DiscoveryUncertainty.None;
+
+    private static string ExecutableHash(string path)
+    {
+        for (FileSystemInfo? item = new FileInfo(path); item != null;
+             item = item is FileInfo file ? file.Directory : ((DirectoryInfo)item).Parent)
+            if (item.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("Executable redirects are not followed.");
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
 
     private static string Full(string path)
     {

@@ -73,9 +73,12 @@ internal static class BrowseCommands
             foreach (var item in discovery.Entries.Where(e => e.Status != DiscoveryStatus.InsufficientEvidence || e.Uncertainty != DiscoveryUncertainty.None ||
                 e.LaunchCandidates.Length > 0 || e.Components.Length > 0))
             {
-                var match = checkedEntries.FirstOrDefault(e => !item.Ambiguous && item.Uncertainty == DiscoveryUncertainty.None &&
+                var matches = checkedEntries.Where(e => !item.Ambiguous && item.Uncertainty == DiscoveryUncertainty.None &&
                     e.Status == CatalogStatus.Available &&
-                    string.Equals(e.Entry.Path, item.Path, StringComparison.OrdinalIgnoreCase));
+                    string.Equals(e.Entry.Path, item.Path, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(Path.Combine(e.Entry.Path, e.Entry.Executable), item.MainExecutable,
+                        StringComparison.OrdinalIgnoreCase)).ToArray();
+                var match = matches.Length == 1 ? matches[0] : default;
                 if (match.Entry != null) used.Add(match.Entry.Id);
                 rows.Add(new(item.Path, item.Name, item.Type.ToString(), item.Status.ToString(),
                     item.Ambiguous, item.Uncertainty.ToString(), item.Evidence, item.Components, match.Entry));
@@ -117,7 +120,13 @@ internal static class BrowseCommands
             if (entry != null)
                 Console.WriteLine($"  Detected name: {entry.DetectedName} | Category: {entry.Category ?? "-"} | Tags: {string.Join(", ", entry.Tags)}");
             if (entry != null)
+            {
                 Console.WriteLine($"  Selected executable: {Path.Combine(entry.Path, entry.Executable)}");
+                foreach (var folder in entry.Folders.Where(f => !CatalogStore.IsExcluded(entry, f.Path)))
+                    Console.WriteLine($"  Linked folder: {folder.Path} | {folder.Role}");
+                foreach (var folder in entry.Exclusions)
+                    Console.WriteLine($"  Excluded folder: {folder}");
+            }
             foreach (var evidence in row.Evidence) Console.WriteLine($"  Evidence: {evidence}");
             foreach (var c in row.Components)
                 Console.WriteLine($"  Component: {c.Kind} | {c.Path} | {string.Join(", ", c.Evidence)}");

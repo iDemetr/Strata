@@ -6,7 +6,13 @@ namespace CORE.Library;
 
 /// <summary>A user entry for one copy. DetectedName is retained when the display name changes.</summary>
 public sealed record CatalogEntry(Guid Id, string Path, string Executable, string Sha256,
-    string DetectedName, string? DisplayName, string? Category, string[] Tags, bool Favorite, bool Hidden);
+    string DetectedName, string? DisplayName, string? Category, string[] Tags, bool Favorite, bool Hidden)
+{
+    public CatalogFolder[] Folders { get; init; } = [];
+    public string[] Exclusions { get; init; } = [];
+}
+
+public sealed record CatalogFolder(string Path, string Role);
 
 public sealed record CatalogEdit(string? DisplayName = null, string? Category = null, string[]? Tags = null,
     bool? Favorite = null, bool ToggleFavorite = false, bool? Hidden = null, string? Executable = null);
@@ -153,12 +159,19 @@ public static partial class CatalogStore
                 e.Executable.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                     .Any(p => p is "." or ".." or "") ||
                 string.IsNullOrWhiteSpace(e.DetectedName) || e.Tags is null ||
-                e.Tags.Any(string.IsNullOrWhiteSpace) || e.Sha256 is null ||
+                e.Tags.Any(string.IsNullOrWhiteSpace) || e.Folders is null || e.Exclusions is null ||
+                e.Folders.Any(f => f is null || !ValidFolder(f.Path) || string.IsNullOrWhiteSpace(f.Role)) ||
+                e.Folders.Select(f => f.Path).Distinct(Paths).Count() != e.Folders.Length ||
+                e.Exclusions.Any(p => !ValidFolder(p)) || e.Exclusions.Distinct(Paths).Count() != e.Exclusions.Length ||
+                e.Sha256 is null ||
                 e.Sha256.Length != 64 || !e.Sha256.All(Uri.IsHexDigit))
                 throw new InvalidDataException("Invalid catalog entry.");
         }
         return doc;
     }
+
+    private static bool ValidFolder(string? path) => !string.IsNullOrWhiteSpace(path) &&
+        Path.IsPathFullyQualified(path) && Paths.Equals(FullFolder(path), path);
 
     private static void Change(string path, Func<CatalogEntry[], CatalogEntry[]> edit)
     {
@@ -169,6 +182,7 @@ public static partial class CatalogStore
         var original = File.ReadAllBytes(path);
         var entries = edit(Parse(original).Entries);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new Document(Version, entries), Json);
+        _ = Parse(bytes);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
