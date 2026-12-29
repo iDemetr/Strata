@@ -107,7 +107,7 @@ flowchart LR
 
 Файлы:
 
-- [Program.cs](ConsoleApp1/Program.cs)
+- [Program.cs](/ConsoleApp1/Program.cs)
 
 Ответственность:
 
@@ -130,8 +130,8 @@ flowchart LR
 
 Файлы:
 
-- [Config.cs](ConsoleApp1/Configs%20%26%20Policy/Config.cs)
-- [SystemEnvairment.cs](ConsoleApp1/SystemEnvairment.cs)
+- [Config.cs](/ConsoleApp1/Configs%20%26%20Policy/Config.cs)
+- [SystemEnvairment.cs](/ConsoleApp1/SystemEnvairment.cs)
 
 Ответственность:
 
@@ -158,8 +158,8 @@ flowchart LR
 
 Файлы:
 
-- [SystemWatcher.cs](ConsoleApp1/SystemWatcher/SystemWatcher.cs)
-- [SourceAggregation.cs](ConsoleApp1/SystemWatcher/SourceAggregation.cs)
+- [SystemWatcher.cs](/ConsoleApp1/SystemWatcher/SystemWatcher.cs)
+- [SourceAggregation.cs](/ConsoleApp1/SystemWatcher/SourceAggregation.cs)
 
 Ответственность:
 
@@ -183,10 +183,10 @@ flowchart LR
 
 Файлы:
 
-- [FileSystemScanner.cs](ConsoleApp1/SystemWatcher/Scaners/FileSystemScanner.cs)
-- [ScannerBase.cs](ConsoleApp1/SystemWatcher/Scaners/ScannerBase.cs)
-- [ScannerFactory.cs](ConsoleApp1/SystemWatcher/Scaners/ScannerFactory.cs)
-- [RegistryScaner.cs](ConsoleApp1/SystemWatcher/Scaners/RegistryScaner.cs)
+- [FileSystemScanner.cs](/ConsoleApp1/SystemWatcher/Scaners/FileSystemScanner.cs)
+- [ScannerBase.cs](/ConsoleApp1/SystemWatcher/Scaners/ScannerBase.cs)
+- [ScannerFactory.cs](/ConsoleApp1/SystemWatcher/Scaners/ScannerFactory.cs)
+- [RegistryScaner.cs](/ConsoleApp1/SystemWatcher/Scaners/RegistryScaner.cs)
 
 Ответственность:
 
@@ -217,11 +217,11 @@ flowchart LR
 
 Файлы:
 
-- [Interfaces.cs](ConsoleApp1/SystemWatcher/Detectors/Interfaces.cs)
-- [DetectionEngine.cs](ConsoleApp1/SystemWatcher/Detectors/DetectionEngine.cs)
-- [DetectionRules.cs](ConsoleApp1/SystemWatcher/Detectors/DetectionRules.cs)
-- [EntityRules.cs](ConsoleApp1/SystemWatcher/Detectors/Rules/EntityRules.cs)
-- [RuleNodes.cs](ConsoleApp1/SystemWatcher/Detectors/Rules/RuleNodes.cs)
+- [Interfaces.cs](/ConsoleApp1/SystemWatcher/Detectors/Interfaces.cs)
+- [DetectionEngine.cs](/ConsoleApp1/SystemWatcher/Detectors/DetectionEngine.cs)
+- [DetectionRules.cs](/ConsoleApp1/SystemWatcher/Detectors/DetectionRules.cs)
+- [EntityRules.cs](/ConsoleApp1/SystemWatcher/Detectors/Rules/EntityRules.cs)
+- [RuleNodes.cs](/ConsoleApp1/SystemWatcher/Detectors/Rules/RuleNodes.cs)
 
 Ответственность:
 
@@ -273,12 +273,12 @@ Auxiliary topology tokens:
 
 Файлы:
 
-- [ArtifactDescriptor.cs](ConsoleApp1/SystemWatcher/TopologyAnalyzer/ArtifactDescriptor.cs)
-- [PathTopologyAnalyzer.cs](ConsoleApp1/SystemWatcher/TopologyAnalyzer/PathTopologyAnalyzer.cs)
-- [PathAtom.cs](ConsoleApp1/SystemWatcher/PathTokenizers/PathAtom.cs)
-- [SegmentTokenizer.cs](ConsoleApp1/SystemWatcher/PathTokenizers/SegmentTokenizer.cs)
-- [WindowsAppRx.cs](ConsoleApp1/SystemWatcher/PathTokenizers/WindowsAppRx.cs)
-- [Helpers.cs](ConsoleApp1/Helpers.cs)
+- [ArtifactDescriptor.cs](/ConsoleApp1/SystemWatcher/TopologyAnalyzer/ArtifactDescriptor.cs)
+- [PathTopologyAnalyzer.cs](/ConsoleApp1/SystemWatcher/TopologyAnalyzer/PathTopologyAnalyzer.cs)
+- [PathAtom.cs](/ConsoleApp1/SystemWatcher/PathTokenizers/PathAtom.cs)
+- [SegmentTokenizer.cs](/ConsoleApp1/SystemWatcher/PathTokenizers/SegmentTokenizer.cs)
+- [WindowsAppRx.cs](/ConsoleApp1/SystemWatcher/PathTokenizers/WindowsAppRx.cs)
+- [Helpers.cs](/ConsoleApp1/Helpers.cs)
 
 Ответственность:
 
@@ -306,7 +306,7 @@ Auxiliary topology tokens:
 
 Файлы:
 
-- [AppSignatureParsers.cs](ConsoleApp1/SystemWatcher/Applications/Assembly/AppSignatureParsers.cs)
+- [AppSignatureParsers.cs](/ConsoleApp1/SystemWatcher/Applications/Assembly/AppSignatureParsers.cs)
 
 Ответственность:
 
@@ -326,13 +326,13 @@ Auxiliary topology tokens:
 
 Файлы:
 
-- [AppBuilder.cs](ConsoleApp1/SystemWatcher/Applications/AppBuilder.cs)
-- [AppBuildingState.cs](ConsoleApp1/SystemWatcher/Applications/Assembly/AppBuildingState.cs)
-- [AppEntityBuilders.cs](ConsoleApp1/SystemWatcher/Applications/Assembly/AppEntityBuilders.cs)
-- [DetectionIntent.cs](ConsoleApp1/SystemWatcher/Applications/Assembly/DetectionIntent.cs)
-- [TypeDetectionConverter.cs](ConsoleApp1/SystemWatcher/Applications/Assembly/TypeDetectionConverter.cs)
-- [Interfaces.cs](ConsoleApp1/SystemWatcher/Applications/Interfaces.cs)
-- [AppLibrary.cs](ConsoleApp1/SystemWatcher/Applications/AppLibrary.cs)
+- [AppBuilder.cs](/ConsoleApp1/SystemWatcher/Applications/AppBuilder.cs)
+- [AppBuildingState.cs](/ConsoleApp1/SystemWatcher/Applications/Assembly/AppBuildingState.cs)
+- [AppEntityBuilders.cs](/ConsoleApp1/SystemWatcher/Applications/Assembly/AppEntityBuilders.cs)
+- [DetectionIntent.cs](/ConsoleApp1/SystemWatcher/Applications/Assembly/DetectionIntent.cs)
+- [TypeDetectionConverter.cs](/ConsoleApp1/SystemWatcher/Applications/Assembly/TypeDetectionConverter.cs)
+- [Interfaces.cs](/ConsoleApp1/SystemWatcher/Applications/Interfaces.cs)
+- [AppLibrary.cs](/ConsoleApp1/SystemWatcher/Applications/AppLibrary.cs)
 
 Ответственность:
 
@@ -353,8 +353,8 @@ Auxiliary topology tokens:
 
 Файлы:
 
-- [Indexer.cs](ConsoleApp1/SystemWatcher/Indexer/Indexer.cs)
-- [Interfaces.cs](ConsoleApp1/SystemWatcher/Indexer/Interfaces.cs)
+- [Indexer.cs](/ConsoleApp1/SystemWatcher/Indexer/Indexer.cs)
+- [Interfaces.cs](/ConsoleApp1/SystemWatcher/Indexer/Interfaces.cs)
 
 Ответственность:
 
@@ -377,7 +377,7 @@ Auxiliary topology tokens:
 
 Файлы:
 
-- [SystemStat.cs](ConsoleApp1/SystemWatcher/SystemStat.cs)
+- [SystemStat.cs](/ConsoleApp1/SystemWatcher/SystemStat.cs)
 
 Статус:
 

@@ -95,8 +95,8 @@ internal static class PathTopology
         }
         else if (state.prodName is null)
         {
-            var nm = atom.Normal.Replace("Microsoft", "").Trim(); // TODO: вынести в конфиги или найти другое решение
-            state.prodName = nm;
+            //var nm = atom.Normal.Replace("Microsoft", "").Trim(); // TODO: вынести в конфиги или найти другое решение
+            state.prodName = atom.Normal;
             state.chain.Add(ArtifactDescriptorFabric.Product(state.prodName));
         }
         else //if (state.compName is null)
@@ -142,7 +142,8 @@ internal static class PathTopology
     {
         if (state.prodName is null)
         {
-            state.prodName = state.nsName.Replace("Microsoft", "").Trim(); // TODO: вынести в конфиги или найти другое решение
+            //state.prodName = state.nsName.Replace("Microsoft", "").Trim(); // TODO: вынести в конфиги или найти другое решение
+            state.prodName = state.nsName;
             //state.chain.Remove(state.chain.First(x=>x.Role == DescriptorRole.Namespace));   // Удаляем ноду пространства имён, т.к. 
             state.chain.Add(ArtifactDescriptorFabric.Product(state.prodName));
         }
