@@ -49,6 +49,52 @@ To suggest an owner, Strata tries the folder name and up to two parent segments.
 It stops at the nearest matching name or alias and shows equally strong alternatives.
 A prefix or edit-distance match alone is insufficient.
 
+### Bundled plugins
+
+List the bundled modules and their enabled state, or analyze a folder with evidence
+from each matching detector. An optional collection supplies possible owners.
+
+```powershell
+dotnet run --project src/Strata.Cli -- plugins
+dotnet run --project src/Strata.Cli -- analyze "D:\Data\InkPad\Cache" --apps "D:\Apps"
+dotnet run --project src/Strata.Cli -- suggest "D:\Data\InkPad\Cache"
+dotnet run --project src/Strata.Cli -- monitor-sources
+```
+
+Use the module IDs printed by `plugins` to disable a module for one invocation.
+Repeat --disable for each module to disable multiple modules. Unknown IDs produce an error.
+
+```powershell
+dotnet run --project src/Strata.Cli -- analyze "D:\Data\InkPad\Cache" --disable cache-suggestion
+dotnet run --project src/Strata.Cli -- suggest "D:\Data\InkPad\Cache" --disable cache-suggestion
+```
+
+Disabling cache-suggestion suppresses its suggestions while leaving folder detection enabled. Analysis and suggestions read folder
+metadata and do not modify files. Suggestions do not authorize cleanup.
+`monitor-sources` lists registered enabled monitoring sources; it does not start
+a watcher. Bundled modules are compiled C# components.
+
+### Local recognition packs
+
+Load an explicitly selected JSON pack with `--pack` on `plugins` or `analyze`.
+Repeat `--pack` for multiple files. Use the pack ID with `--disable` to disable
+it for one invocation, in either option order.
+
+```powershell
+dotnet run --project src/Strata.Cli -- plugins --pack examples/star-voyage.json
+dotnet run --project src/Strata.Cli -- analyze "D:\Data\Star Voyage\Profiles" --pack examples/star-voyage.json
+dotnet run --project src/Strata.Cli -- analyze "D:\Data\Star Voyage\Profiles" --disable star-voyage --pack examples/star-voyage.json
+```
+
+The [Star Voyage example](examples/star-voyage.json) uses a literal folder name
+in `folder` and a filename pattern in `file`. The pattern supports `*` and `?`
+wildcards. Each rule requires an ID and a role. `owner` is optional.
+
+The report identifies the pack and rule, proposed role and owner, supporting
+evidence and conflicts. A pack provides hints only and cannot authorize changes
+to files. Unsupported API versions and invalid packs are rejected. Packs are read
+only when explicitly supplied. The bundled outcome remains separate from pack hints.
+
 ### Compare snapshots and trace possible owners
 
 ```powershell
@@ -56,8 +102,19 @@ dotnet run --project src/Strata.Cli -- snapshot "D:\Apps" "artifacts\apps.json"
 dotnet run --project src/Strata.Cli -- trace "D:\Data\InkPad\Settings" "artifacts\apps.json"
 ```
 
+For a fixed set of collections, specify additional roots explicitly.
+
+```powershell
+dotnet run --project src/Strata.Cli -- snapshot "D:\Apps" "artifacts\multi.json" --root "E:\Apps"
+```
+
+All roots must be available for a successful snapshot. Keep the same root set
+for subsequent snapshots. Identity hints compare recorded evidence across
+snapshots and may suggest a move, rename, replacement or ambiguity. They do
+not prove installation identity or authorize actions.
+
 Repeat `snapshot` after changing the collection.
-One JSON file holds the capture times and full product paths for successful scans of one root.
+One JSON file holds capture times, product paths and installation observations for the fixed set of roots. Observations include product type and executable names, lengths and modification times.
 File contents are never copied. Keep this history private.
 A missing product could have moved, changed names or acquired a different directory layout.
 `trace` shows name matches in the latest and earlier snapshots and the last observation time.

@@ -1,0 +1,13 @@
+{
+  "id": "star-voyage",
+  "apiVersion": 1,
+  "rules": [
+    {
+      "id": "profiles",
+      "folder": "Profiles",
+      "file": "*.svx",
+      "role": "Saves",
+      "owner": "Star Voyage"
+    }
+  ]
+}

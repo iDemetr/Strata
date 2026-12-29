@@ -1,4 +1,5 @@
 using CORE.Library;
+using CORE.Modules;
 using CORE.Logic.Detectors.Interfaces;
 using CORE.Logic.Detectors.Rules;
 
@@ -6,7 +7,11 @@ namespace CORE.Logic.Detectors;
 
 public sealed record FolderHint(string Role, string Detector, double Score, string[] Reasons);
 public sealed record OwnerHint(string Name, string Key, string Segment, string Reason);
-public sealed record FolderReport(string Path, string Outcome, FolderHint[] Candidates, OwnerHint[] Owners);
+public sealed record FolderReport(string Path, string Outcome, FolderHint[] Candidates, OwnerHint[] Owners)
+{
+    public PackHint[] PackHints { get; init; } = [];
+    public PackConflict[] PackConflicts { get; init; } = [];
+}
 
 public static class FolderInspector
 {
@@ -34,17 +39,20 @@ public static class FolderInspector
         return engine;
     }
 
-    public static FolderReport Inspect(string directory, AppLibrary? library = null)
+    public static FolderReport Inspect(string directory, AppLibrary? library = null, ModuleRegistry? modules = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        var files = new DirectoryInfo(path).EnumerateFiles().Select(file => file.Name);
-        var evidence = new DirectoryEvidence(path, path, files);
+        var observation = FolderObservation.Read(directory);
+        return (modules ?? ModuleRegistry.CreateBundled()).InspectFolder(observation, library);
+    }
+
+    internal static FolderReport InspectObserved(FolderObservation observation, AppLibrary? library)
+    {
+        var path = observation.Path;
+        var evidence = new DirectoryEvidence(path, path, observation.Entries);
         var decision = Engine.Explain(evidence, ExecutionPhase.Deep);
         return new(path, decision.Outcome.ToString(), decision.Candidates.Select(Explain).ToArray(),
             library == null ? [] : FindOwners(path, library));
     }
-
     // Inspect path components only. Never enumerate parent directories.
     internal static OwnerHint[] FindOwners(string path, AppLibrary library)
     {

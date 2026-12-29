@@ -10,7 +10,19 @@ public sealed record CollectionDelta(
     IReadOnlyList<string> Added,
     IReadOnlyList<string> Missing,
     IReadOnlyList<string> Unchanged,
-    int SnapshotCount);
+    int SnapshotCount)
+{
+    public IReadOnlyList<InstallationObservation> Installations { get; init; } = [];
+    public IReadOnlyList<IdentityChange> IdentityChanges { get; init; } = [];
+}
+
+public sealed record ExecutableEvidence(string Name, long Length, long LastWriteUtcTicks);
+public sealed record InstallationObservation(
+    string Id, string ProductName, string ProductType, string[] Paths, ExecutableEvidence[] Executables)
+{
+    public string? PhysicalPath { get; init; }
+}
+public sealed record IdentityChange(string Kind, string[] PreviousPaths, string[] CurrentPaths);
 
 public sealed record OwnerObservation(OwnerHint Owner, DateTimeOffset LastSeenUtc, bool InLatestSnapshot);
 public sealed record FolderTrace(FolderReport Folder, DateTimeOffset SnapshotUtc, OwnerObservation[] Observations);
@@ -19,20 +31,31 @@ public static class CollectionHistory
 {
     private const int FormatVersion = 1;
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
-    private sealed record Snapshot(DateTimeOffset CapturedAtUtc, string[] Products);
-    private sealed record HistoryFile(int Version, string Root, List<Snapshot> Snapshots);
+    private sealed record Snapshot(DateTimeOffset CapturedAtUtc, string[] Products,
+        InstallationObservation[]? Installations = null);
+    private sealed record HistoryFile(int Version, string Root, List<Snapshot> Snapshots, string[]? Roots = null);
 
     /// <summary>The first successful scan reports every discovered path as added.</summary>
-    public static CollectionDelta Update(string root, string historyPath)
+    public static CollectionDelta Update(string root, string historyPath) =>
+        UpdateCore([root], historyPath, false);
+
+    /// <summary>Explicitly compares a fixed set of collection roots as one transaction.</summary>
+    public static CollectionDelta UpdateRoots(IEnumerable<string> roots, string historyPath) =>
+        UpdateCore(roots, historyPath, true);
+
+    private static CollectionDelta UpdateCore(IEnumerable<string> roots, string historyPath, bool multiRoot)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        ArgumentNullException.ThrowIfNull(roots);
         ArgumentException.ThrowIfNullOrWhiteSpace(historyPath);
-        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var selected = roots.Select(NormalizeRoot).Distinct(Paths).Order(Paths).ToArray();
+        if (selected.Length == 0)
+            throw new ArgumentException("Укажите хотя бы одну коллекцию.", nameof(roots));
         historyPath = Path.GetFullPath(historyPath);
 
-        // Creating a history directory must never recreate a missing collection.
-        if (!File.GetAttributes(root).HasFlag(FileAttributes.Directory))
-            throw new DirectoryNotFoundException($"Ожидалась папка коллекции «{root}».");
+        // A failed root invalidates the entire observation. Never recreate a missing collection.
+        foreach (var root in selected)
+            if (!File.GetAttributes(root).HasFlag(FileAttributes.Directory))
+                throw new DirectoryNotFoundException($"Ожидалась папка коллекции «{root}».");
 
         var parent = Path.GetDirectoryName(historyPath)
             ?? throw new ArgumentException("Укажите файл истории.", nameof(historyPath));
@@ -40,24 +63,123 @@ public static class CollectionHistory
         using var writerLock = new FileStream(historyPath + ".lock", FileMode.CreateNew,
             FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
 
-        var history = Read(historyPath, root);
-        var previous = history.Snapshots.LastOrDefault()?.Products ?? [];
-        var current = ApplicationDiscovery.Discover(root).Products.Keys.Order(Paths).ToArray();
-        history.Snapshots.Add(new Snapshot(DateTimeOffset.UtcNow, current));
+        var history = Read(historyPath, selected, multiRoot);
+        var previous = history.Snapshots.LastOrDefault();
+        var observations = Observe(selected);
+        var changes = new List<IdentityChange>();
+        var installations = AssignIdentities(previous?.Installations ?? [], observations, changes);
+        var current = installations.SelectMany(i => i.Paths).Distinct(Paths).Order(Paths).ToArray();
+        var previousPaths = previous?.Products ?? [];
+        history.Snapshots.Add(new Snapshot(DateTimeOffset.UtcNow, current, installations));
         Save(historyPath, history);
 
         return new CollectionDelta(history.Snapshots.Count == 1,
-            current.Except(previous, Paths).ToArray(),
-            previous.Except(current, Paths).ToArray(),
-            current.Intersect(previous, Paths).ToArray(),
-            history.Snapshots.Count);
+            current.Except(previousPaths, Paths).ToArray(),
+            previousPaths.Except(current, Paths).ToArray(),
+            current.Intersect(previousPaths, Paths).ToArray(),
+            history.Snapshots.Count)
+        {
+            Installations = installations,
+            IdentityChanges = changes
+        };
+    }
+
+    private static string NormalizeRoot(string root)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+    }
+
+    private static InstallationObservation[] Observe(string[] roots)
+    {
+        var products = new Dictionary<string, InstallationObservation>(Paths);
+        var redirects = new List<(string Alias, string Target)>();
+        foreach (var root in roots)
+        {
+            foreach (var product in ApplicationDiscovery.Discover(root).Products.Values)
+            {
+                var files = new DirectoryInfo(product.Key).EnumerateFiles("*")
+                    .Where(f => f.Extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(f => f.Name, Paths)
+                    .Select(f => new ExecutableEvidence(f.Name, f.Length, f.LastWriteTimeUtc.Ticks)).ToArray();
+                products[product.Key] = new("", product.Name, product.Type.ToString(), [product.Key], files) { PhysicalPath = product.Key };
+            }
+
+            // Only resolve immediate redirects to products already observed in selected roots.
+            foreach (var folder in new DirectoryInfo(root).EnumerateDirectories())
+            {
+                if (!folder.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    continue;
+                var target = folder.ResolveLinkTarget(returnFinalTarget: true);
+                if (target is DirectoryInfo)
+                    redirects.Add((folder.FullName, NormalizeRoot(target.FullName)));
+            }
+        }
+
+        foreach (var (alias, target) in redirects)
+            if (products.TryGetValue(target, out var product))
+                products[target] = product with { Paths = product.Paths.Append(alias).Distinct(Paths).Order(Paths).ToArray() };
+        return products.Values.OrderBy(p => p.Paths[0], Paths).ToArray();
+    }
+
+    private static InstallationObservation[] AssignIdentities(
+        InstallationObservation[] previous, InstallationObservation[] current, List<IdentityChange> changes)
+    {
+        // Compare metadata only. Equal signatures are candidates, never proof of identity.
+        static string? Signature(InstallationObservation item) => item.Executables.Length == 0 ? null :
+            JsonSerializer.Serialize(new
+            {
+                item.ProductType,
+                Files = item.Executables.Select(e => new
+                {
+                    Name = e.Name.ToUpperInvariant(), e.Length, e.LastWriteUtcTicks
+                }).OrderBy(e => e.Name, StringComparer.Ordinal).ToArray()
+            });
+
+        var oldBySignature = previous.Select(p => (Item: p, Signature: Signature(p)))
+            .Where(p => p.Signature != null).GroupBy(p => p.Signature!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.SelectMany(p => p.Item.Paths).ToArray(), StringComparer.Ordinal);
+        var newSignatures = current.Select(Signature).ToArray();
+        var newCounts = newSignatures.Where(s => s != null)
+            .GroupBy(s => s!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var oldByPath = previous.SelectMany(p => p.Paths.Select(path => (Path: path, Item: p)))
+            .ToLookup(p => p.Path, p => p.Item, Paths);
+        var oldSignatures = previous.ToDictionary(p => p.Id, Signature);
+        var oldItemsBySignature = previous.Select(p => (Item: p, Signature: Signature(p)))
+            .Where(p => p.Signature != null).GroupBy(p => p.Signature!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(p => p.Item).ToArray(), StringComparer.Ordinal);
+        var result = new InstallationObservation[current.Length];
+        for (int i = 0; i < current.Length; i++)
+        {
+            var item = current[i];
+            var signature = newSignatures[i];
+            var matches = signature != null && oldItemsBySignature.TryGetValue(signature, out var found) ? found : [];
+            string id = Guid.NewGuid().ToString("N");
+            if (matches.Length == 1 && newCounts[signature!] == 1)
+            {
+                var old = matches[0];
+                id = old.Id;
+                // Adding or removing a junction changes aliases without moving the physical directory.
+                if (old.PhysicalPath != null && item.PhysicalPath != null &&
+                    !Paths.Equals(old.PhysicalPath, item.PhysicalPath))
+                    changes.Add(new("PossibleMoveOrRename", old.Paths, item.Paths));
+            }
+            else if (matches.Length > 0)
+                changes.Add(new("AmbiguousIdentity", oldBySignature[signature!], item.Paths));
+
+            foreach (var old in item.Paths.SelectMany(path => oldByPath[path]).DistinctBy(p => p.Id))
+                if (signature == null || oldSignatures[old.Id] != signature)
+                    changes.Add(new("PossibleReplacement", old.Paths, item.Paths));
+            result[i] = item with { Id = id };
+        }
+        return result;
     }
 
     // History is evidence about names, never an instruction to access a stored path.
     public static FolderTrace Trace(string directory, string historyPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(historyPath);
-        var history = Read(Path.GetFullPath(historyPath), null);
+        var history = Read(Path.GetFullPath(historyPath), null, false);
         var latest = history.Snapshots[^1];
         var lastSeen = new Dictionary<string, Snapshot>(Paths);
         foreach (var snapshot in history.Snapshots)
@@ -81,7 +203,7 @@ public static class CollectionHistory
         return new(report, latest.CapturedAtUtc, observations);
     }
 
-    private static HistoryFile Read(string path, string? root)
+    private static HistoryFile Read(string path, string[]? roots, bool multiRoot)
     {
         HistoryFile? history;
         try
@@ -89,9 +211,9 @@ public static class CollectionHistory
             using var input = File.OpenRead(path);
             history = JsonSerializer.Deserialize<HistoryFile>(input);
         }
-        catch (FileNotFoundException) when (root != null)
+        catch (FileNotFoundException) when (roots != null)
         {
-            return new HistoryFile(FormatVersion, root, []);
+            return new HistoryFile(FormatVersion, roots[0], [], multiRoot ? roots : null);
         }
         catch (JsonException ex)
         {
@@ -101,23 +223,40 @@ public static class CollectionHistory
         if (history is not { Version: FormatVersion, Snapshots.Count: > 0 } ||
             string.IsNullOrWhiteSpace(history.Root) || !Path.IsPathFullyQualified(history.Root))
             throw new InvalidDataException("Повреждённая или неподдерживаемая история коллекции.");
-        if (root != null && !Paths.Equals(history.Root, root))
-            throw new InvalidOperationException($"Файл истории относится к другой коллекции «{history.Root}».");
+
+        var storedRoots = history.Roots ?? [history.Root];
+        if (storedRoots.Length == 0 || storedRoots.Any(r => string.IsNullOrWhiteSpace(r) || !Path.IsPathFullyQualified(r)) ||
+            storedRoots.Distinct(Paths).Count() != storedRoots.Length ||
+            !storedRoots.Contains(history.Root, Paths))
+            throw new InvalidDataException("Некорректные корни истории.");
+        if (roots != null && (!multiRoot && history.Roots != null || !storedRoots.ToHashSet(Paths).SetEquals(roots)))
+            throw new InvalidOperationException("Файл истории относится к другой коллекции.");
+
+        bool ValidPath(string p) => !string.IsNullOrWhiteSpace(p) &&
+            Path.IsPathFullyQualified(p) && storedRoots.Contains(Path.GetDirectoryName(p), Paths) &&
+            Path.GetFileName(p) is not ("" or "." or "..") && Paths.Equals(p, Path.GetFullPath(p));
 
         foreach (var snapshot in history.Snapshots)
         {
             if (snapshot?.Products == null || snapshot.CapturedAtUtc == default ||
-                snapshot.Products.Any(p => string.IsNullOrWhiteSpace(p) ||
-                    !Paths.Equals(Path.GetDirectoryName(p), history.Root) || Path.GetFileName(p) is "" or "." or "..") ||
+                snapshot.Products.Any(p => !ValidPath(p)) ||
                 snapshot.Products.Distinct(Paths).Count() != snapshot.Products.Length)
                 throw new InvalidDataException("Некорректный снимок коллекции.");
+            if (snapshot.Installations is { } installations &&
+                (installations.Any(i => i == null || string.IsNullOrWhiteSpace(i.Id) ||
+                    i.Paths == null || i.Paths.Length == 0 || i.Paths.Any(p => !ValidPath(p)) ||
+                    (i.PhysicalPath != null && !i.Paths.Contains(i.PhysicalPath, Paths)) ||
+                    i.Executables == null || i.Executables.Any(e => e == null || string.IsNullOrWhiteSpace(e.Name))) ||
+                 installations.Select(i => i.Id).Distinct(Paths).Count() != installations.Length ||
+                 installations.SelectMany(i => i.Paths).Count() != snapshot.Products.Length ||
+                 !installations.SelectMany(i => i.Paths).ToHashSet(Paths).SetEquals(snapshot.Products)))
+                throw new InvalidDataException("Некорректные сведения об установках.");
         }
         return history;
     }
 
     private static void Save(string path, HistoryFile history)
     {
-        // Keep the temporary file on the same volume so replacement is a rename.
         var temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
         var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try

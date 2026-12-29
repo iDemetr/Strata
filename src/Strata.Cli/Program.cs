@@ -8,16 +8,20 @@ const string usage = """
     Strata
       scan <корень коллекции> [--inspect <папка данных>]
       inspect <папка данных> [папки программ...]
-      snapshot <корень коллекции> <файл истории.json>
+      snapshot <collection> <history> [--root <collection> ...]
       trace <папка данных> <файл истории.json>
       legacy-scan <новый файл отчёта>  (архивный обход системы)
     """;
 try
 {
+    if (PluginCommands.Run(args)) return;
+
     switch (args)
     {
         case [] or ["--help"] or ["-h"]:
             Console.WriteLine(usage);
+            Console.WriteLine(PluginCommands.Help);
+
             break;
         case ["scan", _] or ["scan", _, "--inspect", _]:
             var library = ApplicationDiscovery.Discover(args[1]);
@@ -33,8 +37,18 @@ try
         case ["inspect", var directory, .. var applications]:
             PrintInspection(directory, AppLibrary.FromApplicationFolders(applications), applications.Length > 0);
             break;
-        case ["snapshot", var root, var history]:
-            var delta = CollectionHistory.Update(root, history);
+        case ["snapshot", var root, var history, .. var rootOptions]:
+            var roots = new List<string> { root };
+            for (var i = 0; i < rootOptions.Length; i += 2)
+            {
+                if (rootOptions[i] != "--root" || i + 1 >= rootOptions.Length ||
+                    rootOptions[i + 1].StartsWith("--", StringComparison.Ordinal))
+                    throw new ArgumentException("Usage: snapshot <collection> <history> [--root <collection> ...]");
+                roots.Add(rootOptions[i + 1]);
+            }
+            var delta = roots.Count == 1
+                ? CollectionHistory.Update(root, history)
+                : CollectionHistory.UpdateRoots(roots, history);
             Console.WriteLine($"Снимок №{delta.SnapshotCount} · Без изменений — {delta.Unchanged.Count}");
             foreach (var path in delta.Added)
                 Console.WriteLine($"{(delta.IsBaseline ? "Обнаружено" : "Добавлено")} · {path}");
@@ -42,6 +56,16 @@ try
                 Console.WriteLine($"Больше не обнаружено · {path}");
             if (delta.Missing.Count > 0)
                 Console.WriteLine("Отсутствие в коллекции не доказывает удаление программы.");
+            if (delta.IdentityChanges.Count > 0)
+                Console.WriteLine("Snapshot totals count matching paths, not unchanged installations.");
+            foreach (var change in delta.IdentityChanges)
+            {
+                Console.WriteLine($"Identity hint: {change.Kind}");
+                foreach (var path in change.PreviousPaths)
+                    Console.WriteLine($"  Previous: {path}");
+                foreach (var path in change.CurrentPaths)
+                    Console.WriteLine($"  Current: {path}");
+            }
             break;
         case ["trace", var data, var source]:
             var trace = CollectionHistory.Trace(data, source);

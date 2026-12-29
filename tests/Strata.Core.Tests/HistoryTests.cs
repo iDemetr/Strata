@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using CORE.History;
 using Xunit;
 
@@ -152,5 +153,185 @@ public sealed class HistoryTests : IDisposable
         Assert.False(File.Exists(history));
     }
 
+    [Fact]
+    public void MoveAcrossRootsAndReplacementKeepSeparateEvidence()
+    {
+        var old = Install("InkPad", "InkPad.exe");
+        var other = sandbox.CreateSubdirectory("OtherApps").FullName;
+        var first = CollectionHistory.UpdateRoots([apps, other], history);
+        var originalId = Assert.Single(first.Installations).Id;
+        var moved = Path.Combine(other, "InkStudio");
+        Directory.Move(old, moved);
+        Directory.CreateDirectory(old);
+        File.WriteAllText(Path.Combine(old, "Replacement.exe"), "different product");
+
+        var delta = CollectionHistory.UpdateRoots([other, apps], history);
+        Assert.Contains(moved, delta.Added);
+        Assert.Contains(old, delta.Unchanged);
+        Assert.Equal(originalId, Assert.Single(delta.Installations, i => i.Paths.Contains(moved)).Id);
+        Assert.NotEqual(originalId, Assert.Single(delta.Installations, i => i.Paths.Contains(old)).Id);
+        Assert.Contains(delta.IdentityChanges, c => c.Kind == "PossibleMoveOrRename");
+        Assert.Contains(delta.IdentityChanges, c => c.Kind == "PossibleReplacement");
+    }
+
+    [Fact]
+    public void DisconnectedRootPreservesAllPreviousObservations()
+    {
+        Install("InkPad", "InkPad.exe");
+        var other = sandbox.CreateSubdirectory("OtherApps").FullName;
+        Directory.CreateDirectory(Path.Combine(other, "Viewer"));
+        File.WriteAllText(Path.Combine(other, "Viewer", "Viewer.exe"), "");
+        var first = CollectionHistory.UpdateRoots([apps, other], history);
+        var bytes = File.ReadAllBytes(history);
+        var offline = Path.Combine(sandbox.FullName, "Offline");
+        Directory.Move(other, offline);
+        Assert.ThrowsAny<IOException>(() => CollectionHistory.UpdateRoots([apps, other], history));
+        Assert.Equal(bytes, File.ReadAllBytes(history));
+        Directory.Move(offline, other);
+        var resumed = CollectionHistory.UpdateRoots([apps, other], history);
+        Assert.Equal(2, resumed.SnapshotCount);
+        Assert.Equal(first.Installations.Select(i => i.Id).OrderBy(i => i),
+            resumed.Installations.Select(i => i.Id).OrderBy(i => i));
+        Assert.Empty(resumed.Missing);
+    }
+
+    [Fact]
+    public void JunctionIsAnAliasForOneObservedInstallation()
+    {
+        var product = Install("InkPad", "InkPad.exe");
+        var other = sandbox.CreateSubdirectory("OtherApps").FullName;
+        var alias = Path.Combine(other, "InkAlias");
+        var start = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        start.ArgumentList.Add("/c");
+        start.ArgumentList.Add("mklink");
+        start.ArgumentList.Add("/J");
+        start.ArgumentList.Add(alias);
+        start.ArgumentList.Add(product);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var stdout = process.StandardOutput.ReadToEnd();
+        var stderr = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, stdout + stderr);
+        try
+        {
+            var first = CollectionHistory.UpdateRoots([apps, other], history);
+            var installation = Assert.Single(first.Installations);
+            Assert.Contains(product, installation.Paths);
+            Assert.Contains(alias, installation.Paths);
+            var disconnected = Path.Combine(sandbox.FullName, "Offline");
+            Directory.Move(other, disconnected);
+            var bytes = File.ReadAllBytes(history);
+            Assert.ThrowsAny<IOException>(() => CollectionHistory.UpdateRoots([apps, other], history));
+            Assert.Equal(bytes, File.ReadAllBytes(history));
+            Directory.Move(disconnected, other);
+            var resumed = CollectionHistory.UpdateRoots([apps, other], history);
+            Assert.Equal(installation.Id, Assert.Single(resumed.Installations).Id);
+            Assert.Empty(resumed.IdentityChanges);
+            Directory.Delete(alias);
+            var withoutAlias = CollectionHistory.UpdateRoots([apps, other], history);
+            Assert.Equal(installation.Id, Assert.Single(withoutAlias.Installations).Id);
+            Assert.Empty(withoutAlias.IdentityChanges);
+            start.ArgumentList.Clear();
+            start.ArgumentList.Add("/c");
+            start.ArgumentList.Add("mklink");
+            start.ArgumentList.Add("/J");
+            start.ArgumentList.Add(alias);
+            start.ArgumentList.Add(product);
+            using var recreated = System.Diagnostics.Process.Start(start)!;
+            recreated.WaitForExit();
+            Assert.Equal(0, recreated.ExitCode);
+            var withAlias = CollectionHistory.UpdateRoots([apps, other], history);
+            Assert.Equal(installation.Id, Assert.Single(withAlias.Installations).Id);
+            Assert.Empty(withAlias.IdentityChanges);
+        }
+        finally
+        {
+            if (Directory.Exists(alias))
+                Directory.Delete(alias);
+        }
+    }
+
+    [Fact]
+    public void IdenticalEvidenceAtTwoLocationsRemainsAmbiguous()
+    {
+        var first = Install("InkPad", "InkPad.exe");
+        var second = Install("InkCopy", "InkPad.exe");
+        var timestamp = File.GetLastWriteTimeUtc(Path.Combine(first, "InkPad.exe"));
+        File.SetLastWriteTimeUtc(Path.Combine(second, "InkPad.exe"), timestamp);
+        CollectionHistory.Update(apps, history);
+        var delta = CollectionHistory.Update(apps, history);
+        Assert.Equal(2, delta.Installations.Count);
+        Assert.NotEqual(delta.Installations[0].Id, delta.Installations[1].Id);
+        Assert.Contains(delta.IdentityChanges, c => c.Kind == "AmbiguousIdentity");
+    }
+
+    [Fact]
+    public void MultiRootOptInDoesNotAllowChangingAnExistingRootSet()
+    {
+        Install("InkPad", "InkPad.exe");
+        var other = sandbox.CreateSubdirectory("OtherApps").FullName;
+        CollectionHistory.Update(apps, history);
+        var bytes = File.ReadAllBytes(history);
+        Assert.Throws<InvalidOperationException>(() => CollectionHistory.UpdateRoots([apps, other], history));
+        Assert.Equal(bytes, File.ReadAllBytes(history));
+        var multiHistory = Path.Combine(sandbox.FullName, "multi.json");
+        CollectionHistory.UpdateRoots([apps, other], multiHistory);
+        Assert.Throws<InvalidOperationException>(() => CollectionHistory.Update(apps, multiHistory));
+        Assert.Throws<InvalidOperationException>(() => CollectionHistory.UpdateRoots([other], multiHistory));
+    }
+    [Theory]
+    [InlineData("duplicate-id")]
+    [InlineData("invalid-physical-path")]
+    [InlineData("wrong-root")]
+    public void CorruptInstallationMetadataIsRejectedWithoutWriting(string corruption)
+    {
+        Install("InkPad", "InkPad.exe");
+        Install("Viewer", "Viewer.exe");
+        CollectionHistory.UpdateRoots([apps], history);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(history))!;
+        var installations = json["Snapshots"]![0]!["Installations"]!.AsArray();
+        switch (corruption)
+        {
+            case "duplicate-id":
+                installations[1]!["Id"] = installations[0]!["Id"]!.GetValue<string>();
+                break;
+            case "invalid-physical-path":
+                installations[0]!["PhysicalPath"] = Path.Combine(apps, "Unknown");
+                break;
+            case "wrong-root":
+                json["Root"] = Path.Combine(sandbox.FullName, "Unknown");
+                break;
+        }
+        File.WriteAllText(history, json.ToJsonString());
+        var bytes = File.ReadAllBytes(history);
+        Assert.Throws<InvalidDataException>(() => CollectionHistory.UpdateRoots([apps], history));
+        Assert.Equal(bytes, File.ReadAllBytes(history));
+    }
+
+    [Fact]
+    public void LegacyVersionOneHistoryIsReadAndExtended()
+    {
+        var product = Install("InkPad", "InkPad.exe");
+        var legacy = new
+        {
+            Version = 1,
+            Root = apps,
+            Snapshots = new[] { new { CapturedAtUtc = DateTimeOffset.UtcNow, Products = new[] { product } } }
+        };
+        File.WriteAllText(history, System.Text.Json.JsonSerializer.Serialize(legacy));
+        var delta = CollectionHistory.Update(apps, history);
+        Assert.Equal(2, delta.SnapshotCount);
+        Assert.Equal(product, Assert.Single(delta.Unchanged));
+        Assert.Empty(delta.Added);
+        Assert.Empty(delta.Missing);
+        Assert.Single(delta.Installations);
+        Assert.Equal(3, CollectionHistory.Update(apps, history).SnapshotCount);
+    }
     public void Dispose() => sandbox.Delete(recursive: true);
 }
