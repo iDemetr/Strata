@@ -8,7 +8,7 @@ const string usage = """
     Strata
       scan <корень коллекции> [--inspect <папка данных>]
       inspect <папка данных> [папки программ...]
-      snapshot <collection> <history> [--root <collection> ...]
+      snapshot <collection> <history> [--root <collection> ...] [--catalog <json>]
       trace <папка данных> <файл истории.json>
       legacy-scan <новый файл отчёта>  (архивный обход системы)
     """;
@@ -18,6 +18,8 @@ try
     if (BrowseCommands.Run(args)) return;
     if (CatalogCommands.Run(args)) return;
     if (PluginCommands.Run(args)) return;
+    if (HistoryCommands.Run(args)) return;
+    if (PassportCommands.Run(args)) return;
 
     switch (args)
     {
@@ -27,6 +29,8 @@ try
             Console.WriteLine(CatalogCommands.Help);
             Console.WriteLine(BrowseCommands.Help);
             Console.WriteLine(FolderLinksCommands.Help);
+            Console.WriteLine(HistoryCommands.Help);
+            Console.WriteLine(PassportCommands.Help);
 
             break;
         case ["scan", _] or ["scan", _, "--inspect", _]:
@@ -45,16 +49,22 @@ try
             break;
         case ["snapshot", var root, var history, .. var rootOptions]:
             var roots = new List<string> { root };
+            string? snapshotCatalog = null;
             for (var i = 0; i < rootOptions.Length; i += 2)
             {
-                if (rootOptions[i] != "--root" || i + 1 >= rootOptions.Length ||
+                if (i + 1 >= rootOptions.Length ||
                     rootOptions[i + 1].StartsWith("--", StringComparison.Ordinal))
-                    throw new ArgumentException("Usage: snapshot <collection> <history> [--root <collection> ...]");
-                roots.Add(rootOptions[i + 1]);
+                    throw new ArgumentException(usage);
+                if (rootOptions[i] == "--root")
+                    roots.Add(rootOptions[i + 1]);
+                else if (rootOptions[i] == "--catalog" && snapshotCatalog == null)
+                    snapshotCatalog = rootOptions[i + 1];
+                else
+                    throw new ArgumentException(usage);
             }
             var delta = roots.Count == 1
-                ? CollectionHistory.Update(root, history)
-                : CollectionHistory.UpdateRoots(roots, history);
+                ? CollectionHistory.Update(root, history, snapshotCatalog)
+                : CollectionHistory.UpdateRoots(roots, history, snapshotCatalog);
             Console.WriteLine($"Снимок №{delta.SnapshotCount} · Без изменений — {delta.Unchanged.Count}");
             foreach (var path in delta.Added)
                 Console.WriteLine($"{(delta.IsBaseline ? "Обнаружено" : "Добавлено")} · {path}");

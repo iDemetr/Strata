@@ -22,30 +22,48 @@ public sealed record InstallationObservation(
     string Id, string ProductName, string ProductType, string[] Paths, ExecutableEvidence[] Executables)
 {
     public string? PhysicalPath { get; init; }
+    public string? MainExecutable { get; init; }
+    public string? ObservedVersion { get; init; }
+    public PassportComponent[] Components { get; init; } = [];
+    public bool PassportIdentityAmbiguous { get; init; }
+    public string? CatalogId { get; init; }
+    public CatalogFolder[] Folders { get; init; } = [];
 }
 public sealed record IdentityChange(string Kind, string[] PreviousPaths, string[] CurrentPaths);
 
 public sealed record OwnerObservation(OwnerHint Owner, DateTimeOffset LastSeenUtc, bool InLatestSnapshot);
 public sealed record FolderTrace(FolderReport Folder, DateTimeOffset SnapshotUtc, OwnerObservation[] Observations);
 
-public static class CollectionHistory
+public static partial class CollectionHistory
 {
     private const int FormatVersion = 1;
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
     private sealed record Snapshot(DateTimeOffset CapturedAtUtc, string[] Products,
         InstallationObservation[]? Installations = null,
-        InstallationObservation[]? UnresolvedInstallations = null, string[]? UnresolvedPaths = null);
-    private sealed record HistoryFile(int Version, string Root, List<Snapshot> Snapshots, string[]? Roots = null);
+        InstallationObservation[]? UnresolvedInstallations = null, string[]? UnresolvedPaths = null)
+    {
+        public IdentityChange[] IdentityChanges { get; init; } = [];
+    }
+    private sealed partial record HistoryFile(int Version, string Root, List<Snapshot> Snapshots, string[]? Roots = null)
+    {
+        public string? CatalogPath { get; init; }
+        public List<ExternalUninstallEvidence> Uninstalls { get; init; } = [];
+    }
 
     /// <summary>The first successful scan reports every discovered path as added.</summary>
-    public static CollectionDelta Update(string root, string historyPath) =>
-        UpdateCore([root], historyPath, false);
+    public static CollectionDelta Update(string root, string historyPath, string? catalogPath = null) =>
+        UpdateCore([root], historyPath, false, catalogPath);
 
     /// <summary>Explicitly compares a fixed set of collection roots as one transaction.</summary>
-    public static CollectionDelta UpdateRoots(IEnumerable<string> roots, string historyPath) =>
-        UpdateCore(roots, historyPath, true);
+    public static CollectionDelta UpdateRoots(IEnumerable<string> roots, string historyPath, string? catalogPath = null) =>
+        UpdateCore(roots, historyPath, true, catalogPath);
 
-    private static CollectionDelta UpdateCore(IEnumerable<string> roots, string historyPath, bool multiRoot)
+    internal static CollectionDelta UpdateRootsForTest(IEnumerable<string> roots, string historyPath,
+        Func<string[], (InstallationObservation[] Products, HashSet<string> Unresolved)> observe) =>
+        UpdateCore(roots, historyPath, true, null, observe);
+
+    private static CollectionDelta UpdateCore(IEnumerable<string> roots, string historyPath, bool multiRoot, string? catalogPath,
+        Func<string[], (InstallationObservation[] Products, HashSet<string> Unresolved)>? observe = null)
     {
         ArgumentNullException.ThrowIfNull(roots);
         ArgumentException.ThrowIfNullOrWhiteSpace(historyPath);
@@ -66,22 +84,59 @@ public static class CollectionHistory
             FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
 
         var history = Read(historyPath, selected, multiRoot);
+        catalogPath = catalogPath == null ? null : Path.GetFullPath(catalogPath);
+        if (history.CatalogPath != null && !Paths.Equals(history.CatalogPath, catalogPath))
+            throw new InvalidOperationException("Use the same catalog for subsequent snapshots.");
         var previous = history.Snapshots.LastOrDefault();
-        var (observations, unresolvedPaths) = Observe(selected);
+        var (observations, unresolvedPaths) = observe == null ? Observe(selected) : observe(selected);
         var previousKnown = (previous?.Installations ?? []).Concat(previous?.UnresolvedInstallations ?? []).ToArray();
+        var changes = new List<IdentityChange>();
+        var catalog = catalogPath == null ? [] : CatalogStore.Read(catalogPath)
+            .Where(e => selected.Any(root => IsWithin(root, e.Path))).Where(e =>
+            {
+                var status = CatalogStore.Check(e);
+                if (status == CatalogStatus.Unavailable)
+                    throw new IOException("Catalog executable could not be verified.");
+                return status == CatalogStatus.Available;
+            }).ToArray();
+        // An explicitly registered copy can be absent from automatic discovery.
+        // Only a verified executable inside the selected roots may add an observation.
+        var observedPaths = observations.Select(i => i.PhysicalPath).OfType<string>().ToHashSet(Paths);
+        var manual = catalog.GroupBy(e => e.Path, Paths).Where(g => g.Count() == 1 && !observedPaths.Contains(g.Key))
+            .Select(g => g.Single()).ToArray();
+        observations = [.. observations, .. manual.Select(e => new InstallationObservation("",
+            e.DetectedName, "Application", [e.Path], [])
+            {
+                PhysicalPath = e.Path,
+                MainExecutable = Path.Combine(e.Path, e.Executable),
+                ObservedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(e.Path, e.Executable)).FileVersion
+            })];
+        foreach (var entry in manual)
+            unresolvedPaths.Remove(entry.Path);
         var unresolved = previousKnown.Select(i =>
         {
             var paths = i.Paths.Where(unresolvedPaths.Contains).ToArray();
             return i with { Paths = paths, PhysicalPath = i.PhysicalPath != null && paths.Contains(i.PhysicalPath, Paths) ? i.PhysicalPath : null };
         }).Where(i => i.Paths.Length > 0).ToArray();
-        var changes = new List<IdentityChange>();
-        var installations = AssignIdentities(previousKnown, observations, changes, unresolvedPaths);
+        var tentative = AssignIdentities(previousKnown.Where(i => i.CatalogId == null).ToArray(),
+            observations, changes, unresolvedPaths);
+        var installations = BindCatalog(tentative, catalog, previousKnown, changes).Select(i =>
+            i.CatalogId != null && i.MainExecutable != null
+                ? i with { ObservedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(i.MainExecutable).FileVersion }
+                : i).ToArray();
+        var confirmedIds = installations.Select(i => i.CatalogId).OfType<string>().ToHashSet(Paths);
+        unresolved = unresolved.Where(i => !confirmedIds.Contains(i.Id)).ToArray();
         var current = installations.SelectMany(i => i.Paths).Distinct(Paths).Order(Paths).ToArray();
 
         var previousPaths = previousKnown.SelectMany(i => i.Paths).Union(previous?.Products ?? [], Paths)
             .Union(previous?.UnresolvedPaths ?? [], Paths).ToArray();
         var pending = previousPaths.Where(unresolvedPaths.Contains).Order(Paths).ToArray();
-        history.Snapshots.Add(new Snapshot(DateTimeOffset.UtcNow, current, installations, unresolved, pending));
+        history.Snapshots.Add(new Snapshot(DateTimeOffset.UtcNow, current, installations, unresolved, pending)
+        {
+            IdentityChanges = changes.ToArray()
+        });
+        history = history with { CatalogPath = catalogPath };
+        history = ApplyPassports(history, history.Snapshots[^1]);
         Save(historyPath, history);
 
         return new CollectionDelta(history.Snapshots.Count == 1,
@@ -132,7 +187,15 @@ public static class CollectionHistory
                 var files = executablePaths.Distinct(Paths).Select(path => new FileInfo(path))
                     .OrderBy(f => f.Name, Paths)
                     .Select(f => new ExecutableEvidence(f.Name, f.Length, f.LastWriteTimeUtc.Ticks)).ToArray();
-                products[entry.Path] = new("", entry.Name, entry.Type.ToString(), [entry.Path], files) { PhysicalPath = entry.Path };
+                products[entry.Path] = new("", entry.Name, entry.Type.ToString(), [entry.Path], files)
+                {
+                    PhysicalPath = entry.Path,
+                    MainExecutable = entry.MainExecutable,
+                    PassportIdentityAmbiguous = entry.Ambiguous || entry.Uncertainty != DiscoveryUncertainty.None,
+                    ObservedVersion = entry.MainExecutable == null ? null :
+                        System.Diagnostics.FileVersionInfo.GetVersionInfo(entry.MainExecutable).FileVersion,
+                    Components = entry.Components.Select(c => new PassportComponent(c.Path, c.Kind.ToString(), c.Evidence)).ToArray()
+                };
             }
             // Only resolve immediate redirects to products already observed in selected roots.
             foreach (var folder in new DirectoryInfo(root).EnumerateDirectories())
@@ -207,7 +270,8 @@ public static class CollectionHistory
                     changes.Add(new("AmbiguousIdentity", old.Paths, item.Paths));
                 else if (oldSignatures[old.Id] != signature)
                     changes.Add(new("PossibleReplacement", old.Paths, item.Paths));
-            result[i] = item with { Id = id };
+            result[i] = item with { Id = id, PassportIdentityAmbiguous = item.PassportIdentityAmbiguous ||
+                signature == null || newCounts[signature] > 1 || matches.Length > 1 };
         }
         return result;
     }
@@ -261,7 +325,14 @@ public static class CollectionHistory
             string.IsNullOrWhiteSpace(history.Root) || !Path.IsPathFullyQualified(history.Root))
             throw new InvalidDataException("Повреждённая или неподдерживаемая история коллекции.");
 
+        ValidatePassports(history);
+
         var storedRoots = history.Roots ?? [history.Root];
+        if ((history.CatalogPath != null && !Path.IsPathFullyQualified(history.CatalogPath)) ||
+            history.Uninstalls == null || history.Uninstalls.Any(e => e == null ||
+                string.IsNullOrWhiteSpace(e.InstallationId) || string.IsNullOrWhiteSpace(e.Source) ||
+                e.OccurredUtc == default))
+            throw new InvalidDataException("Invalid history evidence.");
         if (storedRoots.Length == 0 || storedRoots.Any(r => string.IsNullOrWhiteSpace(r) || !Path.IsPathFullyQualified(r)) ||
             storedRoots.Distinct(Paths).Count() != storedRoots.Length ||
             !storedRoots.Contains(history.Root, Paths))
@@ -282,6 +353,9 @@ public static class CollectionHistory
         foreach (var snapshot in history.Snapshots)
         {
             if (snapshot?.Products == null || snapshot.CapturedAtUtc == default ||
+                snapshot.IdentityChanges == null || snapshot.IdentityChanges.Any(c => c == null ||
+                    string.IsNullOrWhiteSpace(c.Kind) || c.PreviousPaths == null || c.CurrentPaths == null ||
+                    c.PreviousPaths.Any(p => !ValidPath(p)) || c.CurrentPaths.Any(p => !ValidPath(p))) ||
                 snapshot.Products.Any(p => !ValidPath(p)) ||
                 snapshot.Products.Distinct(Paths).Count() != snapshot.Products.Length)
                 throw new InvalidDataException("Некорректный снимок коллекции.");
@@ -292,6 +366,7 @@ public static class CollectionHistory
                 (unresolved.Any(i => i == null || string.IsNullOrWhiteSpace(i.Id) || i.Paths == null ||
                     i.Paths.Length == 0 || i.Paths.Any(p => !ValidPath(p)) ||
                     (i.PhysicalPath != null && !i.Paths.Contains(i.PhysicalPath, Paths)) ||
+                    !ValidCatalogEvidence(i) ||
                     i.Executables == null || i.Executables.Any(e => e == null || string.IsNullOrWhiteSpace(e.Name))) ||
                  unresolved.Select(i => i.Id).Distinct(Paths).Count() != unresolved.Length ||
                  unresolved.SelectMany(i => i.Paths).Any(p => !(snapshot.UnresolvedPaths ?? []).Contains(p, Paths)) ||
@@ -302,6 +377,7 @@ public static class CollectionHistory
                 (installations.Any(i => i == null || string.IsNullOrWhiteSpace(i.Id) ||
                     i.Paths == null || i.Paths.Length == 0 || i.Paths.Any(p => !ValidPath(p)) ||
                     (i.PhysicalPath != null && !i.Paths.Contains(i.PhysicalPath, Paths)) ||
+                    !ValidCatalogEvidence(i) ||
                     i.Executables == null || i.Executables.Any(e => e == null || string.IsNullOrWhiteSpace(e.Name))) ||
                  installations.Select(i => i.Id).Distinct(Paths).Count() != installations.Length ||
                  installations.SelectMany(i => i.Paths).Count() != snapshot.Products.Length ||
@@ -311,7 +387,17 @@ public static class CollectionHistory
         return history;
     }
 
-    private static void Save(string path, HistoryFile history)
+    private static bool ValidCatalogEvidence(InstallationObservation item) =>
+        item.Components != null && item.Components.All(c => c != null && !string.IsNullOrWhiteSpace(c.Path) &&
+            Path.IsPathFullyQualified(c.Path) && !string.IsNullOrWhiteSpace(c.Kind) && c.Evidence != null &&
+            c.Evidence.All(e => !string.IsNullOrWhiteSpace(e))) &&
+        item.Folders != null && item.Folders.All(f => f != null && !string.IsNullOrWhiteSpace(f.Path) &&
+            Path.IsPathFullyQualified(f.Path) && Paths.Equals(f.Path, Path.GetFullPath(f.Path)) &&
+            !string.IsNullOrWhiteSpace(f.Role)) &&
+        (item.CatalogId == null ? item.Folders.Length == 0 :
+            Guid.TryParseExact(item.CatalogId, "N", out var id) && id != Guid.Empty && Paths.Equals(item.Id, item.CatalogId));
+
+    private static void Save(string path, HistoryFile history, bool? overwrite = null)
     {
         var temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
         var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
@@ -322,7 +408,7 @@ public static class CollectionHistory
                 JsonSerializer.Serialize(output, history);
                 output.Flush(flushToDisk: true);
             }
-            File.Move(temp, path, overwrite: history.Snapshots.Count > 1);
+            File.Move(temp, path, overwrite: overwrite ?? history.Snapshots.Count > 1);
         }
         catch
         {
