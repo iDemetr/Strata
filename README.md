@@ -53,6 +53,66 @@ A prefix or edit-distance match alone is insufficient.
 
 See [folder links](docs/FolderLinks.md) for owner inspection, data search and corrections.
 
+### Recognition topology report
+
+Refresh the local report with the standard program locations when a real
+recognition check is authorized. The command performs a read-only scan of
+program locations and writes private report files.
+
+```powershell
+dotnet run --project tools/RecognitionReport -- --standard
+Start-Process .\docs\reports\latest.html
+```
+
+For selected program or game collections, repeat `--root` as needed.
+
+```powershell
+dotnet run --project tools/RecognitionReport -- --root "D:\Apps" --root "E:\Games"
+```
+
+The standard selection uses Program Files locations and existing conventional
+game/program collections on fixed volumes. Select only authorized program
+roots. Personal folders, profile roots and directory redirects are excluded.
+The tool does not launch discovered files.
+
+`docs/reports/latest.html` shows the latest recorded attempt. Check its
+completeness and issues before interpreting the results.
+`docs/reports/latest-complete.html` retains the most recent complete report
+when one exists. Exit code 0 indicates a complete run, 1 indicates a partial
+run or runtime failure, and 2 indicates invalid arguments.
+
+Each dated run is stored under `docs/reports/runs/<UTC-id>/` as
+`report.html`, `report.md`, `report.json` and `topology.jsonl`.
+These files are private and ignored by Git. See
+[recognition topology](docs/RecognitionTopology.md) for the evidence model and
+limitations. Archived research remains reference material.
+
+To refresh both the report and its private topology study, run this PowerShell
+block from the repository root. A partial scan can publish a new latest report
+with exit code 1. The block checks that a new report was published before
+starting the study, so a failed scan cannot silently reuse the previous run.
+
+```powershell
+$latest = "docs/reports/latest.html"
+$before = if (Test-Path $latest) { Get-Content $latest -TotalCount 1 } else { "" }
+dotnet run --project tools/RecognitionReport -- --standard
+$scanCode = $LASTEXITCODE
+$after = if (Test-Path $latest) { Get-Content $latest -TotalCount 1 } else { "" }
+if ($scanCode -notin 0, 1 -or !$after -or $before -eq $after) {
+    throw "No new report was published. Study was not started."
+}
+if ($scanCode -eq 1) { Write-Warning "The new report is partial. Review its issues." }
+dotnet run --project tools/TopologyStudy -- --latest
+if ($LASTEXITCODE -ne 0) { throw "Topology study failed. Existing notes were preserved." }
+Start-Process $latest
+```
+
+The study uses the latest published run and creates
+`docs/reports/study/<UTC-id>.json`, `<UTC-id>.md` and
+`<UTC-id>-review.md` locally. Existing files are preserved, including manual
+review notes. A new run gets a separate review queue. Carry forward relevant
+notes explicitly when comparing runs. Study errors return exit code 1.
+
 ### Browse and edit the library
 
 Browse selected collections together. Discovery reads names and metadata in the

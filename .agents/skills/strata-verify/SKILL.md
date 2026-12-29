@@ -38,6 +38,13 @@ The script builds the CLI and creates a temporary collection, separate saves and
 
 Expect a `PASS` line and exit code 0. On failure, identify the command and failed expectation. Keep any reproduction in a fresh temporary directory. Never substitute installed software, real profile data, or a system-wide scan for these fixtures.
 
+## Refresh the recognition report
+
+After a relevant real recognition run on authorized program roots, refresh
+`docs/reports/latest.html` using the [README instructions](../../../README.md#recognition-topology-report).
+Keep reports private and excluded from Git. Do not scan personal folders or
+run discovered files. Routine builds and synthetic tests do not require a real scan.
+
 ## Compare scanners
 
 For changes to traversal, filtering or scanner cost, run the comparison in Release mode with detailed output.

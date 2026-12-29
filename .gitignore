@@ -377,3 +377,7 @@ FodyWeavers.xsd
 /docs/archive/notes/Path.md
 /docs/archive/notes/InstallDir templates.txt
 *.bundle
+
+# Private recognition reports
+/docs/reports/
+/tools/RecognitionReport/.local/
