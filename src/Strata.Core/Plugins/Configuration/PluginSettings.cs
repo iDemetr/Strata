@@ -13,6 +13,8 @@ public sealed record ScanSettings(short MaxScanDepth, short MaxDataScanDepth, sh
 public sealed record LegacyScanRoot(ESourceType Type, string Path);
 public sealed record FolderSettings(FrozenSet<string> Containers, FrozenSet<string> Excluded,
     FrozenSet<string> Support, FrozenSet<string> Cache, FrozenSet<string> Plugin, FrozenSet<string> Artifact);
+public sealed record RecognitionSettings(FrozenSet<string> GameMarkers, FrozenSet<string> PlatformApis,
+    FrozenSet<string> TechnicalDirectories, FrozenSet<string> Architectures, FrozenSet<string> SupportDirectories);
 public sealed record ArtifactSettings(FrozenSet<string> PackageExtensions, FrozenSet<string> NugetExtensions,
     FrozenSet<string> PluginExtensions, ImmutableArray<string> PackageFiles, string ExtensionManifest,
     string ExtensionContentTypes, string AssemblyExtension);
@@ -25,11 +27,12 @@ public sealed class PluginSettings
 {
     private static readonly object Gate = new();
     private static PluginSettings? current;
-    public static PluginSettings Current => Initialize();
+    public static PluginSettings Current => Volatile.Read(ref current) ?? Initialize();
     public ScanSettings Scan { get; }
     public ImmutableArray<LegacyScanRoot> LegacyScanRoots { get; }
     public FrozenDictionary<string, ImmutableArray<string>> Environment { get; }
     public FolderSettings Folders { get; }
+    public RecognitionSettings Recognition { get; }
     public ArtifactSettings Artifacts { get; }
     public ImmutableArray<FolderProfileSettings> Profiles { get; }
     public ImmutableArray<ApplicationRuleSettings> ApplicationRules { get; }
@@ -46,6 +49,9 @@ public sealed class PluginSettings
         Environment = doc.Environment!.ToFrozenDictionary(p => p.Key, p => p.Value.ToImmutableArray(), StringComparer.Ordinal);
         var f = doc.Folders!;
         Folders = new(Set(f.Containers), Set(f.Excluded), Set(f.Support), Set(f.Cache), Set(f.Plugin), Set(f.Artifact));
+        var r = doc.Recognition!;
+        Recognition = new(Set(r.GameMarkers), Set(r.PlatformApis), Set(r.TechnicalDirectories!.Select(DiscoverySignals.Normalize).ToArray()),
+            Set(r.Architectures), Set(r.SupportDirectories));
         var a = doc.Artifacts!;
         Artifacts = new(Set(a.PackageExtensions), Set(a.NugetExtensions), Set(a.PluginExtensions),
             [.. a.PackageFiles!], a.ExtensionManifest!, a.ExtensionContentTypes!, a.AssemblyExtension!);
@@ -70,7 +76,9 @@ public sealed class PluginSettings
             var bytes = new byte[checked((int)stream.Length)];
             stream.ReadExactly(bytes);
             if (stream.ReadByte() != -1) throw new InvalidDataException("Plugin settings changed while loading.");
-            return current = Parse(bytes);
+            var loaded = Parse(bytes);
+            Volatile.Write(ref current, loaded);
+            return loaded;
         }
     }
 
@@ -92,7 +100,7 @@ public sealed class PluginSettings
         catch (JsonException ex) { throw new InvalidDataException("Invalid plugin settings JSON.", ex); }
         if (doc is null || doc.Version != 1 || doc.Scan is null || doc.Environment is null ||
             doc.Folders is null || doc.Artifacts is null || doc.Profiles is null || doc.LegacyDetectors is null ||
-            doc.ApplicationRules is null || doc.ArtifactRules is null)
+            doc.ApplicationRules is null || doc.ArtifactRules is null || doc.Recognition is null)
             throw new InvalidDataException("Incomplete or unsupported plugin settings.");
         var s = doc.Scan;
         if (s.MaxScanDepth is null or < 0 or > 16 || s.MaxDataScanDepth is null or < 0 or > 16 ||
@@ -119,6 +127,14 @@ public sealed class PluginSettings
         var f = doc.Folders;
         foreach (var list in new[] { f.Containers, f.Excluded, f.Support, f.Cache, f.Plugin, f.Artifact })
             ValidateStrings(list);
+        var recognition = doc.Recognition;
+        foreach (var list in new[] { recognition.GameMarkers, recognition.PlatformApis,
+                     recognition.TechnicalDirectories, recognition.Architectures, recognition.SupportDirectories })
+            ValidateStrings(list);
+        var technicalNames = recognition.TechnicalDirectories!.Select(DiscoverySignals.Normalize).ToArray();
+        if (technicalNames.Any(n => n.Length == 0) ||
+            technicalNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != technicalNames.Length)
+            throw new InvalidDataException("Invalid normalized technical directories.");
         var a = doc.Artifacts;
         foreach (var list in new[] { a.PackageExtensions, a.NugetExtensions, a.PluginExtensions, a.PackageFiles })
             ValidateStrings(list);
@@ -170,7 +186,9 @@ public sealed class PluginSettings
     private sealed record Document(int Version, ScanDocument? Scan, Dictionary<string, string[]>? Environment,
         FolderDocument? Folders, ArtifactDocument? Artifacts, ProfileDocument[]? Profiles,
         Dictionary<string, JsonElement>? LegacyDetectors, ApplicationDocument[]? ApplicationRules,
-        ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots);
+        ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots, RecognitionDocument? Recognition);
+    private sealed record RecognitionDocument(string[]? GameMarkers, string[]? PlatformApis,
+        string[]? TechnicalDirectories, string[]? Architectures, string[]? SupportDirectories);
     private sealed record LegacyRootDocument(string? Type, string? Path);
     private sealed record ScanDocument(short? MaxScanDepth, short? MaxDataScanDepth, short? MaxAppIndexerDepth,
         short? AppLazyIndexerDepth, string[]? IndexerBlacklist, string[]? PriorityFolders);

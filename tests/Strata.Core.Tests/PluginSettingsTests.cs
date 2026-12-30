@@ -24,6 +24,9 @@ public sealed class PluginSettingsTests
         var doc = JsonNode.Parse("""
             {
               "version": 1,
+              "recognition": { "gameMarkers": ["Game.dll"], "platformApis": ["Platform.dll"],
+                "technicalDirectories": ["Technical"], "architectures": ["arch64"],
+                "supportDirectories": ["Support"] },
               "scan": { "maxScanDepth": 2, "maxDataScanDepth": 1, "maxAppIndexerDepth": 4,
                 "appLazyIndexerDepth": 3, "indexerBlacklist": ["cache"] },
               "environment": {
@@ -58,6 +61,65 @@ public sealed class PluginSettingsTests
         Assert.Contains("apps", (IEnumerable<string>)settings.Folders.Containers, StringComparer.OrdinalIgnoreCase);
         Assert.Equal("Example", Assert.Single(settings.ApplicationRules).Folder);
         Assert.Equal(CORE.Library.DiscoveredArtifactKind.Plugin, Assert.Single(settings.ArtifactRules).Kind);
+    }
+
+    [Fact]
+    public void ReadsImmutableRecognitionNamesCaseInsensitively()
+    {
+        var recognition = Parse(Document()).Recognition;
+        Assert.Contains("game.dll", (IReadOnlySet<string>)recognition.GameMarkers);
+        Assert.Contains("platform.dll", (IReadOnlySet<string>)recognition.PlatformApis);
+        Assert.Contains("technical", (IReadOnlySet<string>)recognition.TechnicalDirectories);
+        Assert.Contains("ARCH64", (IReadOnlySet<string>)recognition.Architectures);
+        Assert.Contains("support", (IReadOnlySet<string>)recognition.SupportDirectories);
+    }
+
+    [Theory]
+    [InlineData("gameMarkers")]
+    [InlineData("platformApis")]
+    [InlineData("technicalDirectories")]
+    [InlineData("architectures")]
+    [InlineData("supportDirectories")]
+    public void RejectsMissingEmptyDuplicateAndPathRecognitionNames(string field)
+    {
+        var missing = Document();
+        missing["recognition"]!.AsObject().Remove(field);
+        Assert.Throws<InvalidDataException>(() => Parse(missing));
+        foreach (var values in new[] { "[]", "[\"Example\",\"example\"]", "[\"../Example\"]" })
+        {
+            var doc = Document();
+            doc["recognition"]![field] = JsonNode.Parse(values);
+            Assert.Throws<InvalidDataException>(() => Parse(doc));
+        }
+    }
+
+    [Fact]
+    public void RejectsMissingRecognitionSettings()
+    {
+        var doc = Document();
+        doc.AsObject().Remove("recognition");
+        Assert.Throws<InvalidDataException>(() => Parse(doc));
+    }
+
+    [Fact]
+    public void NormalizesTechnicalDirectoriesBeforeStoring()
+    {
+        var doc = Document();
+        doc["recognition"]!["technicalDirectories"] = JsonNode.Parse("""["node_modules", "SDK-Tools"]""");
+        var names = Parse(doc).Recognition.TechnicalDirectories;
+        Assert.Contains("NODEMODULES", (IReadOnlySet<string>)names);
+        Assert.Contains("SDKTOOLS", (IReadOnlySet<string>)names);
+        Assert.Equal(2, names.Count);
+    }
+
+    [Theory]
+    [InlineData("""["node_modules", "node-modules"]""")]
+    [InlineData("""["_-."]""")]
+    public void RejectsEmptyOrDuplicateNormalizedTechnicalNames(string values)
+    {
+        var doc = Document();
+        doc["recognition"]!["technicalDirectories"] = JsonNode.Parse(values);
+        Assert.Throws<InvalidDataException>(() => Parse(doc));
     }
 
     [Fact]

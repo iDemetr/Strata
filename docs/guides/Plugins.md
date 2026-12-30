@@ -96,9 +96,30 @@ patterns affect discovery and cannot establish complete volume coverage.
 Configured application rules appear as the `configured-applications` pack.
 Artifact rules describe candidate artifacts, not installation identities.
 
+`scan.priorityFolders` controls traversal priority for all-volume indexing.
+It does not select additional roots or exclude other folders.
+`legacyScanRoots` supplies custom paths to the legacy scan configuration.
+It does not select roots for `index build` or `index inventory`, which use
+explicit roots or `--all-volumes`.
+
 Explicit packs remain separate from the shipped settings. Folder patterns in
 profiles are regular expressions, while application rule file patterns use
 wildcards. The loader bounds sizes and rejects duplicate or unknown JSON
 properties. See [PluginSettings](../../src/Strata.Core/Plugins/Configuration/PluginSettings.cs)
 for validation and [module contracts](../../src/Strata.Core/Plugins/Contracts/ModuleContracts.cs)
 for the capability hierarchy.
+
+## Recognition settings
+
+The required `recognition` section in `defaults.json` contains `gameMarkers`,
+`platformApis`, `technicalDirectories`, `architectures` and `supportDirectories`.
+Each is a nonempty list of unique names, compared without case sensitivity.
+Technical directory names and path segments are normalized by keeping letters
+and digits and converting them to uppercase. For example, `Shared Tools` matches
+`sharedtools`. Technical directory entries that normalize to an empty name or
+duplicate another entry are rejected.
+
+Older deployed version 1 configurations without `recognition` fail validation.
+When upgrading, use the new shipped file as the baseline and transfer any local
+settings after reviewing the new section. Keep a backup of the old configuration
+and restart the application after updating the deployed file.

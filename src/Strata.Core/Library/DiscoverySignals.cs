@@ -16,15 +16,6 @@ internal static class DiscoverySignals
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly Regex Shipping = new(@"-Win(?:32|64)-Shipping\.exe$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly HashSet<string> GameMarkers = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "UnityPlayer.dll", "GameAssembly.dll"
-    };
-    private static readonly HashSet<string> PlatformApis = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "steam_api.dll", "steam_api64.dll",
-        "EOSSDK-Win32-Shipping.dll", "EOSSDK-Win64-Shipping.dll"
-    };
 
     private static readonly Regex Updater = new(@"(?:updat(?:e|er)|patcher)(?:[._ 0-9-]*(?:x86|x64|arm64)?\.exe)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
@@ -35,10 +26,7 @@ internal static class DiscoverySignals
     internal static bool IsAuxiliary(string path) => Auxiliary.IsMatch(Path.GetFileName(path));
     internal static string Normalize(string value) =>
         new(value.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
-    internal static bool IsArchitecture(string name) =>
-        name.Equals("x64", StringComparison.OrdinalIgnoreCase) || name.Equals("x86", StringComparison.OrdinalIgnoreCase) ||
-        name.Equals("arm64", StringComparison.OrdinalIgnoreCase) ||
-        name.Equals("win-x64", StringComparison.OrdinalIgnoreCase) || name.Equals("win-x86", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsArchitecture(string name) => PluginSettings.Current.Recognition.Architectures.Contains(name);
     internal static bool IsVersion(string name) => Version.IsMatch(name);
     internal static bool IsApplicationExecutable(string path) =>
         Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
@@ -80,8 +68,8 @@ internal static class DiscoverySignals
     internal static bool IsUnresolvedMaintenanceName(string path, string folderName) =>
         Path.GetFileNameWithoutExtension(path).StartsWith("uninstall ", StringComparison.OrdinalIgnoreCase) &&
         Normalize(Path.GetFileNameWithoutExtension(path)) != Normalize(ProductStem(folderName));
-    internal static bool IsPlatformApi(string path) => PlatformApis.Contains(Path.GetFileName(path));
-    internal static bool IsGameMarker(string path) => GameMarkers.Contains(Path.GetFileName(path)) ||
+    internal static bool IsPlatformApi(string path) => PluginSettings.Current.Recognition.PlatformApis.Contains(Path.GetFileName(path));
+    internal static bool IsGameMarker(string path) => PluginSettings.Current.Recognition.GameMarkers.Contains(Path.GetFileName(path)) ||
         Shipping.IsMatch(Path.GetFileName(path));
     internal static bool HasPackage(IEnumerable<CandidateFile> files)
     {
@@ -106,16 +94,9 @@ internal static class DiscoverySignals
         return sidecars.Contains(stem + ".dll") && sidecars.Contains(stem + ".runtimeconfig.json");
     }
 
-    private static readonly HashSet<string> TechnicalDirectories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "sdk", "sdks", "sdktools", "module", "modules", "asset", "assets", "shared", "sharedtools", "nodemodules",
-        "mod", "mods", "plugin", "plugins", "extension", "extensions", "tools", "tooling",
-        "dependencies", "vendor", "packages", "runtimes", "redist", "resources"
-    };
-
     internal static bool IsTechnicalContext(string path) =>
         path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            .Any(segment => TechnicalDirectories.Contains(Normalize(segment)));
+            .Any(segment => PluginSettings.Current.Recognition.TechnicalDirectories.Contains(Normalize(segment)));
 
     internal static bool ManagedMatchesFolder(string executable, string folder) =>
         StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileNameWithoutExtension(executable), Path.GetFileName(folder));

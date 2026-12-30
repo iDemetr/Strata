@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using CORE.Library;
+using CORE.Plugins.Configuration;
 
 namespace CORE.Indexing;
 
@@ -17,11 +18,7 @@ public sealed record IndexedRecognitionEvidence(string Path, IndexedRecognitionK
 public static class IndexedRecognition
 {
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
-    private static readonly HashSet<string> Support = new(Paths)
-    {
-        "Updater", "Update", "Support", "Tools", "Plugins", "Extensions", "Addons",
-        "redist", "runtimes", "drivers", "services"
-    };
+    private static IReadOnlySet<string> Support => PluginSettings.Current.Recognition.SupportDirectories;
 
     public static IEnumerable<IndexedFileEvidence> Evidence(PathIndexDocument index, string query)
     {

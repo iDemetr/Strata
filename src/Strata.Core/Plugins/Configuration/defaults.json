@@ -1,5 +1,13 @@
 {
   "version": 1,
+  "recognition": {
+    "gameMarkers": ["UnityPlayer.dll", "GameAssembly.dll"],
+    "platformApis": ["steam_api.dll", "steam_api64.dll", "EOSSDK-Win32-Shipping.dll", "EOSSDK-Win64-Shipping.dll"],
+    "technicalDirectories": ["sdk", "sdks", "sdktools", "module", "modules", "asset", "assets", "shared", "sharedtools", "nodemodules",
+      "mod", "mods", "plugin", "plugins", "extension", "extensions", "tools", "tooling", "dependencies", "vendor", "packages", "runtimes", "redist", "resources"],
+    "architectures": ["x64", "x86", "arm64", "win-x64", "win-x86"],
+    "supportDirectories": ["Updater", "Update", "Support", "Tools", "Plugins", "Extensions", "Addons", "redist", "runtimes", "drivers", "services"]
+  },
   "scan": {
     "maxScanDepth": 2,
     "maxDataScanDepth": 1,

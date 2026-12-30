@@ -23,6 +23,9 @@ public sealed class IndexedCardTests
         var doc = JsonNode.Parse("""
             {
               "version": 1,
+              "recognition": { "gameMarkers": ["Game.dll"], "platformApis": ["Platform.dll"],
+                "technicalDirectories": ["Technical"], "architectures": ["arch64"],
+                "supportDirectories": ["Support"] },
               "scan": { "maxScanDepth": 2, "maxDataScanDepth": 1, "maxAppIndexerDepth": 4,
                 "appLazyIndexerDepth": 3, "indexerBlacklist": ["cache"] },
               "environment": {
