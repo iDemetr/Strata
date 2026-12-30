@@ -101,11 +101,13 @@ Reports record the consented root process and observed descendants with their
 start and stop times. A child can outlive its parent. File events must match a
 recorded process lifetime. Older reports without a tree can still be attached
 when all events belong to the root. Previously attached legacy reports without
-a process tree remain readable, but new attachments
-cannot contain child events without tree evidence.
+a process tree remain readable, but new attachments cannot contain child events
+without tree evidence.
 
 A rename affecting a known tracked file object makes the trace incomplete.
-Renames through another handle cannot always be detected.
+A rename through another handle with the same nonzero `FileKey` invalidates the
+old path attribution for subsequent writes. Without a key, the handles cannot
+reliably be linked. An undetected rename is not positive proof of attribution.
 
 ## Relationships between copies
 

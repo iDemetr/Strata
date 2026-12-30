@@ -35,8 +35,11 @@ public sealed class InstallerObjectReuseTests
         internal void End(int second, ulong irp, ulong status = 0, ulong info = 2) =>
             Event(24, second, 0, new() { ["Irp"] = irp, ["Status"] = status, ["ExtraInformation"] = info });
 
-        internal void Write(int second, ulong irp, ulong obj) =>
-            Event(16, second, 10, new() { ["Irp"] = irp, ["FileObject"] = obj, ["IssuingThreadId"] = 7 });
+        internal void Write(int second, ulong irp, ulong obj, ulong? key = null) =>
+            Event(16, second, 10, new() { ["Irp"] = irp, ["FileObject"] = obj, ["FileKey"] = key ?? obj, ["IssuingThreadId"] = 7 });
+
+        internal void Rename(ushort id, int second, ulong obj, ulong key) =>
+            Event(id, second, 99, new() { ["Irp"] = 9, ["FileObject"] = obj, ["FileKey"] = key });
 
         internal InstallerTraceReport Report() => state.Report();
     }
@@ -148,7 +151,7 @@ public sealed class InstallerObjectReuseTests
         replay.Create(1, 10, 1, 11, @"X:\Fiction\old");
         if (stage != 1) replay.End(2, 1);
         if (stage == 2) replay.Write(3, 2, 11);
-        replay.Event((ushort)id, 4, (uint)pid, new() { ["Irp"] = 9, ["FileObject"] = 11 });
+        replay.Event((ushort)id, 4, (uint)pid, new() { ["Irp"] = 9, ["FileObject"] = 11, ["FileKey"] = 11 });
         if (stage == 1) replay.End(5, 1);
         if (stage == 2) replay.End(5, 2);
         replay.Write(6, 3, 11);
@@ -168,10 +171,73 @@ public sealed class InstallerObjectReuseTests
         replay.Create(1, 10, 1, 11, @"X:\Fiction\old");
         replay.End(2, 1);
         replay.Write(3, 2, 11);
-        replay.Event((ushort)id, 4, 99, new() { ["Irp"] = 9, ["FileObject"] = 99 });
+        replay.Event((ushort)id, 4, 99, new() { ["Irp"] = 9, ["FileObject"] = 99, ["FileKey"] = 99 });
         replay.End(5, 2);
         var report = replay.Report();
         Assert.Empty(report.Gaps);
         Assert.Contains(report.Files, f => f.Operation == "Write" && f.Path == @"X:\Fiction\old");
+    }
+
+    [Theory]
+    [InlineData(19, 0, false)]
+    [InlineData(19, 1, false)]
+    [InlineData(19, 2, false)]
+    [InlineData(19, 3, false)]
+    [InlineData(27, 0, true)]
+    [InlineData(27, 1, true)]
+    [InlineData(27, 2, true)]
+    [InlineData(27, 3, true)]
+    [InlineData(29, 0, true)]
+    [InlineData(29, 1, true)]
+    [InlineData(29, 2, true)]
+    [InlineData(29, 3, true)]
+    public void RenameThroughAnotherObjectInvalidatesScopedPath(int id, int stage, bool equalTime)
+    {
+        var replay = new Replay();
+        int At(int second) => equalTime ? 1 : second;
+        replay.Create(At(1), 10, 1, 11, @"X:\Fiction\old");
+        if (stage != 1) replay.End(At(2), 1, info: 1);
+        if (stage >= 2) replay.Write(At(3), 2, 11, 42);
+        if (stage == 3) replay.Close(At(4), 11);
+        replay.Rename((ushort)id, At(5), 99, 42);
+        if (stage == 1) replay.End(At(6), 1, info: 1);
+        if (stage >= 2) replay.End(At(6), 2);
+        else
+        {
+            replay.Write(At(7), 3, 11, 42);
+            replay.End(At(8), 3);
+        }
+        Assert.Contains("File path changed during tracking", replay.Report().Gaps);
+        Assert.DoesNotContain(replay.Report().Files, f => f.Operation == "Write");
+    }
+
+    [Theory]
+    [InlineData(0UL)]
+    [InlineData(43UL)]
+    public void RenameWithUnrelatedOrZeroKeyDoesNotInvalidateScopedWrite(ulong renameKey)
+    {
+        var replay = new Replay();
+        replay.Create(1, 10, 1, 11, @"X:\Fiction\old");
+        replay.End(2, 1, info: 1);
+        replay.Rename(19, 3, 99, renameKey);
+        replay.Write(4, 2, 11, 42);
+        replay.End(5, 2);
+        Assert.Empty(replay.Report().Gaps);
+        Assert.Contains(replay.Report().Files, f => f.Operation == "Write" && f.Path == @"X:\Fiction\old");
+    }
+
+    [Fact]
+    public void FreshOpenAfterRenameCanUseSameKey()
+    {
+        var replay = new Replay();
+        replay.Create(1, 10, 1, 11, @"X:\Fiction\old");
+        replay.End(2, 1, info: 1);
+        replay.Rename(27, 3, 99, 42);
+        replay.Create(4, 10, 2, 12, @"X:\Fiction\new");
+        replay.End(5, 2, info: 1);
+        replay.Write(6, 3, 12, 42);
+        replay.End(7, 3);
+        Assert.Empty(replay.Report().Gaps);
+        Assert.Contains(replay.Report().Files, f => f.Operation == "Write" && f.Path == @"X:\Fiction\new");
     }
 }

@@ -3,8 +3,11 @@ namespace CORE.Plugins.Installations;
 // Shared ETW dispatch. Property access is lazy for unrelated events.
 internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Action<string> onGap)
 {
-    private readonly Dictionary<ulong, string> paths = new();
-    private readonly Dictionary<ulong, (ulong Object, string Path)> opens = new();
+    private readonly Dictionary<ulong, (string Path, ulong Sequence)> paths = new();
+    private readonly Dictionary<ulong, (ulong Object, string Path, ulong Sequence)> opens = new();
+    private readonly Dictionary<ulong, (ulong Key, ulong Sequence)> writes = new();
+    private readonly Dictionary<ulong, ulong> renames = new();
+    private ulong renameSequence;
     private readonly Dictionary<ulong, ulong> pendingObjects = new();
     private readonly HashSet<ulong> requests = new();
     private DateTimeOffset lastEventUtc;
@@ -17,6 +20,8 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         opens.Clear();
         pendingObjects.Clear();
         requests.Clear();
+        writes.Clear();
+        renames.Clear();
     }
 
     private void Gap(string reason)
@@ -31,6 +36,15 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         if (pendingObjects.Remove(obj, out var irp))
             opens.Remove(irp);
     }
+
+    private void ReleaseRenameHistoryIfIdle()
+    {
+        if (paths.Count == 0 && opens.Count == 0 && writes.Count == 0)
+            renames.Clear();
+    }
+
+    private bool PathChanged(ulong key, ulong sequence) =>
+        key != 0 && renames.TryGetValue(key, out var renamed) && renamed > sequence;
 
     internal void Decode(Native.Header h, DateTimeOffset traceStartedUtc, DateTimeOffset? cutoff,
         Func<string, ulong> number, Func<string, string> stringValue)
@@ -56,6 +70,11 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         {
             ulong irp = number("Irp");
             if (!requests.Remove(irp)) return;
+            if (writes.Remove(irp, out var write) && PathChanged(write.Key, write.Sequence))
+            {
+                Gap("File path changed during tracking");
+                return;
+            }
             int status = unchecked((int)number("Status"));
             ulong info = number("ExtraInformation");
             if (opens.Remove(irp, out var open))
@@ -64,15 +83,17 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
                 if (status == 0 && info is 0 or 1 or 2 or 3 or 4 or 5)
                 {
                     if (paths.Count >= 100000) { Gap("File object limit reached"); return; }
-                    paths[open.Object] = open.Path;
+                    paths[open.Object] = (open.Path, open.Sequence);
                 }
             }
             evidence.FileEnd(irp, time, status, info);
+            ReleaseRenameHistoryIfIdle();
             return;
         }
         if (h.Id == 14)
         {
             InvalidateObject(number("FileObject"));
+            ReleaseRenameHistoryIfIdle();
             return;
         }
         // A create starts a new lifetime even when its process is unrelated.
@@ -82,6 +103,7 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         {
             createObject = number("FileObject");
             InvalidateObject(createObject);
+            ReleaseRenameHistoryIfIdle();
         }
         // A reused IRP must not complete an earlier scoped request.
         if (h.Id is >= 12 and <= 23 or >= 25 and <= 34)
@@ -95,7 +117,24 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         {
             ulong obj = number("FileObject");
             if (paths.ContainsKey(obj) || pendingObjects.ContainsKey(obj))
+            {
                 Gap("File path changed during tracking");
+                return;
+            }
+            if (paths.Count != 0 || opens.Count != 0 || writes.Count != 0)
+            {
+                ulong key = number("FileKey");
+                if (key != 0)
+                {
+                    if (!renames.ContainsKey(key) && renames.Count >= 100000)
+                    {
+                        Gap("File rename limit reached");
+                        return;
+                    }
+                    if (renameSequence == ulong.MaxValue) { Gap("File rename sequence exhausted"); return; }
+                    renames[key] = ++renameSequence;
+                }
+            }
             return;
         }
         int processId = unchecked((int)h.ProcessId);
@@ -116,7 +155,7 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
                 return;
             }
             if (opens.Count >= 100000) { Gap("Pending operation limit reached"); return; }
-            opens[irp] = (obj, path);
+            opens[irp] = (obj, path, renameSequence);
             pendingObjects[obj] = irp;
             requests.Add(irp);
             bool directory = (number("CreateOptions") & 1) != 0;
@@ -128,8 +167,11 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
             ulong irp = number("Irp");
             if (irp == 0 || obj == 0) { Gap("Malformed file request"); return; }
             if (!paths.TryGetValue(obj, out var path)) { Gap("Write path unavailable"); return; }
+            ulong key = number("FileKey");
+            if (PathChanged(key, path.Sequence)) { Gap("File path changed during tracking"); return; }
             requests.Add(irp);
-            evidence.FileBegin(irp, processId, time, path, false);
+            writes[irp] = (key, path.Sequence);
+            evidence.FileBegin(irp, processId, time, path.Path, false);
         }
     }
 }

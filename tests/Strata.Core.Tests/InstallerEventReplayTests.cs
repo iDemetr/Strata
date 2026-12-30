@@ -50,7 +50,7 @@ public sealed class InstallerEventReplayTests
         internal void Write(int second, uint pid, ulong irp, ulong obj) =>
             Event(false, 16, second, pid, 7, new()
             {
-                ["Irp"] = irp, ["FileObject"] = obj, ["IssuingThreadId"] = 7
+                ["Irp"] = irp, ["FileObject"] = obj, ["FileKey"] = obj, ["IssuingThreadId"] = 7
             });
 
         internal void End(int second, ulong irp, ulong info, ulong status = 0) =>
