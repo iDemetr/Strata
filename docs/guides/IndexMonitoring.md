@@ -56,10 +56,13 @@ evidence. A source claim or shared name does not authorize actions or establish
 exclusive ownership. This offline view never verifies catalog executables,
 launches programs or opens indexed paths.
 
-AppX manifest and registry display versions are retained as source observations
-with their source and observation time. Cards keep these in `SourceVersions`
-separately from user-entered catalog versions. Conflicting source observations
-remain evidence for review and do not overwrite user choices.
+AppX manifest and registry display versions are retained as source observations.
+Current attached package records also contribute versions to `SourceVersions`,
+with their source, identity and observation time. These remain separate from
+user-entered catalog versions. When an AppX manifest disagrees with a current
+WindowsPackageManager name or known version, the card retains the conflict as
+evidence. The conflict prevents automatic grouping and leaves the inferred
+package version unset. User-confirmed catalog choices are preserved.
 
 ## Monitoring
 

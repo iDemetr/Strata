@@ -58,7 +58,7 @@ public static class IndexedCards
                 Path.GetDirectoryName(e.Path) is string directory && inspectedFolders.Contains(directory))
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
         var external = sources is { Count: > 0 }
-            ? UnconventionalEvidence.Evaluate(index, sources, includeRegistry, entries, false)
+            ? UnconventionalEvidence.Evaluate(index, sources, includeRegistry, entries, false, settings: settings)
             : new UnconventionalReport(index.Roots, index.Issues, [], [], []);
         // A current source can identify a directory even when no executable is indexed.
         // Keep that claim separate from launch evidence.
@@ -123,6 +123,48 @@ public static class IndexedCards
             && !string.IsNullOrWhiteSpace(p.InstallDirectory)
             && p.ObservedUtc == epoch && Current(p.InstallDirectory!) && entries[p.InstallDirectory!].IsDirectory)
             .ToLookup(p => p.InstallDirectory!, Paths);
+        var conflictingPackagePaths = new HashSet<string>(Paths);
+        CardVersionEvidence[] PackageVersions(string path) => packageClaims[path]
+            .Where(p => UnconventionalEvidence.VersionEvidence(p.Version) != null)
+            .Select(p => new CardVersionEvidence(p.Source, p.Identity, p.Version!, p.ObservedUtc)).Distinct().ToArray();
+        var manifestConflictCache = new Dictionary<string, CardEvidence[]>(Paths);
+        CardEvidence[] ManifestPackageConflicts(string path)
+        {
+            if (manifestConflictCache.TryGetValue(path, out var cached)) return cached;
+            var windowsPackages = packageClaims[path].Where(p => Paths.Equals(p.Source, "WindowsPackageManager")).ToArray();
+            var names = windowsPackages.ToLookup(p => p.Name, Paths);
+            var versionsByName = names.ToDictionary(g => g.Key, g => g
+                .Where(p => UnconventionalEvidence.VersionEvidence(p.Version) != null)
+                .ToLookup(p => p.Version!, StringComparer.Ordinal), Paths);
+            IEnumerable<IndexedPackageRecord> Contradictions(UnconventionalCandidate manifest)
+            {
+                foreach (var group in names)
+                    if (!Paths.Equals(group.Key, manifest.Name))
+                        foreach (var package in group) yield return package;
+                if (manifest.Version == null) yield break;
+                if (!versionsByName.TryGetValue(manifest.Name, out var versions)) yield break;
+                foreach (var group in versions)
+                    if (!StringComparer.Ordinal.Equals(manifest.Version, group.Key))
+                        foreach (var package in group) yield return package;
+            }
+            IEnumerable<CardEvidence> FindConflicts()
+            {
+                foreach (var manifest in claims[path].Where(c => c.CurrentSourceAndDirectory &&
+                             c.Kind == UnconventionalSourceKind.ApplicationManifest))
+                foreach (var package in Contradictions(manifest))
+                {
+                    var version = UnconventionalEvidence.VersionEvidence(package.Version);
+                    yield return new(manifest.SourcePath, manifest.ObservedUtc,
+                        $"Conflict: AppX identity {manifest.Name} / version: {manifest.Version ?? "unknown"} disagrees with " +
+                        $"{package.Source} {package.Name} / version: {version ?? "unknown"}");
+                }
+            }
+            var first = FindConflicts().Take(9).ToArray();
+            if (first.Length > 8)
+                first = [.. first.Take(8), new("Package", epoch, "Conflict: Additional AppX package conflicts omitted")];
+            manifestConflictCache[path] = first;
+            return first;
+        }
         IndexedCardInstance AttachPackages(IndexedCardInstance instance)
         {
             var matching = packageClaims[instance.Path].ToArray();
@@ -137,9 +179,14 @@ public static class IndexedCards
             bool conflict = sources.Length != 1 || identities.Length != 1 || names.Length != 1 || versions.Length != 1;
             if (conflict) evidence.Add(new("Package", epoch,
                 "Conflicting package identities, names, versions or sources: " + string.Join(", ", sources)));
+            var manifestConflicts = ManifestPackageConflicts(instance.Path).Distinct().ToArray();
+            evidence.AddRange(manifestConflicts);
+            if (conflict || manifestConflicts.Length != 0) conflictingPackagePaths.Add(instance.Path);
             foreach (var p in matching) attachedPackages.Add(p);
             return instance with { Evidence = [.. instance.Evidence, .. evidence],
-                Version = !conflict && !string.IsNullOrWhiteSpace(versions[0]) ? versions[0] : null };
+                SourceVersions = [.. instance.SourceVersions, .. PackageVersions(instance.Path)],
+                Version = !conflict && manifestConflicts.Length == 0 &&
+                    UnconventionalEvidence.VersionEvidence(versions[0]) != null ? versions[0] : null };
         }
         for (int i = 0; i < cards.Count; i++)
         {
@@ -155,7 +202,7 @@ public static class IndexedCards
         foreach (var group in external.Candidates.Where(c => c.State == UnconventionalState.Observed)
                      .GroupBy(c => c.Directory, Paths))
         {
-            if (group.Any(c => c.Conflicts.Length != 0)) continue;
+            if (conflictingPackagePaths.Contains(group.Key) || group.Any(c => c.Conflicts.Length != 0)) continue;
             var distinct = group.Select(c => (c.Kind, c.ProductId, c.Name)).Distinct().ToArray();
             if (distinct.Length != 1 || !byPath.TryGetValue(group.Key, out var card)) continue;
             var claim = distinct[0];
@@ -255,6 +302,7 @@ public static class IndexedCards
                         Paths.Equals(c.Directory, e.Path)).SelectMany(c => new[] { new CardEvidence(c.SourcePath, c.ObservedUtc,
                             $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim); version: {c.Version ?? "unknown"}") }
                         .Concat(c.Conflicts.Select(conflict => new CardEvidence(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict)))) : [])
+                    .Concat(verified ? ManifestPackageConflicts(e.Path) : [])
                     .Prepend(new("UserCatalog", default, "User-confirmed catalog copy", true)).Distinct().ToArray();
                 if (matchingPassports.Length > 0 && ps == null)
                     evidence = [.. evidence, new("Passport", default, "Conflicting passport identity records")];
@@ -264,7 +312,9 @@ public static class IndexedCards
                     evidence)
                 {
                     CatalogId = e.Id, PassportId = ps?.Id, Passport = ps, Version = e.UserVersion,
-                    SourceVersions = verified ? Versions(external.Candidates.Where(c => Paths.Equals(c.Directory, e.Path))) : []
+                    SourceVersions = verified
+                        ? [.. Versions(external.Candidates.Where(c => Paths.Equals(c.Directory, e.Path))), .. PackageVersions(e.Path)]
+                        : []
                 };
             }
             var grouped = catalog.Entries.Where(e => e.ProductId.HasValue).ToLookup(e => e.ProductId!.Value);
