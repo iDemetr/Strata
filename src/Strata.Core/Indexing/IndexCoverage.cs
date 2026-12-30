@@ -5,9 +5,19 @@ namespace CORE.Indexing;
 
 public sealed record CoverageCounts(long Files, long Directories, long KnownBytes, long UnknownSizeFiles,
     long ExeFiles, long PeMetadataFiles, long ShortcutFiles, long ShortcutTargets);
-public sealed record CoverageRole(string Role, CoverageCounts Fresh, CoverageCounts Stale);
+public sealed record MetadataCounts(long ExeCollected, long ExeMissing, long PeUnavailable, long PeEmpty,
+    long ExeChangedDuringRead, long ShortcutCollected, long ShortcutMissing, long ShortcutUnavailable,
+    long ShortcutUnsupported, long ShortcutTooLarge, long ShortcutChangedDuringRead, long ShortcutConflict);
+public sealed record MetadataCoverage(MetadataCounts Fresh, MetadataCounts Stale);
+public sealed record CoverageRole(string Role, CoverageCounts Fresh, CoverageCounts Stale)
+{
+    public MetadataCoverage? Metadata { get; init; }
+}
 public sealed record CoverageTotals(CoverageCounts Fresh, CoverageCounts Stale,
-    long EnumeratedDirectories, CoverageRole[] Roles);
+    long EnumeratedDirectories, CoverageRole[] Roles)
+{
+    public MetadataCoverage? Metadata { get; init; }
+}
 public sealed record CoverageRoot(string Root, string Scope, CoverageTotals Totals);
 public sealed record CoverageJournal(bool Configured, string[] Roots, TimeSpan? Retention, string Monitoring);
 public sealed record IndexCoverageReport(string? RequestedPath, string Scope, bool AllVolumes,
@@ -21,23 +31,71 @@ public sealed record IndexCoverageReport(string? RequestedPath, string Scope, bo
 
 public static partial class PathIndex
 {
+    // Missing means no saved observation. It cannot establish whether enrichment
+    // was requested, since a changed file can lose its previous observation.
+    private enum MetadataOutcome
+    {
+        ExeCollected, ExeMissing, PeUnavailable, PeEmpty, ExeChangedDuringRead,
+        ShortcutCollected, ShortcutMissing, ShortcutUnavailable, ShortcutUnsupported,
+        ShortcutTooLarge, ShortcutChangedDuringRead, ShortcutConflict
+    }
+
+    private static MetadataOutcome? MetadataOutcomeFor(IndexEntry entry, ReadOnlySpan<char> extension)
+    {
+        if (entry.IsDirectory) return null;
+        var metadata = entry.Metadata;
+        if (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            return metadata == null ? MetadataOutcome.ExeMissing : metadata.Pe != null ? MetadataOutcome.ExeCollected : metadata.Issue switch
+            {
+                "PeUnavailable" => MetadataOutcome.PeUnavailable, "PeEmpty" => MetadataOutcome.PeEmpty,
+                "ChangedDuringRead" => MetadataOutcome.ExeChangedDuringRead,
+                _ => throw new InvalidDataException("Invalid executable metadata.")
+            };
+        if (extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase))
+            return metadata == null ? MetadataOutcome.ShortcutMissing : metadata.ShortcutTarget != null ? MetadataOutcome.ShortcutCollected : metadata.Issue switch
+            {
+                "ShortcutUnavailable" => MetadataOutcome.ShortcutUnavailable,
+                "ShortcutUnsupported" => MetadataOutcome.ShortcutUnsupported,
+                "ShortcutTooLarge" => MetadataOutcome.ShortcutTooLarge,
+                "ChangedDuringRead" => MetadataOutcome.ShortcutChangedDuringRead,
+                "ShortcutConflict" => MetadataOutcome.ShortcutConflict,
+                _ => throw new InvalidDataException("Invalid shortcut metadata.")
+            };
+        return null;
+    }
+
+    private sealed class MetadataCounter
+    {
+        private readonly long[] counts = new long[Enum.GetValues<MetadataOutcome>().Length];
+        public void Add(MetadataOutcome? outcome)
+        {
+            if (outcome is { } value) checked { counts[(int)value]++; }
+        }
+        private long Count(MetadataOutcome outcome) => counts[(int)outcome];
+        public MetadataCounts Snapshot() => new(Count(MetadataOutcome.ExeCollected), Count(MetadataOutcome.ExeMissing),
+            Count(MetadataOutcome.PeUnavailable), Count(MetadataOutcome.PeEmpty), Count(MetadataOutcome.ExeChangedDuringRead),
+            Count(MetadataOutcome.ShortcutCollected), Count(MetadataOutcome.ShortcutMissing),
+            Count(MetadataOutcome.ShortcutUnavailable), Count(MetadataOutcome.ShortcutUnsupported),
+            Count(MetadataOutcome.ShortcutTooLarge), Count(MetadataOutcome.ShortcutChangedDuringRead),
+            Count(MetadataOutcome.ShortcutConflict));
+    }
+
     private sealed class CoverageCounter
     {
         private long files, directories, bytes, unknown, exe, pe, shortcuts, targets;
-        public void Add(IndexEntry entry)
+        public void Add(IndexEntry entry, ReadOnlySpan<char> extension)
         {
             checked
             {
                 if (entry.IsDirectory) { directories++; return; }
                 files++;
                 if (entry.SizeBytes is { } size) bytes += size; else unknown++;
-                var extension = Path.GetExtension(entry.Path);
-                if (Paths.Equals(extension, ".exe"))
+                if (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
                 {
                     exe++;
                     if (entry.Metadata?.Pe != null) pe++;
                 }
-                if (Paths.Equals(extension, ".lnk"))
+                if (extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase))
                 {
                     shortcuts++;
                     if (entry.Metadata?.ShortcutTarget != null) targets++;
@@ -50,21 +108,26 @@ public static partial class PathIndex
     private sealed class CoverageAccumulator
     {
         private readonly CoverageCounter fresh = new(), stale = new();
-        private readonly Dictionary<string, (CoverageCounter Fresh, CoverageCounter Stale)> roles = new(Paths);
+        private readonly MetadataCounter freshMetadata = new(), staleMetadata = new();
+        private readonly Dictionary<string, (CoverageCounter Fresh, CoverageCounter Stale,
+            MetadataCounter FreshMetadata, MetadataCounter StaleMetadata)> roles = new(Paths);
         public long Enumerated;
-        public void Add(IndexEntry entry, bool enumerated, string? role)
+        public void Add(IndexEntry entry, bool enumerated, string? role, ReadOnlySpan<char> extension, MetadataOutcome? outcome)
         {
-            (entry.Stale ? stale : fresh).Add(entry);
+            (entry.Stale ? stale : fresh).Add(entry, extension);
+            (entry.Stale ? staleMetadata : freshMetadata).Add(outcome);
             if (enumerated) checked { Enumerated++; }
             if (!entry.IsDirectory)
             {
-                if (!roles.TryGetValue(role!, out var pair)) roles.Add(role!, pair = (new(), new()));
-                (entry.Stale ? pair.Stale : pair.Fresh).Add(entry);
+                if (!roles.TryGetValue(role!, out var pair)) roles.Add(role!, pair = (new(), new(), new(), new()));
+                (entry.Stale ? pair.Stale : pair.Fresh).Add(entry, extension);
+                (entry.Stale ? pair.StaleMetadata : pair.FreshMetadata).Add(outcome);
             }
         }
         public CoverageTotals Snapshot() => new(fresh.Snapshot(), stale.Snapshot(), Enumerated,
             roles.OrderBy(p => p.Key, Paths).Select(p => new CoverageRole(p.Key, p.Value.Fresh.Snapshot(),
-                p.Value.Stale.Snapshot())).ToArray());
+                p.Value.Stale.Snapshot()) { Metadata = new(p.Value.FreshMetadata.Snapshot(), p.Value.StaleMetadata.Snapshot()) }).ToArray())
+        { Metadata = new(freshMetadata.Snapshot(), staleMetadata.Snapshot()) };
     }
 
     /// <summary>Report saved observations only. Paths in the index are never opened.</summary>
@@ -158,8 +221,10 @@ public static partial class PathIndex
             // A directory observed in its parent is not necessarily readable itself.
             var enumerated = entry.IsDirectory && !entry.Stale && !failed.Contains(entry.Path);
             var role = entry.IsDirectory ? null : StorageRoles.Classify(entry.Path);
-            total.Add(entry, enumerated, role);
-            accumulators[owner].Add(entry, enumerated, role);
+            var extension = Path.GetExtension(entry.Path.AsSpan());
+            var outcome = MetadataOutcomeFor(entry, extension);
+            total.Add(entry, enumerated, role, extension, outcome);
+            accumulators[owner].Add(entry, enumerated, role, extension, outcome);
         }
         foreach (var root in intersecting)
             if ((scope == null || Within(root, scope)) && !seenRoots.Contains(root)) gaps.Add(root);

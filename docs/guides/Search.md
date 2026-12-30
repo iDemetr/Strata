@@ -71,6 +71,14 @@ them. A selected root does not imply every descendant was read. Check path gaps
 and issues before interpreting a zero count. Volume selection describes the
 enumerated volumes at refresh time, not guaranteed access to all disk contents.
 
+The `Metadata` section breaks down EXE and LNK observations separately for fresh
+and stale entries, in totals, roots and roles. Collected means a saved PE record
+or shortcut target exists. Missing means no saved observation exists. It cannot
+establish whether enrichment was requested, since changes can invalidate prior
+evidence. The remaining counts distinguish unavailable or empty PE resources,
+unavailable, unsupported or oversized shortcuts, changes during reading and
+conflicting shortcut targets. A conflict is not a collected target.
+
 `index role` explains a path-based hint without reading the file or requiring
 an index. For example, `Saves\slot.sav` suggests `Save`, while `Cache\notes.json`
 remains `Unknown` without settings context. `Settings\options.json` suggests
