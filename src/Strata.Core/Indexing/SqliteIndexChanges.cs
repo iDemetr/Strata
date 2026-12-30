@@ -69,7 +69,7 @@ public static partial class PathIndex
         {
             using var connection = OpenIndexDatabase(path, true);
             using var transaction = connection.BeginTransaction();
-            CheckDatabaseSchema(connection, transaction);
+            var hasInventory = CheckDatabaseSchema(connection, transaction);
             var (header, revision) = ReadHeader(connection, transaction);
             if (expectedRevision != null && expectedRevision != revision)
                 throw new IOException("Index changed during the update.");
@@ -143,6 +143,7 @@ public static partial class PathIndex
                 command.ExecuteNonQuery();
             }
             var nextRevision = Guid.NewGuid().ToString("N");
+            ClearInventory(connection, transaction, hasInventory);
             command.Parameters.Clear();
             command.CommandText = "UPDATE Header SET Revision=$revision, Document=$document WHERE Id=1 AND Revision=$previous";
             command.Parameters.AddWithValue("$revision", nextRevision);

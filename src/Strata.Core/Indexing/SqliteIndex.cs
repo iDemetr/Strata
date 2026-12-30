@@ -9,6 +9,8 @@ public static partial class PathIndex
     private const int SqliteApplicationId = 0x53545241;
     private const string HeaderSchema = "CREATE TABLE Header (Id INTEGER PRIMARY KEY CHECK (Id = 1), Revision TEXT NOT NULL, Document TEXT NOT NULL)";
     private const string EntriesSchema = "CREATE TABLE Entries (Path TEXT COLLATE STRATA_PATH PRIMARY KEY NOT NULL, IsDirectory INTEGER NOT NULL, LastWrite TEXT, LastSeen TEXT NOT NULL, Stale INTEGER NOT NULL, SizeBytes INTEGER, Metadata TEXT) WITHOUT ROWID";
+    private const string InventorySchema = "CREATE TABLE Inventory (Id INTEGER PRIMARY KEY CHECK (Id = 1), Revision TEXT NOT NULL, Payload BLOB NOT NULL)";
+    private const int InventoryLimit = 16 * 1024 * 1024;
     private const string EntryColumns = "Path, IsDirectory, LastWrite, LastSeen, Stale, SizeBytes, Metadata";
 
     // SQLite's built-in NOCASE and LIKE do not implement OrdinalIgnoreCase.
@@ -59,7 +61,7 @@ public static partial class PathIndex
         }
     }
 
-    private static void CheckDatabaseSchema(SqliteConnection connection, SqliteTransaction? transaction = null)
+    private static bool CheckDatabaseSchema(SqliteConnection connection, SqliteTransaction? transaction = null)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
@@ -68,7 +70,8 @@ public static partial class PathIndex
             throw new InvalidDataException("Not a Strata index database.");
         command.CommandText = "SELECT type, name, sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY name";
         using var reader = command.ExecuteReader();
-        var expected = new[] { ("table", "Entries", EntriesSchema), ("table", "Header", HeaderSchema) };
+        var expected = new[] { ("table", "Entries", EntriesSchema), ("table", "Header", HeaderSchema),
+            ("table", "Inventory", InventorySchema) };
         var i = 0;
         while (reader.Read())
         {
@@ -77,7 +80,8 @@ public static partial class PathIndex
                 throw new InvalidDataException("Unexpected index database schema.");
             i++;
         }
-        if (i != expected.Length) throw new InvalidDataException("Incomplete index database schema.");
+        if (i is not (2 or 3)) throw new InvalidDataException("Incomplete index database schema.");
+        return i == 3;
     }
 
     private static (PathIndexDocument Document, string Revision) ReadHeader(
@@ -118,14 +122,57 @@ public static partial class PathIndex
 
     internal static PathIndexDocument ReadDatabase(string path, out string revision, bool evidenceOnly = false,
         IndexBuildProgress? progress = null)
+        => ReadDatabaseCore(path, out revision, out _, false, false, evidenceOnly, progress);
+
+    internal static (PathIndexDocument Index, string Revision, byte[]? Payload) LoadInventorySnapshot(
+        string path, bool includeStored)
+    {
+        var index = ReadDatabaseCore(path, out var revision, out var payload, true, includeStored, false, null);
+        return (index with { Journal = Pruned(index.Journal, DateTimeOffset.UtcNow) }, revision, payload);
+    }
+
+    private static byte[]? ReadInventory(SqliteConnection connection, SqliteTransaction transaction, string revision)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Check the SQLite type and byte length before materializing any blob.
+        command.CommandText = "SELECT Id, Revision, typeof(Payload), length(Payload) FROM Inventory";
+        using (var reader = command.ExecuteReader())
+        {
+            if (!reader.Read()) return null;
+            if (reader.GetInt64(0) != 1 || reader.GetString(1) != revision ||
+                reader.GetString(2) != "blob" || reader.GetInt64(3) is <= 0 or > InventoryLimit ||
+                reader.Read())
+                throw new InvalidDataException("Invalid stored inventory or revision.");
+        }
+        command.CommandText = "SELECT Payload FROM Inventory WHERE Id=1";
+        return command.ExecuteScalar() as byte[] ?? throw new InvalidDataException("Missing stored inventory.");
+    }
+
+    // All writes that advance the header revision must invalidate the previous observation.
+    private static void ClearInventory(SqliteConnection connection, SqliteTransaction transaction, bool hasInventory)
+    {
+        if (!hasInventory) return;
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM Inventory";
+        command.ExecuteNonQuery();
+    }
+
+    private static PathIndexDocument ReadDatabaseCore(string path, out string revision, out byte[]? payload,
+        bool inventorySnapshot, bool includeStored, bool evidenceOnly, IndexBuildProgress? progress)
     {
         try
         {
             progress?.Check();
             using var connection = OpenIndexDatabase(Full(path), false);
             using var transaction = connection.BeginTransaction(deferred: true);
-            CheckDatabaseSchema(connection, transaction);
+            var hasInventory = CheckDatabaseSchema(connection, transaction);
             var header = ReadHeader(connection, transaction);
+            payload = inventorySnapshot && includeStored && hasInventory
+                ? ReadInventory(connection, transaction, header.Revision) : null;
+            if (inventorySnapshot && includeStored && payload == null)
+                throw new InvalidDataException("No saved inventory observations.");
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             var filter = evidenceOnly
@@ -211,10 +258,15 @@ public static partial class PathIndex
     }
 
     internal static void WriteDatabase(string path, PathIndexDocument index, string? expectedRevision,
-        PathIndexDocument? previous = null, IndexBuildProgress? progress = null)
+        PathIndexDocument? previous = null, IndexBuildProgress? progress = null, string? revision = null,
+        byte[]? inventory = null)
     {
         progress?.Check();
         Validate(index);
+        if (inventory != null && (inventory.Length == 0 || inventory.Length > InventoryLimit || revision == null) ||
+            revision != null && !Guid.TryParseExact(revision, "N", out _))
+            throw new InvalidDataException("Invalid inventory payload or revision.");
+        revision ??= Guid.NewGuid().ToString("N");
         path = Full(path);
         if (index.Entries.Any(e => Excluded(e.Path, path)))
             throw new InvalidDataException("An index cannot contain its own database files.");
@@ -234,16 +286,28 @@ public static partial class PathIndex
             using var transaction = connection.BeginTransaction();
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
+            bool hasInventory;
             if (expectedRevision == null)
             {
                 command.CommandText = $"PRAGMA application_id={SqliteApplicationId}; {HeaderSchema}; {EntriesSchema};";
                 command.ExecuteNonQuery();
+                hasInventory = false;
             }
             else
             {
-                CheckDatabaseSchema(connection, transaction);
+                hasInventory = CheckDatabaseSchema(connection, transaction);
                 if (ReadHeader(connection, transaction).Revision != expectedRevision)
                     throw new IOException("Index changed during the update.");
+            }
+            if (hasInventory)
+            {
+                command.CommandText = "DELETE FROM Inventory";
+                command.ExecuteNonQuery();
+            }
+            else if (inventory != null)
+            {
+                command.CommandText = InventorySchema;
+                command.ExecuteNonQuery();
             }
 
             var remaining = new Dictionary<string, IndexEntry?>(Paths);
@@ -308,9 +372,17 @@ public static partial class PathIndex
             }
             command.Parameters.Clear();
             command.CommandText = "INSERT OR REPLACE INTO Header (Id, Revision, Document) VALUES (1, $revision, $document)";
-            command.Parameters.AddWithValue("$revision", Guid.NewGuid().ToString("N"));
+            command.Parameters.AddWithValue("$revision", revision);
             command.Parameters.AddWithValue("$document", JsonSerializer.Serialize(index with { Entries = [] }, Json));
             command.ExecuteNonQuery();
+            if (inventory != null)
+            {
+                command.Parameters.Clear();
+                command.CommandText = "INSERT INTO Inventory (Id, Revision, Payload) VALUES (1, $revision, $payload)";
+                command.Parameters.AddWithValue("$revision", revision);
+                command.Parameters.AddWithValue("$payload", inventory);
+                command.ExecuteNonQuery();
+            }
             progress?.Check();
             transaction.Commit();
             reserved = false;

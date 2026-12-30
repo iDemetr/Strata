@@ -92,7 +92,7 @@ public static partial class PathIndex
         return reader.Read() ? ReadEntry(reader) : null;
     }
 
-    // Only the header changes here. The revision check prevents overwriting another writer.
+    // Advancing the checkpoint also invalidates the stored inventory.
     internal static void MonitorCheckpoint(string path, MonitorGap[] gaps, DateTimeOffset checkpoint, string scope)
     {
         path = Full(path);
@@ -101,11 +101,12 @@ public static partial class PathIndex
             FileShare.None, 1, FileOptions.DeleteOnClose);
         using var connection = OpenIndexDatabase(path, true);
         using var transaction = connection.BeginTransaction();
-        CheckDatabaseSchema(connection, transaction);
+        var hasInventory = CheckDatabaseSchema(connection, transaction);
         var (header, revision) = ReadHeader(connection, transaction);
         CheckMonitorScope(header, scope);
         var updated = header with { MonitorGaps = gaps, MonitorCheckpointUtc = checkpoint };
         Validate(updated);
+        ClearInventory(connection, transaction, hasInventory);
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "UPDATE Header SET Revision=$next, Document=$document WHERE Id=1 AND Revision=$old";

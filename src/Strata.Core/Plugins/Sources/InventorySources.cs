@@ -13,7 +13,7 @@ namespace CORE.Plugins.Sources;
 public sealed record InventoryIssue(string Source, string Reason);
 /// <summary>Portable, normalized observations. Manifest bodies and credentials are never stored.</summary>
 public sealed record InventoryObservation(DateTimeOffset IndexUtc, UnconventionalSource[] Sources,
-    IndexedPackageRecord[] Packages, InventoryIssue[] Issues);
+    IndexedPackageRecord[] Packages, InventoryIssue[] Issues, string? IndexRevision = null);
 
 public interface IInventoryNativeSource
 {
@@ -39,16 +39,16 @@ public static class InventorySources
     /// Null roots selects all verified volumes. Registry and packages require separate opt-ins.</summary>
     public static (PathIndexDocument Index, InventoryObservation Observation) Refresh(string database,
         IEnumerable<string>? roots, bool registry = false, bool packages = false,
-        Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default)
+        Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default, bool saveObservations = false)
     {
-        var result = RefreshVerified(database, roots, registry, packages, null, report: report, cancellationToken: cancellationToken);
+        var result = RefreshVerified(database, roots, registry, packages, null, report: report, cancellationToken: cancellationToken, saveObservations: saveObservations);
         return (result.Index, result.Observation);
     }
 
     internal static (PathIndexDocument Index, InventoryObservation Observation, IndexedIdentityProof[] Proofs)
         RefreshVerified(string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog? catalog,
             Func<IVolumeTopologySource>? topology = null, Func<string, string, bool>? matches = null,
-            Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default)
+            Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default, bool saveObservations = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         InventoryObservation? observation = null;
@@ -66,12 +66,13 @@ public static class InventorySources
                 .OrderByDescending(x => x.Mount.Length).FirstOrDefault();
             return mount.Volume != null && (matches ?? WindowsVolumeTopologySource.Matches)(mount.Mount, mount.Volume.Identity);
         }
-        var index = PathIndex.RefreshInventory(database, roots, (fresh, verified) =>
+        var index = PathIndex.RefreshInventory(database, roots, (fresh, verified, revision) =>
         {
             observation = Collect(fresh, e => PathIndex.ReadFreshManifest(e, verified,
-                UnconventionalEvidence.MaxContentChars), new WindowsInventoryNativeSource(), registry, packages, cancellationToken);
+                UnconventionalEvidence.MaxContentChars), new WindowsInventoryNativeSource(), registry, packages, cancellationToken) with { IndexRevision = revision };
             if (catalog != null)
                 proofs = PathIndex.VerifyCatalog(fresh, catalog, p => verified(p) && SameVolume(p), cancellationToken);
+            return saveObservations ? InventorySnapshot.Encode(observation) : null;
         }, report, cancellationToken);
         return (index, observation!, proofs);
     }

@@ -9,41 +9,11 @@ using CORE.Plugins.Sources;
 
 internal static class InventoryCommands
 {
-    internal const string Help = "index inventory <db> (--root <program-dir> ... | --all-volumes) [--registry] [--packages] [--catalog <file>] [--history <file>] [--verify-catalog] [--observations <new-json>] [--summary] [--progress] | index inventory-report <db> <observations> [--catalog <file>] [--history <file>] [--registry] [--summary]";
-    private const int MaxBytes = 16 * 1024 * 1024;
+    internal const string Help = "index inventory <db> (--root <program-dir> ... | --all-volumes) [--registry] [--packages] [--catalog <file>] [--history <file>] [--verify-catalog] [--save-observations] [--observations <new-json>] [--summary] [--progress] | index inventory-report <db> [observations-json] [--catalog <file>] [--history <file>] [--registry] [--summary]";
     private static readonly JsonSerializerOptions Json = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true,
-        WriteIndented = true, MaxDepth = 32, AllowDuplicateProperties = false,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true
     };
-
-    private static InventoryObservation Validate(InventoryObservation? o)
-    {
-        if (o == null || o.IndexUtc == default || o.Sources == null || o.Packages == null || o.Issues == null ||
-            o.Sources.Length > UnconventionalEvidence.MaxSources || o.Packages.Length > UnconventionalEvidence.MaxSources ||
-            o.Issues.Length > 32768 || o.Sources.Any(s => s == null || !Enum.IsDefined(s.Kind) ||
-                string.IsNullOrWhiteSpace(s.SourcePath) || s.SourcePath.Length > 32768 || s.Content == null ||
-                s.Content.Length > UnconventionalEvidence.MaxContentChars || s.ObservedUtc != o.IndexUtc) ||
-            o.Packages.Any(p => p == null || string.IsNullOrWhiteSpace(p.Identity) || string.IsNullOrWhiteSpace(p.Name) ||
-                string.IsNullOrWhiteSpace(p.Source) || p.ObservedUtc != o.IndexUtc || p.Evidence == null ||
-                p.Evidence.Any(string.IsNullOrWhiteSpace)) ||
-            o.Issues.Any(i => i == null || string.IsNullOrWhiteSpace(i.Source) || string.IsNullOrWhiteSpace(i.Reason)))
-            throw new InvalidDataException("Invalid inventory observations.");
-        return o;
-    }
-
-    private static InventoryObservation Read(string path)
-    {
-        using var input = File.OpenRead(path);
-        if (input.Length > MaxBytes) throw new InvalidDataException("Observation file exceeds the limit.");
-        var bytes = new byte[(int)input.Length];
-        input.ReadExactly(bytes);
-        if (input.ReadByte() != -1) throw new InvalidDataException("Observation file changed.");
-        try { return Validate(JsonSerializer.Deserialize<InventoryObservation>(bytes, Json)); }
-        catch (JsonException ex) { throw new InvalidDataException("Invalid inventory JSON.", ex); }
-    }
-
     internal static bool Run(string[] args, ModuleRegistry modules, TextWriter? outputWriter = null,
         CancellationToken cancellationToken = default)
     {
@@ -67,12 +37,14 @@ internal static class InventoryCommands
     {
         if (args.Length < 2 || args[0] != "index" || args[1] is not ("inventory" or "inventory-report")) return false;
         bool replay = args[1] == "inventory-report";
-        if (args.Length < (replay ? 4 : 3)) throw new ArgumentException(Help);
+        if (args.Length < 3) throw new ArgumentException(Help);
         var roots = new List<string>();
-        bool all = false, registry = false, packages = false, summary = false, verify = false, progress = false;
-        string? output = null, catalogPath = null, history = null;
+        bool all = false, registry = false, packages = false, summary = false, verify = false, progress = false, save = false;
+        string? output = null, catalogPath = null, history = null, input = null;
+        int firstOption = 3;
+        if (replay && args.Length > 3 && !args[3].StartsWith("--", StringComparison.Ordinal)) { input = args[3]; firstOption++; }
         var seen = new HashSet<string>();
-        for (int i = replay ? 4 : 3; i < args.Length; i++)
+        for (int i = firstOption; i < args.Length; i++)
         {
             var option = args[i];
             if (option != "--root" && !seen.Add(option)) throw new ArgumentException(Help);
@@ -80,6 +52,7 @@ internal static class InventoryCommands
             {
                 case "--registry": registry = true; break;
                 case "--summary": summary = true; break;
+                case "--save-observations" when !replay: save = true; break;
                 case "--packages" when !replay: packages = true; break;
                 case "--progress" when !replay: progress = true; break;
                 case "--all-volumes" when !replay: all = true; break;
@@ -106,25 +79,20 @@ internal static class InventoryCommands
         IndexedIdentityProof[] proofs = [];
         if (replay)
         {
-            observation = Read(args[3]);
-            index = PathIndex.Load(args[2]);
-            if (observation.IndexUtc != index.RefreshedUtc)
-                throw new InvalidDataException("Observations do not match this index refresh.");
+            (index, observation) = InventorySnapshot.Read(args[2], input);
         }
         else
         {
             Action<PathIndexProgress>? reportProgress = progress ? p => Console.Error.WriteLine(
                 $"Index {p.Phase} | directories={p.Directories} files={p.Files} issues={p.Issues} loaded={p.LoadedEntries} saved={p.SavedEntries} elapsed={p.Elapsed:c}") : null;
             if (verify)
-                (index, observation, proofs) = modules.RefreshVerifiedInventory(args[2], all ? null : roots, registry, packages, catalog!, reportProgress, cancellationToken);
+                (index, observation, proofs) = modules.RefreshVerifiedInventory(args[2], all ? null : roots, registry, packages, catalog!, reportProgress, cancellationToken, save);
             else
-                (index, observation) = modules.RefreshInventory(args[2], all ? null : roots, registry, packages, reportProgress, cancellationToken);
+                (index, observation) = modules.RefreshInventory(args[2], all ? null : roots, registry, packages, reportProgress, cancellationToken, save);
             if (output != null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Validate(observation);
-                var bytes = JsonSerializer.SerializeToUtf8Bytes(observation, Json);
-                if (bytes.Length > MaxBytes) throw new InvalidDataException("Observation output exceeds the limit.");
+                var bytes = InventorySnapshot.Encode(observation);
                 output = PathIndex.ValidateObservationDestination(args[2], output);
                 using var file = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 file.Write(bytes);

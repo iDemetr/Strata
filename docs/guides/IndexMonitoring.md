@@ -15,9 +15,10 @@ Do not run monitoring or native inventory checks on the owner's real PC.
 ## Inventory
 
 ```powershell
-dotnet run --project src/Strata.Cli -- index inventory "index.sqlite" --root "D:\ExampleApps" --observations "observations.json" --summary
-dotnet run --project src/Strata.Cli -- index inventory "index.sqlite" --all-volumes --registry --packages --summary
+dotnet run --project src/Strata.Cli -- index inventory "index.sqlite" --root "D:\ExampleApps" --save-observations --observations "observations.json" --summary
+dotnet run --project src/Strata.Cli -- index inventory-report "index.sqlite" --summary
 dotnet run --project src/Strata.Cli -- index inventory-report "index.sqlite" "observations.json" --summary
+dotnet run --project src/Strata.Cli -- index inventory "all-volumes.sqlite" --all-volumes --registry --packages --summary
 ```
 
 Select one or more `--root` values or `--all-volumes`. The latter enumerates
@@ -29,17 +30,31 @@ exit status before using its output.
 an index. Inventory accepts `--catalog <file>` and `--history <file>` to
 include saved choices. With a catalog, `--verify-catalog` explicitly requests
 executable identity verification during refresh. Replay accepts `--catalog`,
-`--history` and `--registry` and never verifies catalog executables.
+`--history` and `--registry` and never verifies catalog executables. Verified
+catalog identities require fresh verification during each refresh.
 Inventory collects bounded, normalized evidence from fresh indexed Steam and
 application manifests. `--registry` additionally requests read-only uninstall
 registration observations and `--packages` requests current-user Windows package
 registrations. Neither is required for basic indexing. Failures and limits appear
 as issues. A successful command does not establish full coverage.
 
-`--observations` creates a new file and refuses to overwrite an existing one.
-It contains private paths and evidence. The report command uses saved observations
-with the matching index refresh time and does not reopen recorded paths.
-Do not publish the index or observations.
+`--save-observations` explicitly stores normalized private inventory records in
+the SQLite index. It does not store identity proofs. Without this option,
+inventory does not persist the records in SQLite. `--observations <new-json>`
+independently exports them to a new file and refuses to overwrite an existing one.
+The JSON limit is 16 MiB. Export occurs after the SQLite commit, so an export
+failure cannot undo the database write. Check the command status before replay.
+Without a JSON argument, `inventory-report` reads the saved SQLite records.
+Use `--registry` on the report to include saved registry evidence when applicable.
+Replay does not reopen recorded paths.
+
+Observations belong to one index revision. Any subsequent index write, including
+a monitoring checkpoint, invalidates the saved observations and exported JSON.
+Collect inventory again and re-export if a new JSON file is needed. Older JSON
+without a revision must be replaced with a fresh export. New versions can read
+legacy SQLite indexes. Older binaries can read them until `--save-observations`
+adds the SQLite extension, which they do not recognize. Keep indexes and
+observations private.
 
 ## Cards
 

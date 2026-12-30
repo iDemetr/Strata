@@ -119,7 +119,8 @@ public static partial class PathIndex
     public static void Save(string path, PathIndexDocument index) => SaveCore(path, index, null, false);
 
     private static PathIndexDocument SaveCore(string path, PathIndexDocument index, string? expected,
-        bool checkExpected, PathIndexDocument? previous = null, IndexBuildProgress? progress = null)
+        bool checkExpected, PathIndexDocument? previous = null, IndexBuildProgress? progress = null,
+        string? revision = null, byte[]? inventory = null)
     {
         progress?.Check();
         Validate(index);
@@ -134,7 +135,7 @@ public static partial class PathIndex
         if (!checkExpected && File.Exists(path))
             previous = OpenForUpdate(path, out expected);
         if (expected != null)
-            WriteDatabase(path, index, expected, previous, progress);
+            WriteDatabase(path, index, expected, previous, progress, revision, inventory);
         else
         {
             if (File.Exists(path)) throw new IOException("Destination already exists.");
@@ -142,7 +143,7 @@ public static partial class PathIndex
                 throw new InvalidDataException("An index cannot contain its own output files.");
             CheckSidecars(path);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            WriteDatabase(temp, index, null, progress: progress);
+            WriteDatabase(temp, index, null, progress: progress, revision: revision, inventory: inventory);
             var published = false;
             try
             {
@@ -182,12 +183,12 @@ public static partial class PathIndex
         CancellationToken cancellationToken)
         => RefreshCore(indexPath, null, new WindowsVolumeTopologySource(), false, progress: new(report, cancellationToken));
     internal static PathIndexDocument RefreshInventory(string indexPath, IEnumerable<string>? roots,
-        Action<PathIndexDocument, Func<string, bool>> collect, Action<PathIndexProgress>? report = null,
+        Func<PathIndexDocument, Func<string, bool>, string, byte[]?> collect, Action<PathIndexProgress>? report = null,
         CancellationToken cancellationToken = default)
         => RefreshCore(indexPath, roots, roots == null ? new WindowsVolumeTopologySource() : null, true, collect,
             new(report, cancellationToken));
     private static PathIndexDocument RefreshCore(string indexPath, IEnumerable<string>? roots, IVolumeTopologySource? volumes,
-        bool metadata, Action<PathIndexDocument, Func<string, bool>>? collect = null, IndexBuildProgress? progress = null)
+        bool metadata, Func<PathIndexDocument, Func<string, bool>, string, byte[]?>? collect = null, IndexBuildProgress? progress = null)
     {
         progress ??= new(null, default);
         progress.Check();
@@ -219,10 +220,11 @@ public static partial class PathIndex
             ObserveMetadata(index, Verified, progress);
         }
         progress.Check();
-        collect?.Invoke(index, Verified);
+        var revision = collect == null ? null : Guid.NewGuid().ToString("N");
+        var inventory = collect?.Invoke(index, Verified, revision!);
         progress.Check();
         progress.Phase("saving");
-        var saved = SaveCore(indexPath, index, expected, true, previous, progress);
+        var saved = SaveCore(indexPath, index, expected, true, previous, progress, revision, inventory);
         progress.SavedEntries = saved.Entries.Length;
         progress.Phase("finished");
         return saved;
