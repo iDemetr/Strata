@@ -108,8 +108,7 @@ public static partial class CollectionHistory
             e.DetectedName, "Application", [e.Path], [])
             {
                 PhysicalPath = e.Path,
-                MainExecutable = Path.Combine(e.Path, e.Executable),
-                ObservedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(e.Path, e.Executable)).FileVersion
+                MainExecutable = Path.Combine(e.Path, e.Executable)
             })];
         foreach (var entry in manual)
             unresolvedPaths.Remove(entry.Path);
@@ -120,10 +119,9 @@ public static partial class CollectionHistory
         }).Where(i => i.Paths.Length > 0).ToArray();
         var tentative = AssignIdentities(previousKnown.Where(i => i.CatalogId == null).ToArray(),
             observations, changes, unresolvedPaths);
+        var catalogById = catalog.ToDictionary(e => e.Id.ToString("N"), Paths);
         var installations = BindCatalog(tentative, catalog, previousKnown, changes).Select(i =>
-            i.CatalogId != null && i.MainExecutable != null
-                ? i with { ObservedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(i.MainExecutable).FileVersion }
-                : i).ToArray();
+            i.CatalogId != null ? CaptureCatalogExecutable(i, catalogById[i.CatalogId]) : i).ToArray();
         var confirmedIds = installations.Select(i => i.CatalogId).OfType<string>().ToHashSet(Paths);
         unresolved = unresolved.Where(i => !confirmedIds.Contains(i.Id)).ToArray();
         var current = installations.SelectMany(i => i.Paths).Distinct(Paths).Order(Paths).ToArray();
@@ -155,6 +153,25 @@ public static partial class CollectionHistory
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);
         return Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+    }
+
+    private static InstallationObservation CaptureCatalogExecutable(InstallationObservation observation, CatalogEntry entry)
+    {
+        // The catalog entry was hash-checked in this transaction. Record only its
+        // selected executable here, even when discovery found a different candidate.
+        var path = Path.Combine(entry.Path, entry.Executable);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+        if (!Paths.Equals(hash, entry.Sha256))
+            throw new IOException("The selected catalog executable changed during observation.");
+        var file = new FileInfo(path);
+        var evidence = new ExecutableEvidence(file.Name, stream.Length, file.LastWriteTimeUtc.Ticks);
+        return observation with
+        {
+            MainExecutable = path,
+            Executables = [evidence],
+            ObservedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion
+        };
     }
 
     private static (InstallationObservation[] Products, HashSet<string> Unresolved) Observe(string[] roots)
