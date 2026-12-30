@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using CORE.History;
 using CORE.Library;
 using CORE.Plugins.Installations;
@@ -27,6 +28,7 @@ public sealed class InstallerPassportTests
         var trace = new InstallerTraceEvidence(new(123, start, "fictional setup"), start.AddSeconds(1));
         trace.FileBegin(1, 123, start.AddSeconds(2), @"D:\Fictional\data", true);
         trace.FileEnd(1, start.AddSeconds(3), 0, 2);
+        trace.ProcessStop(123, start.AddSeconds(4));
         var report = trace.Snapshot("Stopped");
         Assert.Throws<ArgumentException>(() =>
             CollectionHistory.AddPassportInstallerEvidence(history, first.Id, report, false));
@@ -52,5 +54,75 @@ public sealed class InstallerPassportTests
         CollectionHistory.DeletePassport(history, first.Id, true);
         CollectionHistory.Update(fixture.PathFor("apps"), history, catalog);
         Assert.DoesNotContain(CollectionHistory.ListPassports(history), p => p.Id == first.Id);
+    }
+
+    [Fact]
+    public void ProcessTreeMustSupportEveryFileAndItsTiming()
+    {
+        using var fixture = new ConfinedFixture();
+        fixture.DirectoryAt("apps");
+        fixture.DirectoryAt("apps/One");
+        fixture.Write("apps/One/One.exe", Encoding.UTF8.GetBytes("fictional one"));
+        var catalog = fixture.FileAt("catalog.json");
+        var history = fixture.FileAt("history.json");
+        CatalogStore.Initialize(catalog);
+        var app = CatalogStore.Add(catalog, fixture.PathFor("apps/One"), "One.exe");
+        CollectionHistory.Update(fixture.PathFor("apps"), history, catalog);
+        var start = DateTimeOffset.UtcNow.AddMinutes(-2);
+        DateTimeOffset T(int seconds) => start.AddSeconds(seconds);
+        var root = new InstallerTraceProcess(123, null, T(0), T(4));
+        var child = new InstallerTraceProcess(456, 123, T(3), T(9));
+        var report = new InstallerTraceReport("Stopped",
+            [new(@"D:\Fictional\data", 456, T(5), "Create")], [],
+            new(123, T(0), "fictional setup"), T(1), T(2), [root, child]);
+
+        void Reject(InstallerTraceReport invalid)
+        {
+            var error = Assert.Throws<ArgumentException>(() =>
+                CollectionHistory.AddPassportInstallerEvidence(history, app.Id, invalid, true));
+            Assert.Contains("valid stopped installer report", error.Message);
+        }
+
+        Reject(report with { Files = [report.Files[0] with { ProcessId = 789 }] });
+        Reject(report with { Processes = null });
+        Reject(report with { Processes = [root, child with { ParentProcessId = 789 }] });
+        Reject(report with { Processes = [root, child with { ProcessId = 123 }] });
+        Reject(report with { Processes = [root, child with { StartedUtc = T(1) }] });
+        Reject(report with { Processes = [root with { StoppedUtc = T(2) }, child] });
+        Reject(report with { Processes = [root, child with { StoppedUtc = T(4) }] });
+        Reject(report with { Processes = [root, child with { StoppedUtc = null }] });
+        Reject(report with { Processes = [root, child with { StoppedUtc = T(2) }] });
+        CollectionHistory.AddPassportInstallerEvidence(history, app.Id, report, true);
+        Assert.Equal(report.Processes!.ToArray(),
+            Assert.Single(CollectionHistory.ShowPassport(history, app.Id).InstallerEvidence).Report.Processes!.ToArray());
+        var legacy = JsonNode.Parse(File.ReadAllText(history))!;
+        var passport = legacy["Passports"]!.AsArray().Single(p => p!["Id"]!.GetValue<Guid>() == app.Id)!;
+        var evidence = passport["InstallerEvidence"]!.AsArray().Single()!;
+        Assert.True(evidence["Report"]!.AsObject().Remove("Processes"));
+        var legacyHistory = fixture.FileAt("legacy.json");
+        fixture.Write("legacy.json", Encoding.UTF8.GetBytes(legacy.ToJsonString()));
+        var saved = Assert.Single(CollectionHistory.ShowPassport(legacyHistory, app.Id).InstallerEvidence).Report;
+        Assert.Null(saved.Processes);
+        Assert.Equal(report.Files.ToArray(), saved.Files.ToArray());
+    }
+
+    [Fact]
+    public void RootOnlyReportWithoutProcessTreeRemainsImportable()
+    {
+        using var fixture = new ConfinedFixture();
+        fixture.DirectoryAt("apps");
+        fixture.DirectoryAt("apps/One");
+        fixture.Write("apps/One/One.exe", Encoding.UTF8.GetBytes("fictional one"));
+        var catalog = fixture.FileAt("catalog.json");
+        var history = fixture.FileAt("history.json");
+        CatalogStore.Initialize(catalog);
+        var app = CatalogStore.Add(catalog, fixture.PathFor("apps/One"), "One.exe");
+        CollectionHistory.Update(fixture.PathFor("apps"), history, catalog);
+        var start = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var report = new InstallerTraceReport("Stopped",
+            [new(@"D:\Fictional\data", 123, start.AddSeconds(2), "Create")], [],
+            new(123, start, "fictional setup"), start.AddSeconds(1), start.AddSeconds(1));
+        CollectionHistory.AddPassportInstallerEvidence(history, app.Id, report, true);
+        Assert.Null(Assert.Single(CollectionHistory.ShowPassport(history, app.Id).InstallerEvidence).Report.Processes);
     }
 }

@@ -122,4 +122,56 @@ public sealed class InstallerObjectReuseTests
         Assert.Contains(report.Files, f => f.Operation == "Write" && f.Path == @"X:\Fiction\other");
         Assert.DoesNotContain(report.Files, f => f.Path == @"X:\Fiction\unrelated");
     }
+
+    [Theory]
+    [InlineData(19, 10, 0)]
+    [InlineData(19, 10, 1)]
+    [InlineData(19, 10, 2)]
+    [InlineData(19, 99, 0)]
+    [InlineData(19, 99, 1)]
+    [InlineData(19, 99, 2)]
+    [InlineData(29, 10, 0)]
+    [InlineData(29, 10, 1)]
+    [InlineData(29, 10, 2)]
+    [InlineData(29, 99, 0)]
+    [InlineData(29, 99, 1)]
+    [InlineData(29, 99, 2)]
+    [InlineData(27, 10, 0)]
+    [InlineData(27, 10, 1)]
+    [InlineData(27, 10, 2)]
+    [InlineData(27, 99, 0)]
+    [InlineData(27, 99, 1)]
+    [InlineData(27, 99, 2)]
+    public void RenameOfScopedObjectDiscardsEvidence(int id, int pid, int stage)
+    {
+        var replay = new Replay();
+        replay.Create(1, 10, 1, 11, @"X:\Fiction\old");
+        if (stage != 1) replay.End(2, 1);
+        if (stage == 2) replay.Write(3, 2, 11);
+        replay.Event((ushort)id, 4, (uint)pid, new() { ["Irp"] = 9, ["FileObject"] = 11 });
+        if (stage == 1) replay.End(5, 1);
+        if (stage == 2) replay.End(5, 2);
+        replay.Write(6, 3, 11);
+        replay.End(7, 3);
+        var report = replay.Report();
+        Assert.Contains("File path changed during tracking", report.Gaps);
+        Assert.Empty(report.Files);
+    }
+
+    [Theory]
+    [InlineData(19)]
+    [InlineData(29)]
+    [InlineData(27)]
+    public void RenameOfUnknownObjectDoesNotInterruptScopedRequests(int id)
+    {
+        var replay = new Replay();
+        replay.Create(1, 10, 1, 11, @"X:\Fiction\old");
+        replay.End(2, 1);
+        replay.Write(3, 2, 11);
+        replay.Event((ushort)id, 4, 99, new() { ["Irp"] = 9, ["FileObject"] = 99 });
+        replay.End(5, 2);
+        var report = replay.Report();
+        Assert.Empty(report.Gaps);
+        Assert.Contains(report.Files, f => f.Operation == "Write" && f.Path == @"X:\Fiction\old");
+    }
 }

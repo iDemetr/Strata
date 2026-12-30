@@ -63,7 +63,7 @@ internal sealed class InstallerTraceSessionState
     {
         var report = evidence.Snapshot("Stopped");
         if (discard || report.Gaps.Contains("Events out of order") || report.Gaps.Contains("Duplicate file request"))
-            report = report with { Files = Array.Empty<InstallerTraceFile>() };
+            report = report with { Files = Array.Empty<InstallerTraceFile>(), Processes = Array.Empty<InstallerTraceProcess>() };
         if (discard)
         {
             report = report with { Gaps = report.Gaps.Append("Trace coverage incomplete")

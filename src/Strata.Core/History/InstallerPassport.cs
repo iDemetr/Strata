@@ -9,21 +9,53 @@ public sealed record PassportInstallerEvidence(DateTimeOffset ConfirmedUtc, stri
 
 public static partial class CollectionHistory
 {
-    private static bool ValidInstallerReport(InstallerTraceReport? report)
+    private static bool ValidInstallerReport(InstallerTraceReport? report, DateTimeOffset cutoff, bool allowLegacyChildren)
     {
         if (report == null || report.Status != "Stopped" || report.Launch == null ||
             report.Launch.ProcessId <= 0 || string.IsNullOrWhiteSpace(report.Launch.Name) ||
             report.Launch.StartedUtc == default || report.ConsentUtc == default ||
             report.Launch.StartedUtc > report.ConsentUtc || report.Gaps == null ||
-            report.TraceStartedUtc is not { } traceStart || traceStart < report.ConsentUtc ||
+            report.TraceStartedUtc is not { } traceStart || traceStart < report.ConsentUtc || traceStart > cutoff ||
             report.Gaps.Count != 0 || report.Files == null || report.Files.Count is < 1 or > 100000)
+            return false;
+        var processes = new Dictionary<int, InstallerTraceProcess>();
+        if (report.Processes is { } tree)
+        {
+            if (tree.Count is < 1 or > 4096) return false;
+            DateTimeOffset? previousStart = null;
+            for (var index = 0; index < tree.Count; index++)
+            {
+                var process = tree[index];
+                if (process == null || process.ProcessId <= 0 ||
+                    process.StoppedUtc is not { } stopped || stopped < process.StartedUtc || stopped > cutoff ||
+                    (previousStart is { } last && process.StartedUtc < last) ||
+                    !processes.TryAdd(process.ProcessId, process))
+                    return false;
+                if (index == 0)
+                {
+                    if (process.ProcessId != report.Launch.ProcessId || process.ParentProcessId != null ||
+                        process.StartedUtc != report.Launch.StartedUtc || stopped < traceStart)
+                        return false;
+                }
+                else if (process.StartedUtc < traceStart || process.ParentProcessId is not { } parentId ||
+                    !processes.TryGetValue(parentId, out var parent) || parentId == process.ProcessId ||
+                    parent.StoppedUtc < process.StartedUtc)
+                    return false;
+                previousStart = process.StartedUtc;
+            }
+        }
+        else if (!allowLegacyChildren && report.Files.Any(file => file == null || file.ProcessId != report.Launch.ProcessId))
             return false;
         var previous = traceStart;
         foreach (var file in report.Files)
         {
             if (file == null || file.ProcessId <= 0 || file.Time < previous ||
                 string.IsNullOrWhiteSpace(file.Path) || file.Path.Length > 32767 ||
-                file.Operation is not ("Create" or "Write" or "DirectoryCreated"))
+                file.Time > cutoff || file.Operation is not ("Create" or "Write" or "DirectoryCreated"))
+                return false;
+            if (report.Processes != null &&
+                (!processes.TryGetValue(file.ProcessId, out var process) ||
+                 file.Time < process.StartedUtc || file.Time > process.StoppedUtc))
                 return false;
             previous = file.Time;
         }
@@ -37,8 +69,7 @@ public static partial class CollectionHistory
             e.Source == "Operator supplied installer trace" &&
             !string.IsNullOrWhiteSpace(e.CatalogExecutable) && Path.IsPathFullyQualified(e.CatalogExecutable) &&
             e.CatalogSha256 is { Length: 64 } && e.CatalogSha256.All(Uri.IsHexDigit) &&
-            ValidInstallerReport(e.Report) && e.ConfirmedUtc >= e.Report.ConsentUtc &&
-            e.Report.Files.All(f => f.Time <= e.ConfirmedUtc));
+            ValidInstallerReport(e.Report, e.ConfirmedUtc, allowLegacyChildren: true));
 
     // Only the latest saved, confirmed catalog observation can be explicitly linked.
     // No executable, recorded file, or installer path is opened here.
@@ -46,7 +77,8 @@ public static partial class CollectionHistory
         InstallerTraceReport report, bool confirmed)
     {
         if (!confirmed) throw new ArgumentException("Explicit confirmation is required.");
-        if (!ValidInstallerReport(report)) throw new ArgumentException("Expected a valid stopped installer report without collection gaps.");
+        var now = DateTimeOffset.UtcNow;
+        if (!ValidInstallerReport(report, now, allowLegacyChildren: false)) throw new ArgumentException("Expected a valid stopped installer report without collection gaps.");
         ChangePassports(historyPath, history =>
         {
             var index = history.Passports.FindIndex(p => p.Id == id);
@@ -61,9 +93,6 @@ public static partial class CollectionHistory
                 !Path.IsPathFullyQualified(matches[0].MainExecutable!) ||
                 matches[0].SelectedSha256 is not { Length: 64 } hash || !hash.All(Uri.IsHexDigit))
                 throw new InvalidOperationException("Current catalog identity could not be verified from the saved snapshot.");
-            var now = DateTimeOffset.UtcNow;
-            if (report.ConsentUtc > now || report.Files.Any(f => f.Time > now))
-                throw new ArgumentException("Report contains future timestamps.");
             if (history.Passports.SelectMany(p => p.InstallerEvidence).Any(e => e.Report.Launch.ProcessId == report.Launch.ProcessId &&
                 e.Report.Launch.StartedUtc == report.Launch.StartedUtc && e.Report.ConsentUtc == report.ConsentUtc))
                 throw new InvalidOperationException("Installer session is already associated with a passport.");

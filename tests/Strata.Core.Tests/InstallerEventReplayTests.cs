@@ -146,6 +146,7 @@ public sealed class InstallerEventReplayTests
         Assert.Equal("Partial", report.Status);
         Assert.Contains("ETW events lost", report.Gaps);
         Assert.Empty(report.Files);
+        Assert.Empty(Assert.IsAssignableFrom<IReadOnlyList<InstallerTraceProcess>>(report.Processes));
         Assert.Throws<ArgumentException>(() => CollectionHistory.AddPassportInstallerEvidence(
             "unused", Guid.NewGuid(), report, confirmed: true));
     }
@@ -242,11 +243,37 @@ public sealed class InstallerEventReplayTests
         Assert.Equal(new[] { "DirectoryCreated", "Create", "Write", "Create", "Write" },
             report.Files.Select(f => f.Operation));
         Assert.Equal(new[] { 10, 20, 20, 10, 10 }, report.Files.Select(f => f.ProcessId));
+        var processes = Assert.IsAssignableFrom<IReadOnlyList<InstallerTraceProcess>>(report.Processes);
+        Assert.Equal(new InstallerTraceProcess[]
+        {
+            new(10, null, T(0), T(22)),
+            new(20, 10, T(5), T(21))
+        }, processes);
         using var input = new StringReader(JsonSerializer.Serialize(report));
         Assert.True(PassportCommands.Run(["passport", "installer", history, app.Id.ToString(), "--confirm"], input));
         var saved = Assert.Single(CollectionHistory.ShowPassport(history, app.Id).InstallerEvidence);
         Assert.Equal(app.Sha256, saved.CatalogSha256);
         Assert.Equal(report.Files.ToArray(), saved.Report.Files.ToArray());
+        Assert.Equal(processes.ToArray(), saved.Report.Processes!.ToArray());
+    }
+
+    [Fact]
+    public void ReusedProcessIdCannotExtendOrWriteToTheTree()
+    {
+        var r = new Replay();
+        r.StartChild(3, 20, 10);
+        r.Stop(4, 20);
+        r.StartChild(5, 20, 10);
+        r.Create(6, 20, 1, 11, @"X:\Fiction\reused");
+        r.End(7, 1, 2);
+        var report = r.Report();
+        Assert.Empty(report.Files);
+        Assert.Contains("Process ID reused", report.Gaps);
+        Assert.Equal(new InstallerTraceProcess[]
+        {
+            new(10, null, T(0), null),
+            new(20, 10, T(3), T(4))
+        }, report.Processes!);
     }
 
     [Fact]

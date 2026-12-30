@@ -1,9 +1,10 @@
 namespace CORE.Plugins.Installations;
 
 public sealed record InstallerTraceFile(string Path, int ProcessId, DateTimeOffset Time, string Operation);
+public sealed record InstallerTraceProcess(int ProcessId, int? ParentProcessId, DateTimeOffset StartedUtc, DateTimeOffset? StoppedUtc);
 public sealed record InstallerTraceReport(string Status, IReadOnlyList<InstallerTraceFile> Files,
     IReadOnlyList<string> Gaps, InstallerLaunch Launch, DateTimeOffset ConsentUtc,
-    DateTimeOffset? TraceStartedUtc = null);
+    DateTimeOffset? TraceStartedUtc = null, IReadOnlyList<InstallerTraceProcess>? Processes = null);
 
 // Serialized event consumer. Only process-start evidence can extend the consented tree.
 public sealed class InstallerTraceEvidence
@@ -14,9 +15,10 @@ public sealed class InstallerTraceEvidence
     private readonly DateTimeOffset consent;
     private readonly InstallerLaunch launch;
     private readonly Dictionary<int, DateTimeOffset> tracked = new();
-    private readonly HashSet<int> seen = new();
     private readonly Dictionary<ulong, Pending> pending = new();
     private readonly List<InstallerTraceFile> files = new();
+    private readonly List<InstallerTraceProcess> processes = new();
+    private readonly Dictionary<int, int> processIndexes = new();
     private readonly HashSet<string> gaps = new(StringComparer.Ordinal);
     private DateTimeOffset latest;
     private bool closed;
@@ -32,7 +34,8 @@ public sealed class InstallerTraceEvidence
             return;
         }
         tracked.Add(launch.ProcessId, launch.StartedUtc);
-        seen.Add(launch.ProcessId);
+        processIndexes.Add(launch.ProcessId, processes.Count);
+        processes.Add(new(launch.ProcessId, null, launch.StartedUtc, null));
     }
 
     // Events must be delivered in timestamp order. A gap permanently ends attribution.
@@ -64,7 +67,7 @@ public sealed class InstallerTraceEvidence
             return;
         }
         // Never accept a reused PID, even if its new parent is tracked.
-        if (seen.Contains(pid))
+        if (processIndexes.ContainsKey(pid))
         {
             tracked.Remove(pid);
             RemovePending(pid);
@@ -73,13 +76,14 @@ public sealed class InstallerTraceEvidence
         }
         // Unrelated processes never enter the retained identity set.
         if (!IsTracked(parentPid, time)) return;
-        if (seen.Count >= MaxProcesses)
+        if (processIndexes.Count >= MaxProcesses)
         {
             Gap("Process evidence limit reached", time);
             return;
         }
-        seen.Add(pid);
         tracked.Add(pid, time);
+        processIndexes.Add(pid, processes.Count);
+        processes.Add(new(pid, parentPid, time, null));
     }
 
     public void ProcessStop(int pid, DateTimeOffset time)
@@ -92,6 +96,8 @@ public sealed class InstallerTraceEvidence
             return;
         }
         tracked.Remove(pid);
+        var index = processIndexes[pid];
+        processes[index] = processes[index] with { StoppedUtc = time };
     }
 
     private void RemovePending(int pid)
@@ -156,6 +162,6 @@ public sealed class InstallerTraceEvidence
     {
         var missing = gaps.ToList();
         if (pending.Count > 0) missing.Add("Incomplete file requests");
-        return new(status, files.ToArray(), missing.OrderBy(x => x, StringComparer.Ordinal).ToArray(), launch, consent, consent);
+        return new(status, files.ToArray(), missing.OrderBy(x => x, StringComparer.Ordinal).ToArray(), launch, consent, consent, processes.ToArray());
     }
 }

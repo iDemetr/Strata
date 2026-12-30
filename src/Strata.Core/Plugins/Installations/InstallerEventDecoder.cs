@@ -89,6 +89,15 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
             ulong irp = number("Irp");
             if (requests.Contains(irp)) { Gap("Ambiguous file request"); return; }
         }
+        // A rename can invalidate a scoped path even when another process issued it.
+        // Stop tracking before a pending open or later write can use the old path.
+        if (h.Id is 19 or 27 or 29)
+        {
+            ulong obj = number("FileObject");
+            if (paths.ContainsKey(obj) || pendingObjects.ContainsKey(obj))
+                Gap("File path changed during tracking");
+            return;
+        }
         int processId = unchecked((int)h.ProcessId);
         if (!evidence.IsTracked(processId, time)) return;
         if (h.Id is 12 or 16)

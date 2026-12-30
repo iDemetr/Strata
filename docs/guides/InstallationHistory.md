@@ -97,6 +97,16 @@ authenticated. Association records the saved catalog executable and hash
 without opening any recorded path. It does not establish ownership or authorize
 cleanup. Keep reports and history private.
 
+Reports record the consented root process and observed descendants with their
+start and stop times. A child can outlive its parent. File events must match a
+recorded process lifetime. Older reports without a tree can still be attached
+when all events belong to the root. Previously attached legacy reports without
+a process tree remain readable, but new attachments
+cannot contain child events without tree evidence.
+
+A rename affecting a known tracked file object makes the trace incomplete.
+Renames through another handle cannot always be detected.
+
 ## Relationships between copies
 
 `history relationships` lists directed observations across snapshots.
