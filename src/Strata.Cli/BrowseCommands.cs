@@ -81,7 +81,8 @@ internal static class BrowseCommands
                 var match = matches.Length == 1 ? matches[0] : default;
                 if (match.Entry != null) used.Add(match.Entry.Id);
                 rows.Add(new(item.Path, item.Name, item.Type.ToString(), item.Status.ToString(),
-                    item.Ambiguous, item.Uncertainty.ToString(), item.Evidence, item.Components, match.Entry));
+                    item.Ambiguous, item.Uncertainty.ToString(), item.Evidence, item.Components, match.Entry,
+                    item.ProductHypotheses));
             }
         }
         foreach (var (entry, state) in checkedEntries)
@@ -107,9 +108,11 @@ internal static class BrowseCommands
                 ambiguous && !row.Ambiguous ||
                 component != null && !row.Components.Any(c => Contains(c.Path, component) || Contains(c.Kind.ToString(), component)))
                 continue;
-            if (search != null && !(found?.Contains(row.Path) ?? false) &&
+            if (search != null && !(entry == null && (found?.Contains(row.Path) ?? false)) &&
                 !Contains(row.Name, search) && !Contains(row.Path, search) &&
                 !Contains(entry?.DisplayName, search) && !Contains(entry?.Category, search) &&
+                !(entry != null && CatalogStore.AllTargets(entry).Any(t => Contains(t.Executable, search))) &&
+                !(row.Hypotheses?.Any(h => Contains(h.EntryPoint, search) || h.Evidence.Any(e => Contains(e, search))) ?? false) &&
                 !(entry?.Tags.Any(t => Contains(t, search)) ?? false))
                 continue;
             Console.WriteLine($"{entry?.DisplayName ?? row.Name} | {row.Type} | {row.Status}" +
@@ -122,12 +125,15 @@ internal static class BrowseCommands
             if (entry != null)
             {
                 Console.WriteLine($"  Selected executable: {Path.Combine(entry.Path, entry.Executable)}");
+                foreach (var target in entry.Targets) Console.WriteLine($"  Registered alternate: {target.Executable}");
                 foreach (var folder in entry.Folders.Where(f => !CatalogStore.IsExcluded(entry, f.Path)))
                     Console.WriteLine($"  Linked folder: {folder.Path} | {folder.Role}");
                 foreach (var folder in entry.Exclusions)
                     Console.WriteLine($"  Excluded folder: {folder}");
             }
             foreach (var evidence in row.Evidence) Console.WriteLine($"  Evidence: {evidence}");
+            foreach (var hypothesis in row.Hypotheses ?? [])
+                Console.WriteLine($"  Entry point hypothesis: {hypothesis.Role} | {hypothesis.EntryPoint} | {string.Join(", ", hypothesis.Evidence)}");
             foreach (var c in row.Components)
                 Console.WriteLine($"  Component: {c.Kind} | {c.Path} | {string.Join(", ", c.Evidence)}");
         }
@@ -154,5 +160,5 @@ internal static class BrowseCommands
         value?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false;
 
     private sealed record Row(string Path, string Name, string Type, string Status, bool Ambiguous, string Uncertainty,
-        string[] Evidence, DiscoveryComponent[] Components, CatalogEntry? Entry);
+        string[] Evidence, DiscoveryComponent[] Components, CatalogEntry? Entry, ProductHypothesis[]? Hypotheses = null);
 }

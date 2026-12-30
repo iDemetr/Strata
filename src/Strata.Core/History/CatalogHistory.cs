@@ -17,6 +17,9 @@ public sealed record ReviewObservationSnapshot(DateTimeOffset CapturedAtUtc, Ins
 
 public static partial class CollectionHistory
 {
+    /// <summary>Return the latest saved discovery hypotheses without probing recorded paths.</summary>
+    public static DiscoveryEvidenceObservation[] LatestDiscoveryEvidence(string historyPath) =>
+        Read(Path.GetFullPath(historyPath), null, false).Snapshots[^1].DiscoveryEvidence;
     /// <summary>Read the latest successful observations, including tentative hypotheses, without probing paths.</summary>
     public static ReviewObservationSnapshot LatestReviewObservations(string historyPath)
     {
@@ -34,39 +37,38 @@ public static partial class CollectionHistory
 
     // Entries passed here have already been checked against the selected physical path and executable.
     internal static InstallationObservation[] BindCatalog(InstallationObservation[] observations,
-        CatalogEntry[] available, InstallationObservation[] previous, List<IdentityChange> changes)
+        CatalogEntry[] available, InstallationObservation[] previous, List<IdentityChange> changes,
+        InstallationObservation[]? discovered = null)
     {
         var byPath = available.GroupBy(e => e.Path, Paths).ToDictionary(g => g.Key, g => g.ToArray(), Paths);
-        return observations.Select(item =>
+        var result = observations.Where(i => i.PhysicalPath == null || !byPath.ContainsKey(i.PhysicalPath)).ToList();
+        foreach (var entry in available)
         {
-            if (item.PhysicalPath == null || !byPath.TryGetValue(item.PhysicalPath, out var matches) || matches.Length != 1)
-            {
-                foreach (var former in previous.Where(p => p.CatalogId != null && p.Paths.Intersect(item.Paths, Paths).Any()))
-                    changes.Add(new("PossibleReplacement", former.Paths, item.Paths));
-                return item;
-            }
-            var entry = matches[0];
             var id = entry.Id.ToString("N");
+            var executable = Path.Combine(entry.Path, entry.Executable);
+            var matches = (discovered ?? observations).Where(i => Paths.Equals(i.PhysicalPath, entry.Path) &&
+                Paths.Equals(i.MainExecutable, executable) && !i.PassportIdentityAmbiguous &&
+                byPath[entry.Path].Length == 1).ToArray();
+            var item = matches.Length == 1 ? matches[0] : new InstallationObservation("", entry.DetectedName,
+                "Application", [entry.Path], []) { PhysicalPath = entry.Path, MainExecutable = executable };
             var old = previous.SingleOrDefault(p => p.CatalogId == id);
-            if (item.MainExecutable == null || !Paths.Equals(item.MainExecutable, Path.Combine(entry.Path, entry.Executable)))
-                item = item with { ProductName = entry.DetectedName, ProductType = "Application",
-                    Executables = [], MainExecutable = Path.Combine(entry.Path, entry.Executable),
-                    ObservedVersion = null, Components = [] };
-            // Metadata matches cannot carry a catalog identity to another copy.
-            changes.RemoveAll(c => c.CurrentPaths.Any(p => item.Paths.Contains(p, Paths)));
             if (old?.PhysicalPath != null && !Paths.Equals(old.PhysicalPath, item.PhysicalPath))
                 changes.Add(new("CatalogPathChanged", old.Paths, item.Paths));
             foreach (var other in previous.Where(p => p.CatalogId != null && p.CatalogId != id &&
-                         p.Paths.Intersect(item.Paths, Paths).Any()))
+                         Paths.Equals(p.MainExecutable, executable) && p.Paths.Intersect(item.Paths, Paths).Any()))
                 changes.Add(new("PossibleReplacement", other.Paths, item.Paths));
-            return item with
+            result.Add(item with
             {
                 Id = id,
                 CatalogId = id,
                 PassportIdentityAmbiguous = false,
                 Folders = entry.Folders.Where(f => !CatalogStore.IsExcluded(entry, f.Path)).ToArray()
-            };
-        }).ToArray();
+            });
+        }
+        foreach (var item in result.Where(i => i.CatalogId == null))
+            foreach (var former in previous.Where(p => p.CatalogId != null && p.Paths.Intersect(item.Paths, Paths).Any()))
+                changes.Add(new("PossibleReplacement", former.Paths, item.Paths));
+        return result.ToArray();
     }
 
     /// <summary>Read explicit associations without accessing any recorded folder or program.</summary>

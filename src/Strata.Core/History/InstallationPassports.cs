@@ -11,6 +11,7 @@ public sealed record PassportObservation(DateTimeOffset ObservedUtc, string Path
     public string? Executable { get; init; }
     public string Source { get; init; } = "";
     public string FolderSource { get; init; } = "";
+    public string[] RegisteredEntryPoints { get; init; } = [];
 }
 public sealed record PassportChange(DateTimeOffset ObservedUtc, string Kind, string Previous, string Current);
 public sealed record InstallationPassport(Guid Id, string ObservationId, string? CatalogId, string Name,
@@ -46,7 +47,8 @@ public static partial class CollectionHistory
             {
                 Executable = item.MainExecutable,
                 Source = item.CatalogId == null ? "Discovery hypothesis" : "Verified catalog copy",
-                FolderSource = item.CatalogId == null ? "" : "Explicit catalog choice"
+                FolderSource = item.CatalogId == null ? "" : "Explicit catalog choice",
+                RegisteredEntryPoints = item.RegisteredEntryPoints
             };
             if (index < 0)
             {
@@ -61,6 +63,7 @@ public static partial class CollectionHistory
             // Only confirmed catalog identities can carry explicit associations across a move.
             var unchanged = Paths.Equals(last.Path, observation.Path) && last.Version == observation.Version &&
                 Paths.Equals(last.Executable, observation.Executable) &&
+                last.RegisteredEntryPoints.SequenceEqual(observation.RegisteredEntryPoints, Paths) &&
                 JsonSerializer.Serialize(last.Components) == JsonSerializer.Serialize(observation.Components) &&
                 JsonSerializer.Serialize(last.Folders) == JsonSerializer.Serialize(observation.Folders);
             var changes = ConfirmedPassportChanges(last, observation, item.CatalogId != null);
@@ -103,7 +106,8 @@ public static partial class CollectionHistory
                 p.CatalogId == null && p.ConfirmedChanges.Length != 0 ||
                 p.Observations.Any(o => o == null || o.ObservedUtc == default ||
                     string.IsNullOrWhiteSpace(o.Path) || !Path.IsPathFullyQualified(o.Path) ||
-                    o.Components == null || o.Folders == null ||
+                    o.Components == null || o.Folders == null || o.RegisteredEntryPoints == null ||
+                    o.RegisteredEntryPoints.Any(p => string.IsNullOrWhiteSpace(p) || !Path.IsPathFullyQualified(p)) ||
                     o.Components.Any(c => c == null || string.IsNullOrWhiteSpace(c.Path) ||
                         string.IsNullOrWhiteSpace(c.Kind) || c.Evidence == null ||
                         c.Evidence.Any(string.IsNullOrWhiteSpace)) ||

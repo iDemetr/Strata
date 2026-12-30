@@ -9,6 +9,7 @@ public sealed record FolderHint(string Role, string Detector, double Score, stri
 public sealed record OwnerHint(string Name, string Key, string Segment, string Reason);
 public sealed record FolderReport(string Path, string Outcome, FolderHint[] Candidates, OwnerHint[] Owners)
 {
+    public AppLibrary.FolderBinding[] Associations { get; init; } = [];
     public PackHint[] PackHints { get; init; } = [];
     public PackConflict[] PackConflicts { get; init; } = [];
 }
@@ -51,7 +52,10 @@ public static class FolderInspector
         var evidence = new DirectoryEvidence(path, path, observation.Entries);
         var decision = Engine.Explain(evidence, ExecutionPhase.Deep);
         return new(path, decision.Outcome.ToString(), decision.Candidates.Select(Explain).ToArray(),
-            library == null ? [] : FindOwners(path, library));
+            library == null ? [] : FindOwners(path, library))
+        {
+            Associations = library?.BindingsFor(path) ?? []
+        };
     }
     // Inspect path components only. Never enumerate parent directories.
     internal static OwnerHint[] FindOwners(string path, AppLibrary library)

@@ -57,19 +57,24 @@ public static class IndexedRecognition
             var stale = direct.Any(f => f.Stale) || boundedAncestry.Any(p => directories.TryGetValue(p, out var d) && d.Stale) ||
                 boundedAncestry.Skip(1).Any(p => files[p].Any(f => f.Stale && DiscoverySignals.IsApplicationExecutable(f.Path)));
             var incomplete = !directories.ContainsKey(path) || issueAncestors.Contains(path) || boundedAncestry.Any(issuePaths.Contains);
+            var hypotheses = recognized.ProductHypotheses.ToDictionary(h => h.EntryPoint, Paths);
             var executables = recognized.ExecutableHypotheses.Select(e =>
-                new IndexedExecutableEvidence(e.Path, e.Role, e.Evidence)).ToArray();
+                new IndexedExecutableEvidence(e.Path, e.Role, hypotheses[e.Path].Evidence)).ToArray();
             var marker = candidate.Files.Any(f => f.LaunchLocation &&
                 (DiscoverySignals.IsUninstaller(f.Path) || DiscoverySignals.IsGameMarker(f.Path)));
+            var localFiles = candidate.Files.DistinctBy(f => f.Path, Paths).ToDictionary(f => f.Path, Paths);
+            var managed = executables.Any(e => e.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct &&
+                !DiscoverySignals.IsAuxiliary(e.Path) && DiscoverySignals.HasManagedBundle(e.Path, localFiles));
             var possible = executables.Any(e => e.Role is ExecutableRole.MainCandidate or
                 ExecutableRole.PossibleProduct or ExecutableRole.ReleaseCandidate);
             var kind = stale || incomplete || recognized.Ambiguous ? IndexedRecognitionKind.Unresolved :
-                marker && recognized.Status != DiscoveryStatus.InsufficientEvidence && recognized.MainExecutable != null
+                (marker || managed) && recognized.Status != DiscoveryStatus.InsufficientEvidence && recognized.MainExecutable != null
                     ? IndexedRecognitionKind.ProductCandidate :
                 possible ? IndexedRecognitionKind.PossibleProduct :
                 executables.Length > 0 ? IndexedRecognitionKind.Component : IndexedRecognitionKind.Unresolved;
             var reasons = new List<string>();
             if (marker) reasons.Add("IndependentProductMarker");
+            if (managed) reasons.Add("ManagedEntryPointSidecars");
             if (executables.Any(e => e.Role == ExecutableRole.MainCandidate)) reasons.Add("FolderNameMatch");
             if (parentLaunch) reasons.Add("AncestorExecutable");
             if (support) reasons.Add("SupportLocation");

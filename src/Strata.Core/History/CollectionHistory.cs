@@ -18,6 +18,8 @@ public sealed record CollectionDelta(
 }
 
 public sealed record ExecutableEvidence(string Name, long Length, long LastWriteUtcTicks);
+public sealed record DiscoveryEvidenceObservation(string Path, DiscoveryDisposition Disposition,
+    DiscoveryUncertainty Uncertainty, ProductHypothesis[] Hypotheses);
 public sealed record InstallationObservation(
     string Id, string ProductName, string ProductType, string[] Paths, ExecutableEvidence[] Executables)
 {
@@ -28,6 +30,7 @@ public sealed record InstallationObservation(
     public bool PassportIdentityAmbiguous { get; init; }
     public string? CatalogId { get; init; }
     public CatalogFolder[] Folders { get; init; } = [];
+    public string[] RegisteredEntryPoints { get; init; } = [];
 }
 public sealed record IdentityChange(string Kind, string[] PreviousPaths, string[] CurrentPaths);
 
@@ -43,6 +46,7 @@ public static partial class CollectionHistory
         InstallationObservation[]? UnresolvedInstallations = null, string[]? UnresolvedPaths = null)
     {
         public IdentityChange[] IdentityChanges { get; init; } = [];
+        public DiscoveryEvidenceObservation[] DiscoveryEvidence { get; init; } = [];
     }
     private sealed partial record HistoryFile(int Version, string Root, List<Snapshot> Snapshots, string[]? Roots = null)
     {
@@ -88,7 +92,8 @@ public static partial class CollectionHistory
         if (history.CatalogPath != null && !Paths.Equals(history.CatalogPath, catalogPath))
             throw new InvalidOperationException("Use the same catalog for subsequent snapshots.");
         var previous = history.Snapshots.LastOrDefault();
-        var (observations, unresolvedPaths) = observe == null ? Observe(selected) : observe(selected);
+        var discoveryEvidence = new List<DiscoveryEvidenceObservation>();
+        var (observations, unresolvedPaths) = observe == null ? Observe(selected, discoveryEvidence) : observe(selected);
         var previousKnown = (previous?.Installations ?? []).Concat(previous?.UnresolvedInstallations ?? []).ToArray();
         var changes = new List<IdentityChange>();
         var catalog = catalogPath == null ? [] : CatalogStore.Read(catalogPath)
@@ -101,16 +106,10 @@ public static partial class CollectionHistory
             }).ToArray();
         // An explicitly registered copy can be absent from automatic discovery.
         // Only a verified executable inside the selected roots may add an observation.
-        var observedPaths = observations.Select(i => i.PhysicalPath).OfType<string>().ToHashSet(Paths);
-        var manual = catalog.GroupBy(e => e.Path, Paths).Where(g => g.Count() == 1 && !observedPaths.Contains(g.Key))
-            .Select(g => g.Single()).ToArray();
-        observations = [.. observations, .. manual.Select(e => new InstallationObservation("",
-            e.DetectedName, "Application", [e.Path], [])
-            {
-                PhysicalPath = e.Path,
-                MainExecutable = Path.Combine(e.Path, e.Executable)
-            })];
-        foreach (var entry in manual)
+        var discovered = observations;
+        var catalogPaths = catalog.Select(e => e.Path).ToHashSet(Paths);
+        observations = observations.Where(i => i.PhysicalPath == null || !catalogPaths.Contains(i.PhysicalPath)).ToArray();
+        foreach (var entry in catalog)
             unresolvedPaths.Remove(entry.Path);
         var unresolved = previousKnown.Select(i =>
         {
@@ -120,7 +119,7 @@ public static partial class CollectionHistory
         var tentative = AssignIdentities(previousKnown.Where(i => i.CatalogId == null).ToArray(),
             observations, changes, unresolvedPaths);
         var catalogById = catalog.ToDictionary(e => e.Id.ToString("N"), Paths);
-        var installations = BindCatalog(tentative, catalog, previousKnown, changes).Select(i =>
+        var installations = BindCatalog(tentative, catalog, previousKnown, changes, discovered).Select(i =>
             i.CatalogId != null ? CaptureCatalogExecutable(i, catalogById[i.CatalogId]) : i).ToArray();
         var confirmedIds = installations.Select(i => i.CatalogId).OfType<string>().ToHashSet(Paths);
         unresolved = unresolved.Where(i => !confirmedIds.Contains(i.Id)).ToArray();
@@ -131,7 +130,7 @@ public static partial class CollectionHistory
         var pending = previousPaths.Where(unresolvedPaths.Contains).Order(Paths).ToArray();
         history.Snapshots.Add(new Snapshot(DateTimeOffset.UtcNow, current, installations, unresolved, pending)
         {
-            IdentityChanges = changes.ToArray()
+            IdentityChanges = changes.ToArray(), DiscoveryEvidence = discoveryEvidence.ToArray()
         });
         history = history with { CatalogPath = catalogPath };
         history = ApplyPassports(history, history.Snapshots[^1]);
@@ -170,11 +169,13 @@ public static partial class CollectionHistory
         {
             MainExecutable = path,
             Executables = [evidence],
+            RegisteredEntryPoints = CatalogStore.AllTargets(entry).Select(t => Path.Combine(entry.Path, t.Executable)).ToArray(),
             ObservedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion
         };
     }
 
-    private static (InstallationObservation[] Products, HashSet<string> Unresolved) Observe(string[] roots)
+    private static (InstallationObservation[] Products, HashSet<string> Unresolved) Observe(string[] roots,
+        List<DiscoveryEvidenceObservation> evidence)
     {
         var products = new Dictionary<string, InstallationObservation>(Paths);
         var redirects = new List<(string Alias, string Target)>();
@@ -182,6 +183,8 @@ public static partial class CollectionHistory
         foreach (var root in roots)
         {
             var discovery = ApplicationDiscovery.Discover(new[] { root });
+            evidence.AddRange(discovery.Entries.Select(e =>
+                new DiscoveryEvidenceObservation(e.Path, e.Disposition, e.Uncertainty, e.ProductHypotheses)));
             foreach (var entry in discovery.Entries.Where(e => e.Status == DiscoveryStatus.InsufficientEvidence))
                 unresolved.Add(entry.Path);
             foreach (var entry in discovery.Entries.Where(e => e.Status != DiscoveryStatus.InsufficientEvidence))
@@ -313,6 +316,13 @@ public static partial class CollectionHistory
         }
 
         var report = FolderInspector.Inspect(directory, current);
+        var bindings = new AppLibrary();
+        foreach (var item in latest.Installations ?? [])
+        {
+            if (item.CatalogId == null || item.PhysicalPath == null) continue;
+            bindings.AddBindings(item.CatalogId, item.ProductName, item.PhysicalPath, item.Folders);
+        }
+        report = report with { Associations = bindings.BindingsFor(report.Path) };
         var observations = report.Owners
             .Concat(FolderInspector.FindOwners(report.Path, former))
             .Select(owner => new OwnerObservation(owner, lastSeen[owner.Key].CapturedAtUtc,
@@ -371,6 +381,10 @@ public static partial class CollectionHistory
         foreach (var snapshot in history.Snapshots)
         {
             if (snapshot?.Products == null || snapshot.CapturedAtUtc == default ||
+                snapshot.DiscoveryEvidence == null || snapshot.DiscoveryEvidence.Any(e => e == null ||
+                    !ValidPath(e.Path) || !Enum.IsDefined(e.Disposition) || !Enum.IsDefined(e.Uncertainty) ||
+                    e.Hypotheses == null || e.Hypotheses.Any(h => h == null || !ValidPath(h.EntryPoint) ||
+                        !Enum.IsDefined(h.Role) || h.Evidence == null || h.Evidence.Any(string.IsNullOrWhiteSpace))) ||
                 snapshot.IdentityChanges == null || snapshot.IdentityChanges.Any(c => c == null ||
                     string.IsNullOrWhiteSpace(c.Kind) || c.PreviousPaths == null || c.CurrentPaths == null ||
                     c.PreviousPaths.Any(p => !ValidPath(p)) || c.CurrentPaths.Any(p => !ValidPath(p))) ||
@@ -398,7 +412,8 @@ public static partial class CollectionHistory
                     !ValidCatalogEvidence(i) ||
                     i.Executables == null || i.Executables.Any(e => e == null || string.IsNullOrWhiteSpace(e.Name))) ||
                  installations.Select(i => i.Id).Distinct(Paths).Count() != installations.Length ||
-                 installations.SelectMany(i => i.Paths).Count() != snapshot.Products.Length ||
+                 installations.SelectMany(i => i.Paths).GroupBy(p => p, Paths).Any(g => g.Count() > 1 &&
+                     g.Any(p => installations.Any(i => i.CatalogId == null && i.Paths.Contains(p, Paths)))) ||
                  !installations.SelectMany(i => i.Paths).ToHashSet(Paths).SetEquals(snapshot.Products)))
                 throw new InvalidDataException("Некорректные сведения об установках.");
         }
@@ -406,6 +421,9 @@ public static partial class CollectionHistory
     }
 
     private static bool ValidCatalogEvidence(InstallationObservation item) =>
+        item.RegisteredEntryPoints != null && item.RegisteredEntryPoints.All(p => !string.IsNullOrWhiteSpace(p) &&
+            Path.IsPathFullyQualified(p)) &&
+        (item.CatalogId != null || item.RegisteredEntryPoints.Length == 0) &&
         item.Components != null && item.Components.All(c => c != null && !string.IsNullOrWhiteSpace(c.Path) &&
             Path.IsPathFullyQualified(c.Path) && !string.IsNullOrWhiteSpace(c.Kind) && c.Evidence != null &&
             c.Evidence.All(e => !string.IsNullOrWhiteSpace(e))) &&

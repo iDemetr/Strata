@@ -8,6 +8,7 @@ const string usage = """
     Strata
       scan <корень коллекции> [--inspect <папка данных>]
       inspect <папка данных> [папки программ...]
+      inspect <folder> --catalog <json>
       snapshot <collection> <history> [--root <collection> ...] [--catalog <json>]
       trace <папка данных> <файл истории.json>
       legacy-scan <новый файл отчёта>  (архивный обход системы)
@@ -49,7 +50,12 @@ try
             if (args.Length == 4)
                 PrintInspection(args[3], library, true);
             break;
+        case ["inspect", var directory, "--catalog", var catalog]:
+            PrintInspection(directory, AppLibrary.FromCatalog(CatalogStore.Read(catalog)), true);
+            break;
         case ["inspect", var directory, .. var applications]:
+            if (applications.Any(p => p.StartsWith("--", StringComparison.Ordinal)))
+                throw new ArgumentException("Expected application folders or --catalog <json>.");
             PrintInspection(directory, AppLibrary.FromApplicationFolders(applications), applications.Length > 0);
             break;
         case ["snapshot", var root, var history, .. var rootOptions]:
@@ -145,6 +151,8 @@ static void PrintRoles(FolderReport report)
     });
     foreach (var hint in report.Candidates)
         Console.WriteLine($"{hint.Role} [{hint.Detector}, {hint.Score:0.##}] — {string.Join(", ", hint.Reasons)}");
+    foreach (var binding in report.Associations)
+        Console.WriteLine($"Explicit link: {binding.ProductId} | {binding.Name} | {binding.Role} | {binding.FolderPath}");
 }
 
 static void RunLegacyScan(string output)

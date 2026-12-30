@@ -12,6 +12,7 @@ public enum DiscoveryDisposition { Product, Component, Release, Package, Unknown
 public enum DiscoveryUncertainty { None, InsufficientEvidence, CompetingRoles, MultipleLaunchTargets }
 public enum ExecutableRole { MainCandidate, PossibleProduct, PossibleComponent, Maintenance, ReleaseCandidate }
 public sealed record ExecutableHypothesis(string Path, ExecutableRole Role, string Group, string[] Evidence);
+public sealed record ProductHypothesis(string EntryPoint, ExecutableRole Role, string[] Evidence);
 public sealed record DiscoveryEntry(string Path, string Name, TypeEntity Type, DiscoveryStatus Status,
     string? MainExecutable, DiscoveryComponent[] Components, string[] Evidence, bool Ambiguous)
 {
@@ -20,6 +21,7 @@ public sealed record DiscoveryEntry(string Path, string Name, TypeEntity Type, D
     public string[] LaunchCandidates { get; init; } = [];
     public string[] ReleasePaths { get; init; } = [];
     public ExecutableHypothesis[] ExecutableHypotheses { get; init; } = [];
+    public ProductHypothesis[] ProductHypotheses { get; init; } = [];
 }
 
 internal interface IDiscoverySearch
@@ -159,6 +161,20 @@ public static class ApplicationDiscovery
             };
             return new ExecutableHypothesis(f.Path, role, stem, [reason]);
         }).ToArray();
+        var localFiles = folder.Files.Where(f => f.ReleasePath == null)
+            .DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
+        var productHypotheses = hypotheses.Select(h =>
+        {
+            var sidecars = DiscoverySignals.ManagedSidecars(h.Path, localFiles);
+            var role = h.Role == ExecutableRole.MainCandidate ? ExecutableRole.PossibleProduct : h.Role;
+            var reasons = h.Evidence.ToList();
+            if (DiscoverySignals.HasManagedBundle(h.Path, localFiles))
+                reasons.Add("Matching managed assembly and runtime configuration corroborate this entry point; ownership is unverified.");
+            foreach (var sidecar in sidecars)
+                reasons.Add("Adjacent matching sidecar: " + sidecar);
+            return new ProductHypothesis(h.Path, role, reasons.ToArray());
+        }).ToArray();
         var installed = executables.Any(f => f.LaunchLocation && DiscoverySignals.IsUninstaller(f.Path));
         var game = folder.Files.Any(f => f.LaunchLocation && DiscoverySignals.IsGameMarker(f.Path));
         var package = DiscoverySignals.HasPackage(folder.Files);
@@ -181,7 +197,7 @@ public static class ApplicationDiscovery
                 null, components, evidence.ToArray(), ambiguous)
             {
                 Disposition = disposition, Uncertainty = uncertainty, LaunchCandidates = candidates,
-                ReleasePaths = releases, ExecutableHypotheses = hypotheses
+                ReleasePaths = releases, ExecutableHypotheses = hypotheses, ProductHypotheses = productHypotheses
             };
         }
 
@@ -193,7 +209,9 @@ public static class ApplicationDiscovery
 
         // A nested matching filename can be an independent product or a component.
         // Names alone cannot resolve that distinction.
-        var independent = (game || installed) && viable.Length > 0;
+        var managed = viable.Where(f => !DiscoverySignals.IsAuxiliary(f.Path) &&
+            !DiscoverySignals.IsUpdater(f.Path) && DiscoverySignals.HasManagedBundle(f.Path, localFiles)).ToArray();
+        var independent = (game || installed || managed.Length > 0) && viable.Length > 0;
         var coherentRelease = matching.Length > 0 && matching.All(f => f.ReleasePath != null);
         if (!independent && standaloneLauncher == null && viable.Length > 0 && viable.All(f => DiscoverySignals.IsAuxiliary(f.Path)))
             return Unresolved(DiscoveryDisposition.Component,
@@ -204,7 +222,7 @@ public static class ApplicationDiscovery
             return Unresolved(DiscoveryDisposition.PossibleCollection,
                 "Distinct executable stems may represent independent products or components. A single product identity is unconfirmed.", true);
         var nestedNameOnly = folder.Depth > 1 && !independent && !coherentRelease;
-        if (folder.ParentHasExecutable && !(independent && matching.Length > 0))
+        if (folder.ParentHasExecutable && !(independent && (matching.Length > 0 || managed.Length > 0)))
             return Unresolved(DiscoveryDisposition.Unknown,
                 "An ancestor also contains an executable. Independent product and component ownership remain competing hypotheses.", true)
                 with { Uncertainty = DiscoveryUncertainty.CompetingRoles };
@@ -226,6 +244,7 @@ public static class ApplicationDiscovery
         if (standaloneLauncher != null)
             evidence.Add("A direct launcher has no other primary executable in this folder. Standalone use is a weak hypothesis.");
         if (game) evidence.Add("Game runtime marker found.");
+        if (managed.Length > 0) evidence.Add("Managed entry point sidecars found; product ownership is unverified.");
         evidence.Add(installed ? "Uninstaller present; installation is inferred, not verified." :
             "Folder-runnable candidate; installation was not verified.");
         return new(folder.Path, name, game ? TypeEntity.Game : TypeEntity.Application,
@@ -233,7 +252,8 @@ public static class ApplicationDiscovery
             main?.Path, components, evidence.ToArray(), ambiguous)
         {
             Disposition = DiscoveryDisposition.Product, Uncertainty = ambiguous ? DiscoveryUncertainty.MultipleLaunchTargets : DiscoveryUncertainty.None,
-            LaunchCandidates = candidates, ReleasePaths = releases, ExecutableHypotheses = hypotheses
+            LaunchCandidates = candidates, ReleasePaths = releases, ExecutableHypotheses = hypotheses,
+            ProductHypotheses = productHypotheses
         };
     }
 }

@@ -5,6 +5,39 @@ namespace CORE.Library;
 
 public class AppLibrary
 {
+    public sealed record FolderBinding(string ProductId, string Name, string InstallationPath, string FolderPath, string Role);
+    private readonly List<FolderBinding> _bindings = [];
+    public IReadOnlyList<FolderBinding> FolderBindings => _bindings;
+
+    /// <summary>Build explicit associations from catalog records without probing their paths.</summary>
+    public static AppLibrary FromCatalog(IEnumerable<CatalogEntry> entries)
+    {
+        var library = new AppLibrary();
+        foreach (var entry in entries)
+        {
+            var id = entry.Id.ToString("N");
+            library._products.Add(id, new Product(entry.DisplayName ?? entry.DetectedName, TypeEntity.Application, id));
+            foreach (var folder in entry.Folders.Where(f => !CatalogStore.IsExcluded(entry, f.Path)))
+                library._bindings.Add(new(id, entry.DisplayName ?? entry.DetectedName, entry.Path, folder.Path, folder.Role));
+        }
+        return library;
+    }
+
+    public FolderBinding[] BindingsFor(string folder)
+    {
+        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        return _bindings.Where(b => PathComparer.Equals(path, b.FolderPath) ||
+            path.StartsWith(Path.EndsInDirectorySeparator(b.FolderPath) ? b.FolderPath :
+                b.FolderPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
+
+    internal void AddBindings(string id, string name, string installation, IEnumerable<CatalogFolder> folders)
+    {
+        foreach (var folder in folders)
+            _bindings.Add(new(id, name, installation, folder.Path, folder.Role));
+    }
+
+    private static readonly StringComparer PathComparer = StringComparer.OrdinalIgnoreCase;
     // ── Состояние ─────────────────────────────────────────────────────────────
 
     readonly Dictionary<string, Namespace> _namespaces = new(StringComparer.OrdinalIgnoreCase);

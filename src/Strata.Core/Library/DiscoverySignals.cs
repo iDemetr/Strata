@@ -43,6 +43,22 @@ internal static class DiscoverySignals
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return names.Contains("AppxManifest.xml") && names.Contains("AppxBlockMap.xml");
     }
+
+    // Managed application sidecars corroborate an entry point without proving product ownership.
+    internal static string[] ManagedSidecars(string executable, IReadOnlyDictionary<string, CandidateFile> files)
+    {
+        return new[] { ".dll", ".deps.json", ".runtimeconfig.json" }
+            .Select(extension => Path.ChangeExtension(executable, extension))
+            .Where(path => files.ContainsKey(path)).Select(path => files[path].Path).ToArray();
+    }
+
+    internal static bool HasManagedBundle(string executable, IReadOnlyDictionary<string, CandidateFile> files)
+    {
+        var sidecars = ManagedSidecars(executable, files).Select(Path.GetFileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var stem = Path.GetFileNameWithoutExtension(executable);
+        return sidecars.Contains(stem + ".dll") && sidecars.Contains(stem + ".runtimeconfig.json");
+    }
     internal static bool HasAnchor(string name, IEnumerable<CandidateFile> files)
     {
         var list = files.Where(f => f.LaunchLocation).ToArray();
