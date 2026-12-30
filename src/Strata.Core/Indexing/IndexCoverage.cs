@@ -15,6 +15,8 @@ public sealed record IndexCoverageReport(string? RequestedPath, string Scope, bo
     IndexIssue[] Issues, string[] PathGaps, CoverageJournal Journal)
 {
     public VolumeTopology? Topology { get; init; }
+    public CORE.Plugins.Monitoring.MonitorGap[] MonitorGaps { get; init; } = [];
+    public DateTimeOffset? MonitorCheckpointUtc { get; init; }
 }
 
 public static partial class PathIndex
@@ -170,7 +172,8 @@ public static partial class PathIndex
         var journal = header.Journal;
         return new(scope, coverage, header.AllVolumes, header.RefreshedUtc, total.Snapshot(), roots, issues,
             gaps.Order(Paths).ToArray(), new(journal != null, journal?.Roots ?? [], journal?.Retention, "NotAssessed"))
-        { Topology = header.Topology };
+        { Topology = header.Topology, MonitorCheckpointUtc = header.MonitorCheckpointUtc,
+            MonitorGaps = (header.MonitorGaps ?? []).Where(g => scope == null || Within(g.Root, scope) || Within(scope, g.Root)).ToArray() };
     }
 
     private static string ValidateScopedEntry(IndexEntry entry, string[] roots)

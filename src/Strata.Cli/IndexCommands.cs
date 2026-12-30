@@ -8,6 +8,7 @@ internal static class IndexCommands
 {
     internal const string Help = """
       index build <database> <root> [--root <root> ...] [--metadata]
+      index volumes [--summary]
       index build <database> --all-volumes
       index import <legacy-json> <new-database>
       index enrich <database> <absolute-exe-or-lnk> [...]
@@ -29,6 +30,7 @@ internal static class IndexCommands
     internal static bool Run(string[] args)
     {
         if (args.Length == 0 || args[0] != "index") return false;
+        if (VolumePreviewCommands.Run(args)) return true;
         if (UnconventionalCommands.Run(args)) return true;
         if (IndexChangeCommands.Run(args)) return true;
         if (IndexJournalCommands.Run(args)) return true;
@@ -176,5 +178,42 @@ internal static class IndexCommands
     private static void PrintIssues(IEnumerable<IndexIssue> issues)
     {
         foreach (var issue in issues) Console.Error.WriteLine($"Coverage issue: {issue.Path} | {issue.Reason}");
+    }
+}
+
+internal static class VolumePreviewCommands
+{
+    internal static bool Run(string[] args)
+    {
+        if (args.Length < 2 || args[0] != "index" || args[1] != "volumes") return false;
+        if (args.Length != 2 && !(args.Length == 3 && args[2] == "--summary"))
+            throw new ArgumentException("index volumes [--summary]");
+
+        var observedUtc = DateTimeOffset.UtcNow;
+        var observation = new WindowsVolumeTopologySource().Enumerate(observedUtc);
+        var available = observation.Volumes.Count(v => v.Available && v.Mounts.Length > 0);
+        if (args.Length == 3)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                Volumes = observation.Volumes.Length,
+                Available = available,
+                Unavailable = observation.Volumes.Length - available,
+                Mounts = observation.Volumes.Sum(v => v.Mounts.Length),
+                Failures = observation.Failures.Length
+            }));
+        }
+        else
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                Scope = "Volume topology only",
+                Status = "Directories and files not scanned; nothing saved",
+                ObservedUtc = observedUtc,
+                observation.Volumes,
+                observation.Failures
+            }, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        return true;
     }
 }

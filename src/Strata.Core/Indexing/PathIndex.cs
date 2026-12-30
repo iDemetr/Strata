@@ -15,6 +15,8 @@ public sealed record PathIndexDocument(int Version, string[] Roots, IndexEntry[]
 {
     public bool AllVolumes { get; init; }
     public VolumeTopology? Topology { get; init; }
+    public CORE.Plugins.Monitoring.MonitorGap[]? MonitorGaps { get; init; }
+    public DateTimeOffset? MonitorCheckpointUtc { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IndexJournalState? Journal { get; init; }
 }
@@ -198,7 +200,8 @@ public static partial class PathIndex
             }
         }
         return new(Version, selected, entries.Values.OrderBy(e => e.Path, Paths).ToArray(),
-            issues.OrderBy(i => i.Path, Paths).ToArray(), timestamp) { Journal = Pruned(previous?.Journal, timestamp) };
+            issues.OrderBy(i => i.Path, Paths).ToArray(), timestamp) { Journal = Pruned(previous?.Journal, timestamp),
+            MonitorGaps = previous?.MonitorGaps, MonitorCheckpointUtc = previous?.MonitorCheckpointUtc };
     }
 
     public static IndexEntry[] Search(PathIndexDocument index, string query, IndexSearchMode mode = IndexSearchMode.Name)

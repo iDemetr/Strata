@@ -1,0 +1,190 @@
+using CORE.Indexing;
+using CORE.Plugins.Monitoring;
+using Xunit;
+
+namespace Strata.Core.Tests;
+
+public sealed class IndexMonitorTests
+{
+    private sealed class ModelSource(string root) : IMonitorSource
+    {
+        public bool Offline { get; set; }
+        public bool Disposed { get; private set; }
+        public int Reads { get; private set; }
+        public Action? OnRead { get; set; }
+        public List<IndexNode> Nodes { get; } = [];
+        private Action<MonitorHint>? notify;
+
+        public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> callback)
+        {
+            notify = callback;
+            return [new(root, Offline ? "Unavailable" : "Watching")];
+        }
+
+        public IReadOnlyList<IndexNode> ReadDirectory(string path)
+        {
+            Reads++;
+            OnRead?.Invoke();
+            if (Offline) throw new DriveNotFoundException();
+            if (!StringComparer.OrdinalIgnoreCase.Equals(path, root)) throw new DirectoryNotFoundException();
+            return Nodes.ToArray();
+        }
+
+        public void Send(string? path, IndexChangeKind kind) => notify!(new(path, kind));
+        public void SendMove(string path, string destination) => notify!(new(path, IndexChangeKind.Move, destination));
+        public void Dispose() => Disposed = true;
+    }
+
+    [Fact]
+    public void CancellationBeforeAndDuringReconciliationDoesNotCommit()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("cancel.sqlite");
+        var root = fixture.PathFor("fictional");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new ModelSource(root);
+        source.Nodes.Add(new(Path.Combine(root, "old.dat"), false, now, SizeBytes: 1));
+        PathIndex.WriteDatabase(database, PathIndex.Build([root], source, now: now), null);
+        using var monitor = new IndexMonitor(database, source);
+        using var before = new CancellationTokenSource();
+        before.Cancel();
+        Assert.Throws<OperationCanceledException>(() => monitor.Tick(now.AddSeconds(1), before.Token));
+        using var during = new CancellationTokenSource();
+        source.Nodes.Clear();
+        source.OnRead = during.Cancel;
+        Assert.Throws<OperationCanceledException>(() => monitor.Tick(now.AddSeconds(2), during.Token));
+        var saved = PathIndex.Load(database);
+        Assert.Contains(saved.Entries, e => e.Path.EndsWith("old.dat", StringComparison.Ordinal));
+        Assert.Null(saved.MonitorCheckpointUtc);
+        source.OnRead = null;
+        monitor.Tick(now.AddSeconds(3));
+        Assert.DoesNotContain(PathIndex.Load(database).Entries, e => e.Path.EndsWith("old.dat", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RenameRequiresMatchingObservedMetadata()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("rename.sqlite");
+        var root = fixture.PathFor("fictional");
+        var old = Path.Combine(root, "old.dat");
+        var target = Path.Combine(root, "new.dat");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new ModelSource(root);
+        source.Nodes.Add(new(old, false, now, SizeBytes: 4));
+        var index = PathIndex.ConfigureJournal(PathIndex.Build([root], source, now: now), [root], TimeSpan.FromDays(1), now);
+        PathIndex.WriteDatabase(database, index, null);
+        using var monitor = new IndexMonitor(database, source);
+        monitor.Tick(now.AddSeconds(1));
+        source.Nodes[0] = new(target, false, now, SizeBytes: 4);
+        source.Send(old, IndexChangeKind.Move); // A missing destination cannot establish a rename.
+        monitor.Tick(now.AddSeconds(2));
+        Assert.Contains(PathIndex.Load(database).Entries, e => e.Path == target);
+        Assert.Empty(PathIndex.ReadJournal(PathIndex.Load(database), now.AddSeconds(2)));
+        var next = Path.Combine(root, "next.dat");
+        source.Nodes[0] = new(next, false, now, SizeBytes: 4);
+        source.SendMove(target, next);
+        monitor.Tick(now.AddSeconds(3));
+        Assert.Single(PathIndex.ReadJournal(PathIndex.Load(database), now.AddSeconds(3)));
+    }
+
+    [Fact]
+    public void OverflowDuringReconciliationForcesAnotherScan()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("overflow.sqlite");
+        var root = fixture.PathFor("fictional");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new ModelSource(root);
+        PathIndex.WriteDatabase(database, PathIndex.Build([root], source, now: now), null);
+        using var monitor = new IndexMonitor(database, source);
+        source.OnRead = () => { source.OnRead = null; source.Send(null, IndexChangeKind.Offline); };
+        monitor.Tick(now.AddSeconds(1));
+        Assert.Contains(PathIndex.Load(database).MonitorGaps!, g => g.Reason == "EventOverflow");
+        var reads = source.Reads;
+        monitor.Tick(now.AddSeconds(2));
+        Assert.True(source.Reads > reads);
+    }
+
+    [Fact]
+    public void ConcurrentScopeChangeCannotBeOverwrittenByReconciliation()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("scope.sqlite");
+        var root = fixture.PathFor("fictional");
+        var other = fixture.PathFor("other");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new ModelSource(root);
+        PathIndex.WriteDatabase(database, PathIndex.Build([root], source, now: now), null);
+        using var monitor = new IndexMonitor(database, source);
+        source.OnRead = () =>
+        {
+            source.OnRead = null;
+            var replacement = PathIndex.Build([other], new ModelSource(other), now: now);
+            PathIndex.Save(database, replacement);
+        };
+        Assert.Throws<IOException>(() => monitor.Tick(now.AddSeconds(1)));
+        Assert.Equal(other, Assert.Single(PathIndex.Load(database).Roots));
+        Assert.Null(PathIndex.Load(database).MonitorCheckpointUtc);
+    }
+
+    [Fact]
+    public void HintsReconcileIncrementallyAndOfflineEvidenceSurvives()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("index.sqlite");
+        var root = fixture.PathFor("fictional");
+        var file = Path.Combine(root, "sample.dat");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var source = new ModelSource(root);
+        source.Nodes.Add(new(file, false, now, SizeBytes: 10));
+        var index = PathIndex.Build([root], source, now: now);
+        PathIndex.WriteDatabase(database, index, null);
+        using (var monitor = new IndexMonitor(database, source))
+        {
+            monitor.Tick(now.AddSeconds(1));
+            source.Nodes[0] = new(file, false, now.AddSeconds(2), SizeBytes: 20);
+            source.Send(file, IndexChangeKind.Modify);
+            source.Send(file, IndexChangeKind.Modify);
+            monitor.Tick(now.AddSeconds(3));
+            Assert.Equal(20L, PathIndex.Load(database).Entries.Single(e => e.Path == file).SizeBytes);
+            Assert.Null(PathIndex.Load(database).Journal);
+            source.Offline = true;
+            monitor.Tick(now.AddSeconds(4));
+            Assert.True(PathIndex.Load(database).Entries.Single(e => e.Path == file).Stale);
+            var reads = source.Reads;
+            monitor.Tick(now.AddSeconds(5));
+            Assert.Equal(reads, source.Reads);
+            source.Offline = false;
+            monitor.Tick(now.AddSeconds(6));
+            Assert.False(PathIndex.Load(database).Entries.Single(e => e.Path == file).Stale);
+            Assert.Contains(PathIndex.Coverage(database).MonitorGaps, g => g.Reason == "SourceUnavailable");
+        }
+        Assert.True(source.Disposed);
+        using var restarted = new IndexMonitor(database, new ModelSource(root));
+        restarted.Tick(now.AddSeconds(10));
+        Assert.Contains(PathIndex.Coverage(database).MonitorGaps, g => g.Reason == "MonitorStopped" && g.UntilUtc == now.AddSeconds(10));
+    }
+
+    [Fact]
+    public void LostNotificationsCauseListingWithoutInventingJournalEvents()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("index.sqlite");
+        var root = fixture.PathFor("fictional");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new ModelSource(root);
+        var index = PathIndex.Build([root], source, now: now);
+        index = PathIndex.ConfigureJournal(index, [root], TimeSpan.FromDays(1), now);
+        PathIndex.WriteDatabase(database, index, null);
+        using var monitor = new IndexMonitor(database, source);
+        monitor.Tick(now.AddSeconds(1));
+        source.Nodes.Add(new(Path.Combine(root, "missed.dat"), false, now, SizeBytes: 3));
+        source.Send(null, IndexChangeKind.Offline);
+        monitor.Tick(now.AddSeconds(2));
+        var result = PathIndex.Load(database);
+        Assert.Contains(result.Entries, e => e.Path.EndsWith("missed.dat", StringComparison.Ordinal));
+        Assert.Empty(PathIndex.ReadJournal(result, now.AddSeconds(2)));
+        Assert.Contains(result.MonitorGaps!, g => g.Reason == "EventOverflow");
+    }
+}
