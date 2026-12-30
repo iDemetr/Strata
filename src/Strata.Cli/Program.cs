@@ -33,6 +33,8 @@ try
             Console.WriteLine(HistoryCommands.Help);
             Console.WriteLine(PassportCommands.Help);
             Console.WriteLine(IndexCommands.Help);
+            Console.WriteLine(IndexChangeCommands.Help);
+            Console.WriteLine(ReviewCommands.Help);
 
             break;
         case ["scan", _] or ["scan", _, "--inspect", _]:

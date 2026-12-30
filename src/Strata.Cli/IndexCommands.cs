@@ -1,20 +1,31 @@
 using CORE.Indexing;
 using CORE.Library;
+using CORE.History;
+using System.Text.Json;
 
 internal static class IndexCommands
 {
     internal const string Help = """
       index build <json> <root> [--root <root> ...]
+      index build <json> --all-volumes
       index search <json> <query> [--name|--path] [--installation <folder>]
       index status <json>
+      index map <json> [--installation <folder>]
+      index applications <json> <history>
     """;
 
     internal static bool Run(string[] args)
     {
         if (args.Length == 0 || args[0] != "index") return false;
+        if (IndexChangeCommands.Run(args)) return true;
+        if (ReviewCommands.Run(args)) return true;
         switch (args)
         {
+            case ["index", "build", var file, "--all-volumes"]:
+                PrintStatus(PathIndex.RefreshAllVolumes(file));
+                break;
             case ["index", "build", var file, var root, .. var options]:
+                if (root.StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException(Help);
                 var roots = new List<string> { root };
                 for (var i = 0; i < options.Length; i += 2)
                 {
@@ -58,6 +69,15 @@ internal static class IndexCommands
             case ["index", "status", var file]:
                 PrintStatus(PathIndex.Load(file));
                 break;
+            case ["index", "map", _] or ["index", "map", _, "--installation", _]:
+                var report = StorageMap.Build(PathIndex.Load(args[2]), args.Length == 5 ? args[4] : null);
+                Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+                break;
+            case ["index", "applications", var indexPath, var historyPath]:
+                var applications = ApplicationStorage.Build(PathIndex.Load(indexPath),
+                    CollectionHistory.LatestReviewObservations(historyPath));
+                Console.WriteLine(JsonSerializer.Serialize(applications, new JsonSerializerOptions { WriteIndented = true }));
+                break;
             default:
                 throw new ArgumentException(Help);
         }
@@ -67,7 +87,7 @@ internal static class IndexCommands
     private static void PrintStatus(PathIndexDocument index)
     {
         Console.WriteLine($"Refreshed: {index.RefreshedUtc:O} | Entries: {index.Entries.Length} | " +
-                          $"Stale: {index.Entries.Count(e => e.Stale)}");
+                          $"Stale: {index.Entries.Count(e => e.Stale)} | All volumes: {index.AllVolumes}");
         foreach (var root in index.Roots) Console.WriteLine($"Root: {root}");
         PrintIssues(index.Issues);
     }
