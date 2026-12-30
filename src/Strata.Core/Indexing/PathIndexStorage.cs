@@ -310,8 +310,8 @@ public static partial class PathIndex
             progress.Check();
             if ((i & 1023) == 0) progress.Tick();
             var entry = index.Entries[i];
-            if (entry.IsDirectory || entry.Stale || Blocked(entry.Path) || !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                entry.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))) continue;
+            if (entry.IsDirectory || entry.Stale || !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                entry.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) || Blocked(entry.Path)) continue;
             index.Entries[i] = entry with { Metadata = verified(entry.Path) ?
                 ObserveFile(entry.Path, entry, verified) : new(null, null, "ChangedDuringRead") };
         }
@@ -365,14 +365,20 @@ public static partial class PathIndex
         var targets = catalog.Entries.GroupBy(e => Path.Combine(e.Path, e.Executable), Paths)
             .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().Sha256, Paths);
         var blocked = index.Issues.Select(i => i.Path)
-            .Concat(index.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToArray();
+            .Concat(index.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToHashSet(Paths);
+        bool Blocked(string path)
+        {
+            for (string? p = path; p != null; p = Path.GetDirectoryName(p))
+                if (blocked.Contains(p)) return true;
+            return false;
+        }
         var proofs = new List<IndexedIdentityProof>();
         foreach (var e in index.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (e.IsDirectory || e.Stale || e.LastSeenUtc != index.RefreshedUtc || e.SizeBytes == null ||
                 !e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !targets.TryGetValue(e.Path, out var expected) ||
-                blocked.Any(p => Within(e.Path, p))) continue;
+                Blocked(e.Path)) continue;
             bool Unchanged()
             {
                 if (!verified(e.Path)) return false;

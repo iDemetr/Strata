@@ -100,7 +100,7 @@ public static class InventorySources
         foreach (var e in index.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (e.IsDirectory || e.Stale || e.LastSeenUtc != index.RefreshedUtc || Blocked(e.Path)) continue;
+            if (e.IsDirectory || e.Stale || e.LastSeenUtc != index.RefreshedUtc) continue;
             var name = Path.GetFileName(e.Path);
             UnconventionalSourceKind kind;
             if (Paths.Equals(name, "AppxManifest.xml")) kind = UnconventionalSourceKind.ApplicationManifest;
@@ -109,6 +109,7 @@ public static class InventorySources
                      Paths.Equals(Path.GetFileName(Path.GetDirectoryName(e.Path)), "steamapps"))
                 kind = UnconventionalSourceKind.SteamManifest;
             else continue;
+            if (Blocked(e.Path)) continue;
             if (transient.Count >= UnconventionalEvidence.MaxSources)
             { issues.Add(new("Manifests", "SourceLimit")); break; }
             try
@@ -126,7 +127,9 @@ public static class InventorySources
         }
         // Normalize to the minimal fields consumed by the offline evaluator.
         cancellationToken.ThrowIfCancellationRequested();
-        var evaluation = UnconventionalEvidence.Evaluate(index, transient);
+        var evaluation = transient.Count == 0 ? new UnconventionalReport(index.Roots, index.Issues, [], [], []) :
+            UnconventionalEvidence.Evaluate(index, transient, includeRegistry: false,
+                indexedEntries: null, includeExecutableObservations: false);
         issues.AddRange(evaluation.Rejected.Select(r => new InventoryIssue("Manifests", r)));
         var normalized = new List<UnconventionalSource>();
         var byPath = transient.ToDictionary(s => s.SourcePath, Paths);

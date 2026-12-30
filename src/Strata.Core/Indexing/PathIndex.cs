@@ -109,9 +109,36 @@ public static partial class PathIndex
         var topology = VolumeTopology.Reconcile(observed, previous?.Topology, timestamp);
         if (previous is { Topology: null } && previous.Entries.Length > 0)
             throw new InvalidOperationException("The legacy index has no volume identities. Create a separate new database.");
-        var rebased = previous?.Entries.Select(e => VolumeTopology.Rebase(e, previous.Topology, topology)).ToArray() ?? [];
-        if (rebased.Any(e => e == null))
-            throw new InvalidOperationException("A previous volume has no safe mount path. Create a separate new database to preserve this index.");
+        IndexEntry[] rebased = [];
+        if (previous != null)
+        {
+            var rebaser = new VolumeTopology.Rebaser(previous.Topology, topology);
+            HashSet<string>? unique = null;
+            rebased = previous.Entries;
+            var count = 0;
+            for (var i = 0; i < previous.Entries.Length; i++)
+            {
+                progress.Check();
+                var entry = previous.Entries[i];
+                var mapped = rebaser.Rebase(entry) ?? throw new InvalidOperationException(
+                    "A previous volume has no safe mount path. Create a separate new database to preserve this index.");
+                if (unique == null)
+                {
+                    if (ReferenceEquals(mapped, entry))
+                    {
+                        count++;
+                        continue;
+                    }
+                    // Validation established that the unchanged prefix has unique paths.
+                    unique = new HashSet<string>(Paths);
+                    for (var j = 0; j < i; j++) unique.Add(previous.Entries[j].Path);
+                    rebased = new IndexEntry[previous.Entries.Length];
+                    Array.Copy(previous.Entries, rebased, i);
+                }
+                if (unique.Add(mapped.Path)) rebased[count++] = mapped;
+            }
+            if (unique != null && count != rebased.Length) Array.Resize(ref rebased, count);
+        }
         var roots = topology.Volumes.Where(v => v.Root != null).Select(v => v.Root!).Distinct(Paths).ToArray();
         if (roots.Length == 0 && previous?.Journal != null)
             throw new InvalidOperationException("Disable the journal before changing its indexed scope.");
@@ -124,7 +151,7 @@ public static partial class PathIndex
         var reusable = previous == null ? null : previous with
         {
             Roots = roots, AllVolumes = true, Topology = topology, Issues = [],
-            Entries = rebased.OfType<IndexEntry>().DistinctBy(e => e.Path, Paths).ToArray()
+            Entries = rebased
         };
         var unavailable = topology.Volumes.Where(v => v.Root != null && !v.Available)
             .Select(v => v.Root!).ToHashSet(Paths);
@@ -172,11 +199,12 @@ public static partial class PathIndex
         var issues = new List<IndexIssue>();
         var pending = new PriorityQueue<string, (int Priority, long Order)>();
         long sequence = 0;
+        var selectedSet = selected.ToHashSet(Paths);
         string[] priorities = mounts == null ? [] : selected.SelectMany(root =>
             CORE.Plugins.Configuration.PluginSettings.Current.Scan.PriorityFolders
                 .Select(name => Path.Combine(root, name))).ToArray();
         void Enqueue(string path) => pending.Enqueue(path,
-            (selected.Contains(path, Paths) ? 0 : priorities.Any(root => Within(path, root)) ? 1 : 2, sequence++));
+            (selectedSet.Contains(path) ? 0 : IsPriority(path, priorities) ? 1 : 2, sequence++));
         foreach (var root in selected) Enqueue(root);
 
         while (pending.TryDequeue(out var directory, out _))
@@ -303,20 +331,38 @@ public static partial class PathIndex
         catch (PathTooLongException) { return false; }
     }
 
-    private static bool Within(string path, string root) => Paths.Equals(path, root) ||
-        path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
-            StringComparison.OrdinalIgnoreCase);
+    private static bool Within(string path, string root)
+    {
+        if (path.Length < root.Length || !path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return false;
+        return path.Length == root.Length || Path.EndsInDirectorySeparator(root) ||
+            path[root.Length] == Path.DirectorySeparatorChar;
+    }
+
+    private static bool IsPriority(string path, string[] priorities)
+    {
+        foreach (var root in priorities)
+            if (Within(path, root)) return true;
+        return false;
+    }
 
     private static bool Excluded(string path, string? output)
     {
         if (output == null) return false;
-        if (Paths.Equals(path, output) || Paths.Equals(path, output + ".lock") ||
-            Paths.Equals(path, output + "-journal") || Paths.Equals(path, output + "-wal") ||
-            Paths.Equals(path, output + "-shm")) return true;
-        var prefix = output + ".";
-        return path.Length == prefix.Length + 32 + 4 &&
-            path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) &&
-            Guid.TryParseExact(path[prefix.Length..^4], "N", out _);
+        var extra = path.Length - output.Length;
+        if (extra != 0 && extra != 4 && extra != 5 && extra != 8 && extra != 37) return false;
+        if (!path.StartsWith(output, StringComparison.OrdinalIgnoreCase)) return false;
+        var suffix = path.AsSpan(output.Length);
+        return extra switch
+        {
+            0 => true,
+            4 => suffix.Equals("-wal", StringComparison.OrdinalIgnoreCase) ||
+                 suffix.Equals("-shm", StringComparison.OrdinalIgnoreCase),
+            5 => suffix.Equals(".lock", StringComparison.OrdinalIgnoreCase),
+            8 => suffix.Equals("-journal", StringComparison.OrdinalIgnoreCase),
+            37 => suffix[0] == '.' && suffix[33..].Equals(".tmp", StringComparison.OrdinalIgnoreCase) &&
+                  Guid.TryParseExact(suffix[1..33], "N", out _),
+            _ => false
+        };
     }
 
     private sealed class DirectoryRedirectException : IOException;

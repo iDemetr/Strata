@@ -58,30 +58,54 @@ public sealed record VolumeTopology(DateTimeOffset EnumeratedUtc, IndexedVolume[
             observation.Failures);
     }
 
-    internal static bool SameVolume(string path, VolumeTopology? before, VolumeTopology after)
+    private sealed class MountLookup(VolumeTopology? topology)
     {
-        var a = Owner(path, before).Volume;
-        var b = Owner(path, after).Volume;
-        return a != null && b != null && StringComparer.OrdinalIgnoreCase.Equals(a.Identity, b.Identity);
+        private readonly (IndexedVolume Volume, string Mount)[] mounts = (topology?.Volumes ?? [])
+            .SelectMany(v => v.Mounts.Select(m => (Volume: v, Mount: m)))
+            .OrderByDescending(x => x.Mount.Length).ToArray();
+
+        internal (IndexedVolume? Volume, string? Mount) Owner(string path)
+        {
+            foreach (var item in mounts)
+                if (PathIndex.VolumeWithin(path, item.Mount)) return item;
+            return default;
+        }
     }
 
-    private static (IndexedVolume? Volume, string? Mount) Owner(string path, VolumeTopology? topology) =>
-        topology?.Volumes.SelectMany(v => v.Mounts.Select(m => (Volume: (IndexedVolume?)v, Mount: (string?)m)))
-            .Where(x => PathIndex.VolumeWithin(path, x.Mount!))
-            .OrderByDescending(x => x.Mount!.Length).FirstOrDefault() ?? default;
-
-    internal static IndexEntry? Rebase(IndexEntry entry, VolumeTopology? before, VolumeTopology after)
+    internal sealed class Rebaser
     {
-        var (old, mount) = Owner(entry.Path, before);
-        if (old == null || mount == null) return null;
-        var current = after.Volumes.FirstOrDefault(v =>
-            StringComparer.OrdinalIgnoreCase.Equals(v.Identity, old.Identity));
-        if (current?.Root == null) return null;
-        var relative = Path.GetRelativePath(mount, entry.Path);
-        var path = relative == "." ? current.Root : Path.GetFullPath(Path.Combine(current.Root, relative));
-        if (!StringComparer.OrdinalIgnoreCase.Equals(Owner(path, after).Volume?.Identity, current.Identity)) return null;
-        return StringComparer.OrdinalIgnoreCase.Equals(path, entry.Path) ? entry :
-            entry with { Path = path, Metadata = null, Stale = true };
+        private readonly MountLookup before;
+        private readonly MountLookup after;
+        private readonly Dictionary<string, IndexedVolume> current;
+
+        internal Rebaser(VolumeTopology? before, VolumeTopology after)
+        {
+            this.before = new(before);
+            this.after = new(after);
+            current = after.Volumes.ToDictionary(v => v.Identity, StringComparer.OrdinalIgnoreCase);
+        }
+
+        internal IndexEntry? Rebase(IndexEntry entry)
+        {
+            var (old, mount) = before.Owner(entry.Path);
+            if (old == null || mount == null || !current.TryGetValue(old.Identity, out var volume) ||
+                volume.Root == null) return null;
+            if (StringComparer.OrdinalIgnoreCase.Equals(mount, volume.Root) &&
+                StringComparer.OrdinalIgnoreCase.Equals(after.Owner(entry.Path).Volume?.Identity, volume.Identity))
+                return entry;
+            var relative = Path.GetRelativePath(mount, entry.Path);
+            var path = relative == "." ? volume.Root : Path.GetFullPath(Path.Combine(volume.Root, relative));
+            if (!StringComparer.OrdinalIgnoreCase.Equals(after.Owner(path).Volume?.Identity, volume.Identity)) return null;
+            return StringComparer.OrdinalIgnoreCase.Equals(path, entry.Path) ? entry :
+                entry with { Path = path, Metadata = null, Stale = true };
+        }
+    }
+
+    internal static bool SameVolume(string path, VolumeTopology? before, VolumeTopology after)
+    {
+        var a = new MountLookup(before).Owner(path).Volume;
+        var b = new MountLookup(after).Owner(path).Volume;
+        return a != null && b != null && StringComparer.OrdinalIgnoreCase.Equals(a.Identity, b.Identity);
     }
 
     internal bool Valid()
