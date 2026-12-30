@@ -14,6 +14,8 @@ dotnet run --project src/Strata.Cli -- index review build "review.json" "index.j
 dotnet run --project src/Strata.Cli -- index review status "review.json"
 dotnet run --project src/Strata.Cli -- index review owners "review.json"
 dotnet run --project src/Strata.Cli -- index review query "review.json" "InkPad" --unresolved
+dotnet run --project src/Strata.Cli -- index review query "review.json" "" --reason ExecutableHint
+dotnet run --project src/Strata.Cli -- index review query "review.json" "" --reason IndexedPossibleProduct
 dotnet run --project src/Strata.Cli -- index review query "review.json" "" --reason NestedExecutable
 dotnet run --project src/Strata.Cli -- index review query "review.json" "" --installation <installation-id>
 ```
@@ -37,6 +39,11 @@ after updating either input. A review does not refresh the index or history.
 | `Shared` | Multiple catalog copies explicitly link the same directory. |
 | `Ambiguous` | Multiple scopes or uncertain identity evidence compete. |
 | `ExecutableHint` | The directory contains an indexed executable filename. Its contents and purpose are unverified. |
+| `IndexedProductCandidate` | Saved filenames and an independent marker support a product candidate. |
+| `IndexedPossibleProduct` | Executable evidence suggests a possible product without establishing its identity. |
+| `IndexedComponent` | The indexed executable evidence suggests a component or maintenance role. |
+| `IndexedRecognitionUnresolved` | The indexed evidence cannot resolve a product role. |
+| `IndexedRecognitionIncomplete`, `IndexedRecognitionStale` | Coverage or freshness limits interpretation of the indexed evidence. |
 | `NestedExecutable` | An executable occurs below a recorded installation directory. It may be a component or another product. |
 | `AmbiguousExecutable` | Multiple executable filenames occur in the directory. |
 | `Stale`, `StaleEvidence` | The directory or executable evidence was retained from an earlier observation. |
@@ -51,3 +58,20 @@ an ID from `owners`, including a tentative observation ID. Scope matches
 describe paths and explicit choices. They do not prove ownership or authorize
 cleanup. An unindexed linked folder can still appear in the owner's recorded
 scopes without a claim that the folder exists.
+
+Indexed recognition uses saved filenames and directory relationships. It can
+surface deeply nested candidates beyond the bounded collection discovery scan.
+Its reasons and executable roles are hypotheses for review. A candidate does
+not become a confirmed catalog copy or acquire ownership through recognition.
+
+Use `--reason IndexedProductCandidate`, `--reason IndexedPossibleProduct` or
+`--reason IndexedComponent` with `index review query` to inspect each level.
+`IndexedRecognitionUnresolved` identifies cases without a resolved role.
+Review the listed executable roles and reasons alongside coverage and freshness.
+An independent game or uninstall marker can support a product candidate when
+the other evidence is coherent. A filename match alone can still be a possible
+product, including at a depth where collection discovery stops. Indexed
+recognition examines directories within the saved index coverage, so omitted,
+inaccessible or stale subtrees remain uncertain. Discovery also limits descent
+through ordinary containers and stops at anchored products. Neither approach
+verifies executable contents or establishes ownership.
