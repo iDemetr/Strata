@@ -73,13 +73,21 @@ public static partial class PathIndex
     /// <summary>Stream a read-only database snapshot. Legacy JSON is decoded in memory.</summary>
     public static IndexCoverageReport Coverage(string indexPath, string? scope = null)
     {
+        return ReadScoped(indexPath, scope, (header, entries) => MeasureCoverage(header, entries, scope));
+    }
+
+    // The callback must consume the sequence before returning. The database and
+    // transaction remain open throughout aggregation.
+    private static T ReadScoped<T>(string indexPath, string? scope,
+        Func<PathIndexDocument, IEnumerable<IndexEntry>, T> measure)
+    {
         if (scope != null && !Canonical(scope))
             throw new ArgumentException("Select an absolute canonical scope.", nameof(scope));
         indexPath = Full(indexPath);
         if (!IsDatabase(indexPath))
         {
             var legacy = Decode(File.ReadAllBytes(indexPath));
-            return MeasureCoverage(legacy, legacy.Entries, scope);
+            return measure(legacy, scope == null ? legacy.Entries : legacy.Entries.Where(e => Within(e.Path, scope)));
         }
         try
         {
@@ -89,7 +97,7 @@ public static partial class PathIndex
             var header = ReadHeader(connection, transaction).Document;
             if (scope != null && !header.Roots.Any(r => Within(scope, r) || Within(r, scope)))
             {
-                var outside = MeasureCoverage(header, [], scope);
+                var outside = measure(header, []);
                 transaction.Commit();
                 return outside;
             }
@@ -110,14 +118,14 @@ public static partial class PathIndex
             {
                 while (reader.Read()) yield return ReadEntry(reader);
             }
-            var report = MeasureCoverage(header, ReadEntries(), scope);
+            var report = measure(header, ReadEntries());
             reader.Close();
             transaction.Commit();
             return report;
         }
         catch (Exception ex) when (ex is SqliteException or JsonException or FormatException or InvalidCastException)
         {
-            throw new InvalidDataException("Cannot inspect index coverage.", ex);
+            throw new InvalidDataException("Cannot read the scoped index.", ex);
         }
     }
 
@@ -138,12 +146,7 @@ public static partial class PathIndex
         var scopeSeen = false;
         foreach (var entry in entries)
         {
-            if (!Canonical(entry.Path) || entry.LastSeenUtc == default || entry.SizeBytes is < 0 ||
-                entry.IsDirectory && (entry.SizeBytes != null || entry.Metadata != null) ||
-                !IndexMetadata.Valid(entry.Path, entry.Metadata))
-                throw new InvalidDataException("Invalid index entry.");
-            var owner = selected.FirstOrDefault(r => Within(entry.Path, r))
-                ?? throw new InvalidDataException("Index entry outside selected roots.");
+            var owner = ValidateScopedEntry(entry, selected);
             if (scope != null && !Within(entry.Path, scope)) continue;
             if (scope != null && Paths.Equals(entry.Path, scope)) scopeSeen = true;
             if (Paths.Equals(entry.Path, owner)) seenRoots.Add(owner);
@@ -164,5 +167,15 @@ public static partial class PathIndex
         var journal = header.Journal;
         return new(scope, coverage, header.AllVolumes, header.RefreshedUtc, total.Snapshot(), roots, issues,
             gaps.Order(Paths).ToArray(), new(journal != null, journal?.Roots ?? [], journal?.Retention, "NotAssessed"));
+    }
+
+    private static string ValidateScopedEntry(IndexEntry entry, string[] roots)
+    {
+        if (!Canonical(entry.Path) || entry.LastSeenUtc == default || entry.SizeBytes is < 0 ||
+            entry.IsDirectory && (entry.SizeBytes != null || entry.Metadata != null) ||
+            !IndexMetadata.Valid(entry.Path, entry.Metadata))
+            throw new InvalidDataException("Invalid index entry.");
+        return roots.FirstOrDefault(r => Within(entry.Path, r))
+            ?? throw new InvalidDataException("Index entry outside selected roots.");
     }
 }

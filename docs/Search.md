@@ -176,3 +176,27 @@ See [index changes](IndexChanges.md) for explicit event batches and
 [directory review](DirectoryReview.md) for unresolved folder evidence.
 The [selective journal](IndexJournal.md) retains imported changes for selected
 indexed roots within the configured retention period.
+
+## Unknown-role storage
+
+```powershell
+dotnet run --project src/Strata.Cli -- index unknown "index.sqlite" "D:\ExampleApps\InkPad" --limit 5
+```
+
+`index unknown <index> <absolute-directory> [--limit N]` reads the saved
+index only. Supply a canonical absolute directory path. The optional positive
+integer limit defaults to 20 buckets. The command does not open indexed paths.
+It includes files whose path-based role is `Unknown`, regardless of ownership.
+Known-role files and directory sizes are excluded. Each file belongs to the
+immediate child directory bucket or the direct-file bucket for the requested
+directory. For example, an unknown file in `InkPad\Data` contributes to `Data`,
+while one directly in `InkPad` contributes to the direct-file bucket.
+
+The JSON ranks buckets by fresh known logical bytes, then by path. Fresh and
+stale counts, known bytes and unknown-size file counts are separate. Totals cover
+all matching files, including buckets omitted by the limit. The report includes
+omitted totals and bucket count, scope coverage, relevant issues and path gaps.
+Missing observations cannot establish zero actual usage. Unknown role does not
+establish unknown ownership or permission to remove data. See
+[SEM-05 and SEM-06](StorageSemantics.md#sem-05-unknown-role-storage-summary) for
+the contract and fictional examples.

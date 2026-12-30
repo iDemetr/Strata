@@ -1,6 +1,7 @@
 using CORE.Indexing;
 using CORE.Library;
 using CORE.History;
+using System.Globalization;
 using System.Text.Json;
 
 internal static class IndexCommands
@@ -17,6 +18,7 @@ internal static class IndexCommands
       index evidence <index> <query>
       index recommend <index> <indexed-folder>
       index map <index> [--installation <folder>]
+      index unknown <index> <absolute-directory> [--limit <positive-integer>]
       index applications <index> <history>
     """;
 
@@ -108,6 +110,15 @@ internal static class IndexCommands
             case ["index", "map", _] or ["index", "map", _, "--installation", _]:
                 var report = StorageMap.Build(PathIndex.Load(args[2]), args.Length == 5 ? args[4] : null);
                 Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+                break;
+            case ["index", "unknown", _, _] or ["index", "unknown", _, _, "--limit", _]:
+                var scope = args[3];
+                if (!Path.IsPathFullyQualified(scope)) throw new ArgumentException("Select an absolute directory path.");
+                var limit = 20;
+                if (args.Length == 6 && (!int.TryParse(args[5], NumberStyles.None, CultureInfo.InvariantCulture, out limit) || limit <= 0))
+                    throw new ArgumentException("The limit must be a positive integer.");
+                var unknown = PathIndex.UnknownStorage(args[2], scope, limit);
+                Console.WriteLine(JsonSerializer.Serialize(unknown, new JsonSerializerOptions { WriteIndented = true }));
                 break;
             case ["index", "applications", var indexPath, var historyPath]:
                 var applications = ApplicationStorage.Build(PathIndex.Load(indexPath),
