@@ -1,5 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Security.Cryptography;
+using CORE.Library;
+using CORE.Plugins.Library;
 
 namespace CORE.Indexing;
 
@@ -102,6 +105,14 @@ public static partial class PathIndex
             !index.Roots.ToHashSet(Paths).SetEquals(index.Topology.Volumes.Where(v => v.Root != null).Select(v => v.Root!))))
             throw new InvalidDataException("Invalid volume topology.");
         ValidateJournal(index);
+        if (index.MonitorCheckpointUtc == default(DateTimeOffset) ||
+            index.MonitorGaps is { } monitorGaps && (monitorGaps.Length > 256 ||
+            monitorGaps.Any(g => g == null || !Canonical(g.Root) || g.FromUtc == default ||
+                g.UntilUtc <= g.FromUtc || index.MonitorCheckpointUtc == null ||
+                g.UntilUtc > index.MonitorCheckpointUtc ||
+                g.Reason is not ("MonitorStopped" or "SourceUnavailable" or "EventOverflow" or
+                    "TopologyUnresolved" or "ReconciledWithoutEvents" or "SourceRebound"))))
+            throw new InvalidDataException("Invalid monitor history.");
     }
 
     /// <summary>Replace only a valid Strata index, or create a new file without overwriting.</summary>
@@ -160,8 +171,11 @@ public static partial class PathIndex
     /// <summary>Explicitly index all enumerated volume roots, retaining unavailable previous volumes.</summary>
     public static PathIndexDocument RefreshAllVolumes(string indexPath)
         => RefreshCore(indexPath, null, new WindowsVolumeTopologySource(), false);
+    internal static PathIndexDocument RefreshInventory(string indexPath, IEnumerable<string>? roots,
+        Action<PathIndexDocument, Func<string, bool>> collect)
+        => RefreshCore(indexPath, roots, roots == null ? new WindowsVolumeTopologySource() : null, true, collect);
     private static PathIndexDocument RefreshCore(string indexPath, IEnumerable<string>? roots, IVolumeTopologySource? volumes,
-        bool metadata)
+        bool metadata, Action<PathIndexDocument, Func<string, bool>>? collect = null)
     {
         indexPath = Full(indexPath);
         EnsurePlainParent(indexPath);
@@ -173,7 +187,15 @@ public static partial class PathIndex
         var index = volumes == null
             ? Build(roots!, source, previous, excludedPath: indexPath)
             : BuildWindowsVolumes(volumes, source, previous, indexPath);
-        if (metadata) ObserveMetadata(index);
+        bool Verified(string path)
+        {
+            if (volumes == null) return true;
+            var volume = index.Topology?.Volumes.Where(v => v.Available && v.Root != null &&
+                Within(path, v.Root)).OrderByDescending(v => v.Root!.Length).FirstOrDefault();
+            return volume?.Root != null && WindowsVolumeTopologySource.Matches(volume.Root, volume.Identity);
+        }
+        if (metadata) ObserveMetadata(index, Verified);
+        collect?.Invoke(index, Verified);
         return SaveCore(indexPath, index, expected, true, previous);
     }
 
@@ -242,24 +264,33 @@ public static partial class PathIndex
     }
 
     // Only fresh results from this explicit traversal are eligible.
-    private static void ObserveMetadata(PathIndexDocument index)
+    private static void ObserveMetadata(PathIndexDocument index, Func<string, bool> verified)
     {
+        var blocked = index.Issues.Select(i => i.Path)
+            .Concat(index.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToHashSet(Paths);
+        bool Blocked(string path)
+        {
+            for (string? p = path; p != null; p = Path.GetDirectoryName(p))
+                if (blocked.Contains(p)) return true;
+            return false;
+        }
         for (var i = 0; i < index.Entries.Length; i++)
         {
             var entry = index.Entries[i];
-            if (entry.IsDirectory || entry.Stale || !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+            if (entry.IsDirectory || entry.Stale || Blocked(entry.Path) || !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
                 entry.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))) continue;
-            index.Entries[i] = entry with { Metadata = ObserveFile(entry.Path, entry) };
+            index.Entries[i] = entry with { Metadata = verified(entry.Path) ?
+                ObserveFile(entry.Path, entry, verified) : new(null, null, "ChangedDuringRead") };
         }
     }
 
-    private static IndexMetadata ObserveFile(string path, IndexEntry entry)
+    private static IndexMetadata ObserveFile(string path, IndexEntry entry, Func<string, bool>? verified = null)
     {
         bool Unchanged()
         {
             EnsurePlainParent(path);
             var file = new FileInfo(path);
-            return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+            return (verified?.Invoke(path) ?? true) && file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
                 file.LastWriteTimeUtc == entry.LastWriteUtc && file.Length == entry.SizeBytes;
         }
         try
@@ -268,6 +299,77 @@ public static partial class PathIndex
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return new(null, null, "ChangedDuringRead");
+    }
+
+    internal static string ReadFreshManifest(IndexEntry entry, Func<string, bool> verified, int limit)
+    {
+        bool Unchanged()
+        {
+            if (!verified(entry.Path)) return false;
+            EnsurePlainParent(entry.Path);
+            var file = new FileInfo(entry.Path);
+            return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                file.Length == entry.SizeBytes && file.LastWriteTimeUtc == entry.LastWriteUtc;
+        }
+        if (entry.IsDirectory || entry.Stale || entry.SizeBytes is null || entry.SizeBytes > limit || !Unchanged())
+            throw new IOException("Manifest is unavailable or changed.");
+        using var stream = new FileStream(entry.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length != entry.SizeBytes) throw new IOException("Manifest changed.");
+        using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
+        var buffer = new char[limit + 1];
+        int count = 0, read;
+        while (count < buffer.Length && (read = reader.Read(buffer, count, buffer.Length - count)) > 0) count += read;
+        if (count > limit || !Unchanged()) throw new IOException("Manifest changed or exceeds limit.");
+        return new string(buffer, 0, count);
+    }
+
+    // Called only during the fresh traversal. Never accept proofs from a saved observation.
+    internal static IndexedIdentityProof[] VerifyCatalog(PathIndexDocument index, ProductCatalog catalog,
+        Func<string, bool> verified)
+    {
+        ProductCards.Validate(catalog.Products, catalog.Entries);
+        var targets = catalog.Entries.GroupBy(e => Path.Combine(e.Path, e.Executable), Paths)
+            .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().Sha256, Paths);
+        var blocked = index.Issues.Select(i => i.Path)
+            .Concat(index.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToArray();
+        var proofs = new List<IndexedIdentityProof>();
+        foreach (var e in index.Entries)
+        {
+            if (e.IsDirectory || e.Stale || e.LastSeenUtc != index.RefreshedUtc || e.SizeBytes == null ||
+                !e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !targets.TryGetValue(e.Path, out var expected) ||
+                blocked.Any(p => Within(e.Path, p))) continue;
+            bool Unchanged()
+            {
+                if (!verified(e.Path)) return false;
+                EnsurePlainParent(e.Path);
+                var file = new FileInfo(e.Path);
+                return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                    file.Length == e.SizeBytes && file.LastWriteTimeUtc == e.LastWriteUtc;
+            }
+            try
+            {
+                if (!Unchanged()) continue;
+                using var stream = new FileStream(e.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (stream.Length != e.SizeBytes) continue;
+                var hash = Convert.ToHexString(SHA256.HashData(stream));
+                if (Unchanged() && Paths.Equals(hash, expected))
+                    proofs.Add(new(e.Path, hash, index.RefreshedUtc));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return proofs.ToArray();
+    }
+
+    public static string ValidateObservationDestination(string database, string output)
+    {
+        database = Full(database);
+        output = Full(output);
+        EnsurePlainParent(database);
+        EnsurePlainParent(output);
+        if (Excluded(output, database) || Paths.Equals(output, database))
+            throw new ArgumentException("Observation output must be separate from the index and its sidecars.");
+        if (File.Exists(output) || Directory.Exists(output)) throw new IOException("Observation output already exists.");
+        return output;
     }
 
     private static void EnsurePlainParent(string path)

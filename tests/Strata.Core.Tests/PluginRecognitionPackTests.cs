@@ -10,7 +10,7 @@ namespace Strata.Core.Tests;
 
 public sealed class PluginRecognitionPackTests : IDisposable
 {
-    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("StrataPacks-");
+    private readonly ConfinedFixture fixture = new();
 
     private const string Pack = """
         {"id":"star-voyage","apiVersion":1,"rules":[
@@ -21,9 +21,9 @@ public sealed class PluginRecognitionPackTests : IDisposable
     [Fact]
     public void PackAddsEvidenceWithoutChangingObservedResults()
     {
-        var folder = root.CreateSubdirectory("Profiles").FullName;
-        var file = Path.Combine(folder, "one.svx");
-        File.WriteAllText(file, "keep");
+        var folder = fixture.DirectoryAt("Profiles");
+        fixture.Write(@"Profiles\one.svx", System.Text.Encoding.UTF8.GetBytes("keep"));
+        var file = fixture.PathFor(@"Profiles\one.svx");
         var modules = ModuleRegistry.CreateBundled();
         var before = FolderInspector.Inspect(folder, modules: modules);
         modules.AddRecognitionPack(Pack);
@@ -46,9 +46,9 @@ public sealed class PluginRecognitionPackTests : IDisposable
     [Fact]
     public void ConflictsKeepObservedRolesOwnersAndOtherPacksVisible()
     {
-        var app = root.CreateSubdirectory("Actual Game").FullName;
-        var folder = root.CreateSubdirectory(@"Actual Game\Cache").FullName;
-        File.WriteAllText(Path.Combine(folder, "slot.sav"), "");
+        var app = fixture.DirectoryAt("Actual Game");
+        var folder = fixture.DirectoryAt(@"Actual Game\Cache");
+        fixture.Write(@"Actual Game\Cache\slot.sav", []);
         var library = AppLibrary.FromApplicationFolders([app]);
         var modules = ModuleRegistry.CreateBundled();
         modules.AddRecognitionPack("""
@@ -86,15 +86,16 @@ public sealed class PluginRecognitionPackTests : IDisposable
     public void InvalidPacksAreRejectedAtomically(string json)
     {
         var modules = ModuleRegistry.CreateBundled();
+        var before = modules.List();
         Assert.Throws<InvalidDataException>(() => modules.AddRecognitionPack(json));
-        Assert.Equal(6, modules.List().Length);
+        Assert.Equal(before, modules.List());
     }
 
     [Fact]
     public void DuplicatePackIsRejectedAndUnknownProgramHasNoInferredOwner()
     {
-        var folder = root.CreateSubdirectory("Profiles").FullName;
-        File.WriteAllText(Path.Combine(folder, "one.svx"), "");
+        var folder = fixture.DirectoryAt("Profiles");
+        fixture.Write(@"Profiles\one.svx", []);
         var modules = ModuleRegistry.CreateBundled();
         modules.AddRecognitionPack(Pack);
         Assert.Throws<InvalidDataException>(() => modules.AddRecognitionPack(Pack));
@@ -102,9 +103,9 @@ public sealed class PluginRecognitionPackTests : IDisposable
         Assert.Equal("NoMatch", report.Outcome);
         Assert.Empty(report.Owners);
         Assert.Single(report.PackHints);
-        File.Delete(Path.Combine(folder, "one.svx"));
+        File.Delete(fixture.PathFor(@"Profiles\one.svx"));
         Assert.Empty(FolderInspector.Inspect(folder, modules: modules).PackHints);
     }
 
-    public void Dispose() => root.Delete(recursive: true);
+    public void Dispose() => fixture.Dispose();
 }

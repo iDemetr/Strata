@@ -1,84 +1,9 @@
 using CORE.Library;
 using CORE.Logic.Detectors;
+using CORE.Plugins.Configuration;
+using System.Text.Json;
 
 namespace CORE.Modules;
-
-public enum ModuleKind { Recognition, Monitoring, Maintenance, Source, Search }
-
-public sealed record ModuleInfo(string Id, string Name, ModuleKind Kind, int ApiVersion,
-    bool Enabled, string Description);
-public sealed record ModuleSuggestion(string ModuleId, string Kind, string Path, string Reason);
-public sealed record ModuleSource(string ModuleId, string Kind, string Description);
-
-// Modules receive observations and return proposals. CORE owns filesystem access and actions.
-internal sealed record FolderObservation(string Path, IReadOnlyList<string> Entries)
-{
-    internal static FolderObservation Read(string directory)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
-        var path = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(directory));
-        var entries = new DirectoryInfo(path).EnumerateFiles().Select(f => f.Name).ToArray();
-        return new(path, Array.AsReadOnly(entries));
-    }
-}
-
-internal interface IStrataModule
-{
-    string Id { get; }
-    string Name { get; }
-    ModuleKind Kind { get; }
-    int ApiVersion { get; }
-    string Description { get; }
-}
-
-internal interface IRecognitionModule : IStrataModule
-{
-    FolderReport Inspect(FolderObservation observation, AppLibrary? library);
-}
-
-internal interface IMaintenanceModule : IStrataModule
-{
-    ModuleSuggestion[] Suggest(FolderObservation observation);
-}
-
-internal interface IMonitoringModule : IStrataModule
-{
-    ModuleSource[] Sources();
-}
-
-internal abstract class StrataModule(string id, string name, ModuleKind kind, string description) : IStrataModule
-{
-    public string Id => id;
-    public string Name => name;
-    public ModuleKind Kind => kind;
-    public int ApiVersion => ModuleRegistry.CurrentApiVersion;
-    public string Description => description;
-}
-
-internal sealed class FolderRecognitionModule() : StrataModule(ModuleRegistry.FolderModule,
-    "Folder inspector", ModuleKind.Recognition, "Recognizes folder roles from local evidence."), IRecognitionModule
-{
-    public FolderReport Inspect(FolderObservation observation, AppLibrary? library) =>
-        FolderInspector.InspectObserved(observation, library);
-}
-
-internal sealed class CacheSuggestionModule() : StrataModule(ModuleRegistry.CacheModule,
-    "Cache suggestions", ModuleKind.Maintenance, "Suggests review of likely cache folders without changing files."), IMaintenanceModule
-{
-    public ModuleSuggestion[] Suggest(FolderObservation observation)
-    {
-        var name = Path.GetFileName(observation.Path);
-        return new[] { "cache", "gpucache", "shadercache", "code cache" }.Contains(name, StringComparer.OrdinalIgnoreCase)
-            ? [new(Id, "review-cache", observation.Path, "Folder name suggests a cache. Review before any action.")]
-            : [];
-    }
-}
-
-internal sealed class CollectionHistoryModule() : StrataModule(ModuleRegistry.HistoryModule,
-    "Collection history", ModuleKind.Monitoring, "Compares successful collection snapshots."), IMonitoringModule
-{
-    public ModuleSource[] Sources() => [new(Id, "snapshot", "Successful collection snapshots")];
-}
 
 public sealed partial class ModuleRegistry
 {
@@ -94,7 +19,10 @@ public sealed partial class ModuleRegistry
 
     private ModuleRegistry() { }
 
-    public static ModuleRegistry CreateBundled()
+    public static ModuleRegistry CreateBundled() => CreateBundled(PluginSettings.Current);
+
+    internal static ModuleRegistry CreateBundled(PluginSettings settings, CORE.Indexing.IVolumeTopologySource? testTopology = null,
+        Func<string, string, bool>? testMatches = null)
     {
         var registry = new ModuleRegistry();
         registry.Register(new FolderRecognitionModule());
@@ -103,6 +31,17 @@ public sealed partial class ModuleRegistry
         registry.Register(new CollectionFolderSource());
         registry.Register(new TextSearchModule());
         registry.Register(new CollectionArtifactSource());
+        registry.Register(new IndexMonitorModule());
+        registry.Register(new InventoryModule(testTopology == null ? null : () => testTopology, testMatches));
+        registry.Register(new IndexedCardsModule());
+        var rules = settings.ApplicationRules;
+        if (!rules.IsEmpty)
+            registry.AddRecognitionPack(JsonSerializer.Serialize(new
+            {
+                id = "configured-applications",
+                apiVersion = CurrentApiVersion,
+                rules
+            }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
         return registry;
     }
 

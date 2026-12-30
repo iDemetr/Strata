@@ -1,0 +1,125 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using CORE.Plugins.Configuration;
+using CORE.Modules;
+using Xunit;
+
+namespace Strata.Core.Tests;
+
+public sealed class PluginSettingsTests
+{
+    private static JsonObject Document()
+    {
+        var definitions = new JsonObject();
+        foreach (var key in LegacyRuleCompiler.Required)
+            definitions[key] = key.StartsWith("Has", StringComparison.Ordinal)
+                ? JsonSerializer.SerializeToNode(new { kind = "RequireAnyRegex", args = new[] { "example" } })
+                : JsonSerializer.SerializeToNode(new
+                {
+                    kind = "EntityRules",
+                    args = new object[] { key, new { @ref = "TypeDetection.Application" }, 1,
+                        new { @ref = "HasBin" } }
+                });
+        var doc = JsonNode.Parse("""
+            {
+              "version": 1,
+              "scan": { "maxScanDepth": 2, "maxDataScanDepth": 1, "maxAppIndexerDepth": 4,
+                "appLazyIndexerDepth": 3, "indexerBlacklist": ["cache"] },
+              "environment": {
+                "systemDrive": ["Drive"], "systemRoot": ["Root"], "appData": ["Data"],
+                "user": ["User"], "home": ["Home"], "programData": ["Shared"],
+                "programFiles": ["Programs", "Programs32"], "commonFiles": ["Common", "Common32"],
+                "temp": ["Temp"]
+              },
+              "folders": { "containers": ["Apps"], "excluded": ["Private"], "support": ["Support"],
+                "cache": ["Cache"], "plugin": ["Plugins"], "artifact": ["Extensions"] },
+              "artifacts": { "packageExtensions": [".pkg"], "nugetExtensions": [".nuget"],
+                "pluginExtensions": [".plug"], "packageFiles": ["a.xml", "b.xml"],
+                "extensionManifest": "manifest.xml", "extensionContentTypes": "types.xml",
+                "assemblyExtension": ".dll" },
+              "profiles": [{ "id": "Cache", "type": "Cache", "role": "Cache",
+                "folderPattern": "^cache$", "filePattern": "cache$" }],
+              "applicationRules": [{ "id": "app", "folder": "Example", "file": "*.exe",
+                "role": "Application", "owner": null }],
+              "artifactRules": [{ "id": "plugin", "folder": "Plugins", "file": "*.plug", "kind": "Plugin" }]
+            }
+            """)!.AsObject();
+        doc["legacyDetectors"] = definitions;
+        return doc;
+    }
+
+    private static PluginSettings Parse(JsonObject doc) => PluginSettings.Parse(Encoding.UTF8.GetBytes(doc.ToJsonString()));
+
+    [Fact]
+    public void ReadsValidatedDeclarativeRules()
+    {
+        var settings = Parse(Document());
+        Assert.Contains("apps", (IEnumerable<string>)settings.Folders.Containers, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal("Example", Assert.Single(settings.ApplicationRules).Folder);
+        Assert.Equal(CORE.Library.DiscoveredArtifactKind.Plugin, Assert.Single(settings.ArtifactRules).Kind);
+    }
+
+    [Fact]
+    public void ShippedSettingsRegisterConfiguredApplicationRules()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Plugins", "Configuration", "defaults.json");
+        var document = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        document["applicationRules"]!.AsArray().Add(JsonSerializer.SerializeToNode(new
+        {
+            id = "fictional-app",
+            folder = "Example",
+            file = "Example*.exe",
+            role = "Application",
+            owner = "Example"
+        }));
+        var registry = ModuleRegistry.CreateBundled(Parse(document));
+        var folder = Path.Combine("fictional", "Example");
+        var match = registry.InspectFolder(new FolderObservation(folder, ["Example.exe"]), null);
+        var hint = Assert.Single(match.PackHints);
+        Assert.Equal("fictional-app", hint.RuleId);
+        Assert.Equal("Example", hint.Owner);
+
+        var nearMiss = registry.InspectFolder(new FolderObservation(folder, ["Other.exe"]), null);
+        Assert.Empty(nearMiss.PackHints);
+    }
+
+    [Theory]
+    [InlineData("version")]
+    [InlineData("unknown")]
+    [InlineData("pattern")]
+    [InlineData("path")]
+    [InlineData("cycle")]
+    [InlineData("depth")]
+    [InlineData("root")]
+    [InlineData("rootType")]
+    public void RejectsInvalidSettings(string caseName)
+    {
+        var doc = Document();
+        switch (caseName)
+        {
+            case "version": doc["version"] = 2; break;
+            case "unknown": doc["command"] = "run"; break;
+            case "pattern": doc["profiles"]![0]!["folderPattern"] = "["; break;
+            case "path": doc["artifactRules"]![0]!["file"] = "../*.plug"; break;
+            case "cycle":
+                doc["legacyDetectors"]!["HasBin"] = JsonSerializer.SerializeToNode(new { @ref = "HasBin" });
+                break;
+            case "depth": doc["scan"]!.AsObject().Remove("maxScanDepth"); break;
+            case "root": doc["legacyScanRoots"] = JsonNode.Parse("""[{"type":"ProgramsDir","path":"C:\\Example\\.."}]"""); break;
+            case "rootType": doc["legacyScanRoots"] = JsonNode.Parse("""[{"type":"AppData","path":"C:\\Example"}]"""); break;
+        }
+        Assert.Throws<InvalidDataException>(() => Parse(doc));
+    }
+
+    [Fact]
+    public void ReadsOptionalLegacyRoots()
+    {
+        var doc = Document();
+        Assert.Empty(Parse(doc).LegacyScanRoots);
+        doc["legacyScanRoots"] = JsonNode.Parse("""[{"type":"ProgramsDir","path":"C:\\Example"}]""");
+        var root = Assert.Single(Parse(doc).LegacyScanRoots);
+        Assert.Equal(CORE.SystemWatcher.ESourceType.ProgramsDir, root.Type);
+        Assert.Equal(@"C:\Example", root.Path);
+    }
+}

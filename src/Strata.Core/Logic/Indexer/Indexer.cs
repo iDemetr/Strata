@@ -128,7 +128,7 @@ internal sealed class AppIndexer : IndexerBase
                 SystemStat.Calculate(name);
 
                 // Пропускаем игнорируемые элементы
-                if (IngnoreEntries.Any(x => Regex.IsMatch(nameLower, x)))
+                if (IngnoreEntries.Any(x => Regex.IsMatch(nameLower, x, RegexOptions.None, TimeSpan.FromMilliseconds(100))))
                     continue;
 
                 var attr = FileAttributes.None;

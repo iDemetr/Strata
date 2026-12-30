@@ -1,0 +1,216 @@
+using System.Security;
+using System.Text.Json;
+using System.Xml;
+using System.Xml.Linq;
+using CORE.Indexing;
+using CORE.Plugins.Library;
+using CORE.Library;
+using Microsoft.Win32;
+using Windows.Management.Deployment;
+
+namespace CORE.Plugins.Sources;
+
+public sealed record InventoryIssue(string Source, string Reason);
+/// <summary>Portable, normalized observations. Manifest bodies and credentials are never stored.</summary>
+public sealed record InventoryObservation(DateTimeOffset IndexUtc, UnconventionalSource[] Sources,
+    IndexedPackageRecord[] Packages, InventoryIssue[] Issues);
+
+public interface IInventoryNativeSource
+{
+    UnconventionalSource[] Registry(DateTimeOffset epoch, List<InventoryIssue> issues);
+    IndexedPackageRecord[] Packages(DateTimeOffset epoch, List<InventoryIssue> issues);
+}
+
+public static class InventorySources
+{
+    private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+    internal const int MaxTotalManifestChars = 16 * 1024 * 1024;
+    /// <summary>Refresh explicitly selected roots, collecting metadata only during this traversal.
+    /// Null roots selects all verified volumes. Registry and packages require separate opt-ins.</summary>
+    public static (PathIndexDocument Index, InventoryObservation Observation) Refresh(string database,
+        IEnumerable<string>? roots, bool registry = false, bool packages = false)
+    {
+        var result = RefreshVerified(database, roots, registry, packages, null);
+        return (result.Index, result.Observation);
+    }
+
+    internal static (PathIndexDocument Index, InventoryObservation Observation, IndexedIdentityProof[] Proofs)
+        RefreshVerified(string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog? catalog,
+            Func<IVolumeTopologySource>? topology = null, Func<string, string, bool>? matches = null)
+    {
+        InventoryObservation? observation = null;
+        IndexedIdentityProof[] proofs = [];
+        var volumes = catalog == null ? null : (topology?.Invoke() ?? new WindowsVolumeTopologySource()).Enumerate(DateTimeOffset.UtcNow);
+        bool SameVolume(string path)
+        {
+            if (volumes == null) return false;
+            var mount = volumes.Volumes.Where(v => v.Available)
+                .SelectMany(v => v.Mounts.Select(m => (Volume: v, Mount: m)))
+                .Where(x => StringComparer.OrdinalIgnoreCase.Equals(Path.TrimEndingDirectorySeparator(path),
+                    Path.TrimEndingDirectorySeparator(x.Mount)) ||
+                    path.StartsWith(Path.EndsInDirectorySeparator(x.Mount) ? x.Mount :
+                        x.Mount + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(x => x.Mount.Length).FirstOrDefault();
+            return mount.Volume != null && (matches ?? WindowsVolumeTopologySource.Matches)(mount.Mount, mount.Volume.Identity);
+        }
+        var index = PathIndex.RefreshInventory(database, roots, (fresh, verified) =>
+        {
+            observation = Collect(fresh, e => PathIndex.ReadFreshManifest(e, verified,
+                UnconventionalEvidence.MaxContentChars), new WindowsInventoryNativeSource(), registry, packages);
+            if (catalog != null)
+                proofs = PathIndex.VerifyCatalog(fresh, catalog, p => verified(p) && SameVolume(p));
+        });
+        return (index, observation!, proofs);
+    }
+
+    // The injected reader is used only with fresh, unblocked index entries.
+    internal static InventoryObservation Collect(PathIndexDocument index, Func<IndexEntry, string> read,
+        IInventoryNativeSource native, bool registry, bool packages)
+    {
+        var issues = new List<InventoryIssue>();
+        foreach (var entry in index.Entries.Where(e => !e.Stale && e.Metadata?.Issue != null))
+            issues.Add(new(entry.Path, entry.Metadata!.Issue!));
+        var transient = new List<UnconventionalSource>();
+        int totalChars = 0;
+        var blocked = index.Issues.Select(i => i.Path)
+            .Concat(index.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToHashSet(Paths);
+        bool Blocked(string path)
+        {
+            for (string? p = path; p != null; p = Path.GetDirectoryName(p))
+                if (blocked.Contains(p)) return true;
+            return false;
+        }
+        foreach (var e in index.Entries)
+        {
+            if (e.IsDirectory || e.Stale || e.LastSeenUtc != index.RefreshedUtc || Blocked(e.Path)) continue;
+            var name = Path.GetFileName(e.Path);
+            UnconventionalSourceKind kind;
+            if (Paths.Equals(name, "AppxManifest.xml")) kind = UnconventionalSourceKind.ApplicationManifest;
+            else if (name.StartsWith("appmanifest_", StringComparison.OrdinalIgnoreCase) &&
+                     name.EndsWith(".acf", StringComparison.OrdinalIgnoreCase) &&
+                     Paths.Equals(Path.GetFileName(Path.GetDirectoryName(e.Path)), "steamapps"))
+                kind = UnconventionalSourceKind.SteamManifest;
+            else continue;
+            if (transient.Count >= UnconventionalEvidence.MaxSources)
+            { issues.Add(new("Manifests", "SourceLimit")); break; }
+            try
+            {
+                var content = read(e);
+                if (content.Length > UnconventionalEvidence.MaxContentChars) throw new IOException();
+                if (content.Length > MaxTotalManifestChars - totalChars)
+                { issues.Add(new("Manifests", "ContentLimit")); break; }
+                totalChars += content.Length;
+                transient.Add(new(kind, e.Path, content, index.RefreshedUtc, e.LastWriteUtc));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            { issues.Add(new(e.Path, "ManifestUnavailableOrChanged")); }
+        }
+        // Normalize to the minimal fields consumed by the offline evaluator.
+        var evaluation = UnconventionalEvidence.Evaluate(index, transient);
+        issues.AddRange(evaluation.Rejected.Select(r => new InventoryIssue("Manifests", r)));
+        var normalized = new List<UnconventionalSource>();
+        var byPath = transient.ToDictionary(s => s.SourcePath, Paths);
+        foreach (var candidate in evaluation.Candidates)
+        {
+            var source = byPath[candidate.SourcePath];
+            string content;
+            if (source.Kind == UnconventionalSourceKind.ApplicationManifest)
+            {
+                using var reader = XmlReader.Create(new StringReader(source.Content), new XmlReaderSettings
+                { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null,
+                    MaxCharactersInDocument = UnconventionalEvidence.MaxContentChars });
+                var identity = XDocument.Load(reader).Root!.Elements().Single(e => e.Name.LocalName == "Identity");
+                content = new XElement("Package", new XElement("Identity",
+                    new XAttribute("Name", (string)identity.Attribute("Name")!),
+                    identity.Attribute("Publisher") is { } publisher ? new XAttribute("Publisher", publisher.Value) : null)).ToString();
+            }
+            else
+            {
+                static string Quote(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+                content = "\"AppState\" { \"appid\" " + Quote(candidate.ProductId["steam:".Length..]) +
+                    " \"name\" " + Quote(candidate.Name) + " \"installdir\" " +
+                    Quote(Path.GetFileName(candidate.Directory)) + " }";
+            }
+            normalized.Add(source with { Content = content });
+        }
+        if (registry)
+        {
+            var records = native.Registry(index.RefreshedUtc, issues);
+            if (normalized.Count + records.Length > UnconventionalEvidence.MaxSources)
+                issues.Add(new("Registry", "SourceLimit"));
+            normalized.AddRange(records.Take(UnconventionalEvidence.MaxSources - normalized.Count));
+        }
+        var packageRecords = packages ? native.Packages(index.RefreshedUtc, issues) : [];
+        return new(index.RefreshedUtc, normalized.ToArray(), packageRecords, issues.ToArray());
+    }
+}
+
+internal sealed class WindowsInventoryNativeSource : IInventoryNativeSource
+{
+    private const string Uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+    public UnconventionalSource[] Registry(DateTimeOffset epoch, List<InventoryIssue> issues)
+    {
+        var result = new List<UnconventionalSource>();
+        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
+        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+        {
+            try
+            {
+                using var root = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, view);
+                using var uninstall = root.OpenSubKey(Uninstall, writable: false);
+                if (uninstall == null) continue;
+                foreach (var key in uninstall.GetSubKeyNames())
+                {
+                    if (result.Count >= UnconventionalEvidence.MaxSources)
+                    { issues.Add(new("Registry", "SourceLimit")); return result.ToArray(); }
+                    try
+                    {
+                        using var item = uninstall.OpenSubKey(key, writable: false);
+                        if (item == null) continue;
+                        const RegistryValueOptions noExpand = RegistryValueOptions.DoNotExpandEnvironmentNames;
+                        var name = item.GetValue("DisplayName", null, noExpand) as string;
+                        var location = item.GetValue("InstallLocation", null, noExpand) as string;
+                        var version = item.GetValue("DisplayVersion", null, noExpand) as string;
+                        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(location)) continue;
+                        var prefix = hive == RegistryHive.LocalMachine ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER";
+                        // Registry views may expose the same key. Keep distinct observations in memory
+                        // without inventing a filesystem path or modifying the registry key name.
+                        result.Add(new(UnconventionalSourceKind.Registry, prefix + "\\" + Uninstall + "\\" + key,
+                            JsonSerializer.Serialize(new { DisplayName = name, InstallLocation = location, DisplayVersion = version }),
+                            epoch, null));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+                    { issues.Add(new("Registry", "RecordUnavailable")); }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+            { issues.Add(new("Registry", hive + "/" + view + ":Unavailable")); }
+        }
+        return result.Distinct().ToArray();
+    }
+
+    public IndexedPackageRecord[] Packages(DateTimeOffset epoch, List<InventoryIssue> issues)
+    {
+        var records = new List<IndexedPackageRecord>();
+        try
+        {
+            var manager = new PackageManager();
+            foreach (var p in manager.FindPackagesForUser(""))
+            {
+                if (records.Count >= UnconventionalEvidence.MaxSources)
+                { issues.Add(new("WindowsPackageManager", "SourceLimit")); break; }
+                try
+                {
+                    records.Add(new(p.Id.FullName, p.Id.Name,
+                        $"{p.Id.Version.Major}.{p.Id.Version.Minor}.{p.Id.Version.Build}.{p.Id.Version.Revision}",
+                        p.InstalledLocation?.Path, "WindowsPackageManager", epoch, ["Current-user package registration"]));
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                { issues.Add(new("WindowsPackageManager", "RecordUnavailable")); }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        { issues.Add(new("WindowsPackageManager", "Unavailable")); }
+        return records.ToArray();
+    }
+}

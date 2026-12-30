@@ -2,6 +2,7 @@ using CORE.Library;
 using CORE.Modules;
 using CORE.Logic.Detectors.Interfaces;
 using CORE.Logic.Detectors.Rules;
+using CORE.Plugins.Configuration;
 
 namespace CORE.Logic.Detectors;
 
@@ -21,16 +22,8 @@ public static class FolderInspector
     // Independent signals of equal weight. One gives a hypothesis, two corroborate it.
     private sealed record Profile(string Id, TypeDetection Type, string Role, RootRegex Name, RequireAnyRegex File);
 
-    private static readonly Profile[] Profiles =
-    [
-        new("Config", TypeDetection.Config, "Настройки", new(@"^(config(s|uration)?|settings)$"),
-            new(@"^(settings|config|preferences|options)\.(json|ini|xml|toml|ya?ml)$")),
-        new("Saves", TypeDetection.Data, "Сохранения", new(@"^(saves?|saved games|savegames?)$"),
-            new(@"\.(sav|save|ess)$")),
-        new("Cache", TypeDetection.Cache, "Кэш", new(@"^(cache|code cache|gpucache|shadercache)$"),
-            new(@"\.cache$")),
-        new("Logs", TypeDetection.Logs, "Журналы", new(@"^logs?$"), new(@"\.log(\.\d+)?$"))
-    ];
+    private static readonly Profile[] Profiles = PluginSettings.Current.Profiles.Select(p =>
+        new Profile(p.Id, Enum.Parse<TypeDetection>(p.Type), p.Role, new(p.FolderPattern), new(p.FilePattern))).ToArray();
 
     private static readonly DetectionEngine Engine = CreateEngine();
 

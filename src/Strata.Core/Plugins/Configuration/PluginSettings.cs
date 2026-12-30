@@ -1,0 +1,181 @@
+using System.Collections.Frozen;
+using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using CORE.Library;
+using CORE.SystemWatcher;
+
+namespace CORE.Plugins.Configuration;
+
+public sealed record ScanSettings(short MaxScanDepth, short MaxDataScanDepth, short MaxAppIndexerDepth,
+    short AppLazyIndexerDepth, ImmutableArray<string> IndexerBlacklist);
+public sealed record LegacyScanRoot(ESourceType Type, string Path);
+public sealed record FolderSettings(FrozenSet<string> Containers, FrozenSet<string> Excluded,
+    FrozenSet<string> Support, FrozenSet<string> Cache, FrozenSet<string> Plugin, FrozenSet<string> Artifact);
+public sealed record ArtifactSettings(FrozenSet<string> PackageExtensions, FrozenSet<string> NugetExtensions,
+    FrozenSet<string> PluginExtensions, ImmutableArray<string> PackageFiles, string ExtensionManifest,
+    string ExtensionContentTypes, string AssemblyExtension);
+public sealed record FolderProfileSettings(string Id, string Type, string Role, string FolderPattern, string FilePattern);
+public sealed record ApplicationRuleSettings(string Id, string Folder, string File, string Role, string? Owner);
+public sealed record ArtifactRuleSettings(string Id, string? Folder, string File, DiscoveredArtifactKind Kind);
+
+/// <summary>Validated, immutable settings for bundled plugins. Loading never executes configuration.</summary>
+public sealed class PluginSettings
+{
+    private static readonly object Gate = new();
+    private static PluginSettings? current;
+    public static PluginSettings Current => Initialize();
+    public ScanSettings Scan { get; }
+    public ImmutableArray<LegacyScanRoot> LegacyScanRoots { get; }
+    public FrozenDictionary<string, ImmutableArray<string>> Environment { get; }
+    public FolderSettings Folders { get; }
+    public ArtifactSettings Artifacts { get; }
+    public ImmutableArray<FolderProfileSettings> Profiles { get; }
+    public ImmutableArray<ApplicationRuleSettings> ApplicationRules { get; }
+    public ImmutableArray<ArtifactRuleSettings> ArtifactRules { get; }
+    internal IReadOnlyDictionary<string, object> LegacyRules { get; }
+
+    private PluginSettings(Document doc)
+    {
+        var s = doc.Scan!;
+        Scan = new(s.MaxScanDepth!.Value, s.MaxDataScanDepth!.Value, s.MaxAppIndexerDepth!.Value, s.AppLazyIndexerDepth!.Value,
+            [.. s.IndexerBlacklist!]);
+        LegacyScanRoots = [.. (doc.LegacyScanRoots ?? []).Select(r =>
+            new LegacyScanRoot(Enum.Parse<ESourceType>(r.Type!), r.Path!))];
+        Environment = doc.Environment!.ToFrozenDictionary(p => p.Key, p => p.Value.ToImmutableArray(), StringComparer.Ordinal);
+        var f = doc.Folders!;
+        Folders = new(Set(f.Containers), Set(f.Excluded), Set(f.Support), Set(f.Cache), Set(f.Plugin), Set(f.Artifact));
+        var a = doc.Artifacts!;
+        Artifacts = new(Set(a.PackageExtensions), Set(a.NugetExtensions), Set(a.PluginExtensions),
+            [.. a.PackageFiles!], a.ExtensionManifest!, a.ExtensionContentTypes!, a.AssemblyExtension!);
+        Profiles = [.. doc.Profiles!.Select(p => new FolderProfileSettings(p.Id!, p.Type!, p.Role!, p.FolderPattern!, p.FilePattern!))];
+        LegacyRules = LegacyRuleCompiler.Compile(doc.LegacyDetectors!);
+        ApplicationRules = [.. doc.ApplicationRules!.Select(p => new ApplicationRuleSettings(p.Id!, p.Folder!, p.File!, p.Role!, p.Owner))];
+        ArtifactRules = [.. doc.ArtifactRules!.Select(p => new ArtifactRuleSettings(p.Id!, p.Folder, p.File!,
+            Enum.Parse<DiscoveredArtifactKind>(p.Kind!)))];
+    }
+
+    private static FrozenSet<string> Set(string[]? values) => (values ?? []).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Loads the shipped settings once. Missing or invalid settings stop initialization.</summary>
+    public static PluginSettings Initialize()
+    {
+        lock (Gate)
+        {
+            if (current is not null) return current;
+            var path = Path.Combine(AppContext.BaseDirectory, "Plugins", "Configuration", "defaults.json");
+            using var stream = File.OpenRead(path);
+            if (stream.Length > MaxBytes) throw new InvalidDataException("Plugin settings exceed the size limit.");
+            var bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1) throw new InvalidDataException("Plugin settings changed while loading.");
+            return current = Parse(bytes);
+        }
+    }
+
+    private const int MaxBytes = 256 * 1024;
+    internal static PluginSettings Parse(byte[] bytes)
+    {
+        if (bytes.Length > MaxBytes) throw new InvalidDataException("Plugin settings exceed the size limit.");
+        Document? doc;
+        try
+        {
+            doc = JsonSerializer.Deserialize<Document>(bytes, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+                AllowDuplicateProperties = false,
+                MaxDepth = 12
+            });
+        }
+        catch (JsonException ex) { throw new InvalidDataException("Invalid plugin settings JSON.", ex); }
+        if (doc is null || doc.Version != 1 || doc.Scan is null || doc.Environment is null ||
+            doc.Folders is null || doc.Artifacts is null || doc.Profiles is null || doc.LegacyDetectors is null ||
+            doc.ApplicationRules is null || doc.ArtifactRules is null)
+            throw new InvalidDataException("Incomplete or unsupported plugin settings.");
+        var s = doc.Scan;
+        if (s.MaxScanDepth is null or < 0 or > 16 || s.MaxDataScanDepth is null or < 0 or > 16 ||
+            s.MaxAppIndexerDepth is null or < 0 or > 16 || s.AppLazyIndexerDepth is null or < 0 or > 16)
+            throw new InvalidDataException("Scan depth is outside the supported range.");
+        if (doc.LegacyScanRoots is { } roots && (roots.Length > 64 || roots.Any(r => r is null ||
+            r.Type is not ("ProgramsDir" or "GameDir") || !LegacyPath(r.Path)) ||
+            roots.Select(r => r.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != roots.Length))
+            throw new InvalidDataException("Invalid legacy scan roots.");
+        ValidateStrings(s.IndexerBlacklist, patterns: true);
+        string[] envKeys = ["systemDrive", "systemRoot", "appData", "user", "home", "programData", "programFiles", "commonFiles", "temp"];
+        if (doc.Environment.Count != envKeys.Length || envKeys.Any(k => !doc.Environment.ContainsKey(k)))
+            throw new InvalidDataException("Invalid environment categories.");
+        foreach (var pair in doc.Environment)
+        {
+            ValidateStrings(pair.Value);
+            if (pair.Value.Length < (pair.Key is "programFiles" or "commonFiles" ? 2 : 1))
+                throw new InvalidDataException("Missing environment names.");
+        }
+        var f = doc.Folders;
+        foreach (var list in new[] { f.Containers, f.Excluded, f.Support, f.Cache, f.Plugin, f.Artifact })
+            ValidateStrings(list);
+        var a = doc.Artifacts;
+        foreach (var list in new[] { a.PackageExtensions, a.NugetExtensions, a.PluginExtensions, a.PackageFiles })
+            ValidateStrings(list);
+        if (a.PackageFiles!.Length != 2 || !Name(a.ExtensionManifest) || !Name(a.ExtensionContentTypes) ||
+            !Extension(a.AssemblyExtension) || a.PackageExtensions!.Concat(a.NugetExtensions!).Concat(a.PluginExtensions!).Any(x => !Extension(x)))
+            throw new InvalidDataException("Invalid artifact settings.");
+        if (doc.Profiles.Length is 0 or > 64 || doc.Profiles.Any(p => p is null ||
+            !Name(p.Id) || !Name(p.Role) || p.Type is not ("Config" or "Data" or "Cache" or "Logs") ||
+            !Pattern(p.FolderPattern) || !Pattern(p.FilePattern)) ||
+            doc.Profiles.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != doc.Profiles.Length)
+            throw new InvalidDataException("Invalid folder profiles.");
+        if (doc.ApplicationRules.Length > 256 || doc.ApplicationRules.Any(p => p is null ||
+            !Id(p.Id) || !Name(p.Folder) || !Glob(p.File) || !Name(p.Role) || (p.Owner != null && !Name(p.Owner))) ||
+            doc.ApplicationRules.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != doc.ApplicationRules.Length)
+            throw new InvalidDataException("Invalid application rules.");
+        if (doc.ArtifactRules.Length > 256 || doc.ArtifactRules.Any(p => p is null ||
+            !Id(p.Id) || (p.Folder != null && !Name(p.Folder)) || !Glob(p.File) ||
+            p.Kind is not ("WindowsPackage" or "PackageArchive" or "Plugin" or "Extension" or "NuGetPackage")) ||
+            doc.ArtifactRules.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != doc.ArtifactRules.Length)
+            throw new InvalidDataException("Invalid artifact rules.");
+        return new(doc);
+    }
+
+    private static bool Name(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 128 &&
+        value is not "." and not ".." && !value.Any(c => char.IsControl(c) || "<>:\\/\"|?*".Contains(c));
+    private static bool LegacyPath(string? value) => value is { Length: >= 4 and <= 240 } &&
+        char.IsAsciiLetter(value[0]) && value[1] == ':' && value[2] == '\\' &&
+        value[3..].Split('\\').All(Name);
+    private static bool Extension(string? value) => Name(value) && value![0] == '.' &&
+        value.Length > 1 && value.Skip(1).All(char.IsAsciiLetterOrDigit);
+    private static bool Id(string? value) => value is { Length: > 0 and <= 64 } &&
+        char.IsAsciiLetterOrDigit(value[0]) && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+    private static bool Glob(string? value) => value is { Length: > 0 and <= 128 } &&
+        value is not "." and not ".." && !value.Any(c => char.IsControl(c) || "<>:\\/\"|".Contains(c));
+    private static bool Pattern(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > 256 || value.Any(char.IsControl)) return false;
+        try { _ = new Regex(value, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)); return true; }
+        catch (ArgumentException) { return false; }
+    }
+    private static void ValidateStrings(string[]? values, bool patterns = false)
+    {
+        if (values is null || values.Length is 0 or > 256 ||
+            values.Any(v => patterns ? !Pattern(v) : !Name(v)) ||
+            values.Distinct(StringComparer.OrdinalIgnoreCase).Count() != values.Length)
+            throw new InvalidDataException("Invalid settings list.");
+    }
+
+    private sealed record Document(int Version, ScanDocument? Scan, Dictionary<string, string[]>? Environment,
+        FolderDocument? Folders, ArtifactDocument? Artifacts, ProfileDocument[]? Profiles,
+        Dictionary<string, JsonElement>? LegacyDetectors, ApplicationDocument[]? ApplicationRules,
+        ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots);
+    private sealed record LegacyRootDocument(string? Type, string? Path);
+    private sealed record ScanDocument(short? MaxScanDepth, short? MaxDataScanDepth, short? MaxAppIndexerDepth,
+        short? AppLazyIndexerDepth, string[]? IndexerBlacklist);
+    private sealed record FolderDocument(string[]? Containers, string[]? Excluded, string[]? Support,
+        string[]? Cache, string[]? Plugin, string[]? Artifact);
+    private sealed record ArtifactDocument(string[]? PackageExtensions, string[]? NugetExtensions,
+        string[]? PluginExtensions, string[]? PackageFiles, string? ExtensionManifest,
+        string? ExtensionContentTypes, string? AssemblyExtension);
+    private sealed record ProfileDocument(string? Id, string? Type, string? Role, string? FolderPattern, string? FilePattern);
+    private sealed record ApplicationDocument(string? Id, string? Folder, string? File, string? Role, string? Owner);
+    private sealed record ArtifactRuleDocument(string? Id, string? Folder, string? File, string? Kind);
+}

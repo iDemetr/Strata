@@ -1,4 +1,5 @@
 using CORE.Modules;
+using CORE.Plugins.Configuration;
 
 namespace CORE.Library;
 
@@ -20,20 +21,9 @@ internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.Can
     {
         RecurseSubdirectories = false, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false
     };
-    private static readonly HashSet<string> Containers = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Apps", "Applications", "Programs", "Games", "Library", "Portable", "SteamLibrary", "steamapps", "common"
-    };
-    private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Archive", "Archives", "Plugins", "Extensions", "Addons", "Backup", "Backups", "Documents", "Projects",
-        "Users", "Desktop", "Downloads", "Pictures", "Videos", "Music", "AppData", "OneDrive",
-        "cache", "logs", "temp", "node_modules", ".git", "redist", "runtimes", "drivers", "services", "Updater", "Update", "Support", "Tools"
-    };
-    private static readonly HashSet<string> Support = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Updater", "Update", "Support", "Tools"
-    };
+    private static IReadOnlySet<string> Containers => PluginSettings.Current.Folders.Containers;
+    private static IReadOnlySet<string> Excluded => PluginSettings.Current.Folders.Excluded;
+    private static IReadOnlySet<string> Support => PluginSettings.Current.Folders.Support;
 
     public IEnumerable<CandidateFolder> Enumerate(IReadOnlyList<string> roots, List<DiscoveryIssue>? issues)
     {

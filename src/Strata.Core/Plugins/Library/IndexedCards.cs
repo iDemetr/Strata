@@ -1,0 +1,329 @@
+using CORE.History;
+using CORE.Indexing;
+using CORE.Library;
+using CORE.Modules;
+using CORE.Plugins.Configuration;
+using System.IO.Enumeration;
+
+namespace CORE.Plugins.Library;
+
+public sealed record IndexedPackageRecord(string Identity, string Name, string? Version, string? InstallDirectory,
+    string Source, DateTimeOffset ObservedUtc, string[] Evidence);
+/// <summary>Caller-supplied hash observation for one indexed executable at the index epoch.</summary>
+public sealed record IndexedIdentityProof(string ExecutablePath, string Sha256, DateTimeOffset ObservedUtc);
+public sealed record CardEvidence(string Source, DateTimeOffset ObservedUtc, string Detail, bool Confirmed = false);
+public sealed record IndexedCardInstance(string Key, string Path, string State, string? MainExecutable,
+    IndexedExecutableEvidence[] Executables, CardEvidence[] Evidence)
+{
+    public Guid? CatalogId { get; init; }
+    public Guid? PassportId { get; init; }
+    public string? Version { get; init; }
+    public InstallationPassport? Passport { get; init; }
+}
+public sealed record IndexedLibraryCard(string Key, string Name, string Kind, IndexedCardInstance[] Instances,
+    CardEvidence[] Evidence);
+public sealed record IndexedCardStatistics(int Cards, int Instances, int Products, int Candidates,
+    int Packages, int Artifacts, int Components, int Unresolved);
+public sealed record IndexedCardReport(IndexedLibraryCard[] Cards, IndexedCardStatistics Statistics,
+    string[] RejectedSources);
+
+/// <summary>Projects saved observations only. No indexed path is opened or used to authorize an action.</summary>
+public static class IndexedCards
+{
+    private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+
+    public static IndexedCardReport Build(PathIndexDocument index,
+        IReadOnlyList<UnconventionalSource>? sources = null, ProductCatalog? catalog = null,
+        IReadOnlyList<InstallationPassport>? passports = null, IReadOnlyList<IndexedPackageRecord>? packages = null,
+        ModuleRegistry? modules = null, bool includeRegistry = false,
+        IReadOnlyList<IndexedIdentityProof>? identityProofs = null, PluginSettings? settings = null)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        settings ??= PluginSettings.Current;
+        var epoch = index.RefreshedUtc;
+        var entries = index.Entries.ToDictionary(e => e.Path, Paths);
+        var files = index.Entries.Where(e => !e.IsDirectory && Path.GetDirectoryName(e.Path) != null)
+            .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
+        var recognition = IndexedRecognition.Build(index);
+        var external = UnconventionalEvidence.Evaluate(index, sources ?? [], includeRegistry: includeRegistry);
+        // A current source can identify a directory even when no executable is indexed.
+        // Keep that claim separate from launch evidence.
+        var sourceRecords = (sources ?? []).Where(s => s != null)
+            .ToLookup(s => s.SourcePath, Paths);
+        bool CurrentDirectoryClaim(UnconventionalCandidate c)
+        {
+            if (c.State == UnconventionalState.Observed) return true;
+            if (c.State != UnconventionalState.Incomplete || !Current(c.Directory) ||
+                !entries[c.Directory].IsDirectory || !index.Roots.Any(root => IsWithin(c.Directory, root)))
+                return false;
+            return sourceRecords[c.SourcePath].Any(s => s.Kind == c.Kind && s.ObservedUtc == epoch &&
+                s.ObservedUtc <= DateTimeOffset.UtcNow && (s.Kind == UnconventionalSourceKind.Registry ||
+                Current(s.SourcePath) && !entries[s.SourcePath].IsDirectory && s.SourceLastWriteUtc != null &&
+                entries[s.SourcePath].LastWriteUtc == s.SourceLastWriteUtc));
+        }
+        bool IsWithin(string path, string root) => Paths.Equals(path, root) ||
+            path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase);
+        var claims = external.Candidates.ToLookup(c => c.Directory, Paths);
+        var lookup = new IndexedFileEvidenceLookup(index);
+        var cards = new List<IndexedLibraryCard>();
+        var rejected = external.Rejected.ToList();
+        var blocked = index.Issues.Select(i => i.Path)
+            .Concat(index.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToHashSet(Paths);
+        bool Current(string path)
+        {
+            if (!entries.TryGetValue(path, out var entry) || entry.Stale) return false;
+            for (string? p = path; p != null; p = Path.GetDirectoryName(p))
+                if (blocked.Contains(p)) return false;
+            return true;
+        }
+
+        foreach (var r in recognition)
+        {
+            var evidence = r.Reasons.Select(reason => new CardEvidence("IndexedRecognition", epoch, reason)).ToList();
+            foreach (var c in claims[r.Path])
+            {
+                evidence.Add(new(c.SourcePath, c.ObservedUtc,
+                    $"{c.Kind}: {c.ProductId} / {c.Name} ({c.State})"));
+                foreach (var conflict in c.Conflicts) evidence.Add(new(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict));
+            }
+            if (modules != null)
+            {
+                var report = modules.InspectFolder(new(r.Path, files[r.Path].Select(e => Path.GetFileName(e.Path)).ToArray()), null);
+                foreach (var hint in report.PackHints)
+                {
+                    if (Paths.Equals(hint.Source, "configured-applications")) continue;
+                    evidence.Add(new(hint.Source + "/" + hint.RuleId, epoch,
+                        $"Role: {hint.Role}; owner hypothesis: {hint.Owner ?? "unknown"}; {string.Join(", ", hint.Evidence)}"));
+                }
+                foreach (var conflict in report.PackConflicts)
+                    evidence.Add(new(conflict.Source + "/" + conflict.RuleId, epoch, "Conflict: " + conflict.Reason));
+                foreach (var candidate in report.Candidates)
+                    evidence.Add(new(candidate.Detector, epoch, $"Role hypothesis: {candidate.Role}; {string.Join(", ", candidate.Reasons)}"));
+            }
+            foreach (var exe in r.Executables)
+            {
+                if (lookup.CurrentPe(exe.Path) is { } pe)
+                    evidence.Add(new("PE: " + exe.Path, epoch,
+                        $"Product: {pe.Product}; company: {pe.Company}; version: {pe.ProductVersion ?? pe.FileVersion}"));
+                foreach (var shortcut in lookup.CurrentShortcuts(exe.Path))
+                    evidence.Add(new("Shortcut: " + shortcut, epoch, "References " + exe.Path));
+            }
+            var instance = new IndexedCardInstance("observation:" + r.Path, r.Path, r.Classification.ToString(),
+                r.MainExecutable, r.Executables, evidence.ToArray());
+            var kind = r.Classification == IndexedRecognitionKind.Component ? "Component" :
+                r.Classification == IndexedRecognitionKind.Unresolved ? "Unresolved" : "ApplicationCandidate";
+            cards.Add(new(instance.Key, Path.GetFileName(r.Path), kind, [instance], []));
+        }
+
+        var attachedPackages = new HashSet<IndexedPackageRecord>();
+        var packageClaims = (packages ?? []).Where(p => p != null && !string.IsNullOrWhiteSpace(p.Identity)
+            && !string.IsNullOrWhiteSpace(p.Name) && !string.IsNullOrWhiteSpace(p.Source)
+            && !string.IsNullOrWhiteSpace(p.InstallDirectory)
+            && p.ObservedUtc == epoch && Current(p.InstallDirectory!))
+            .ToLookup(p => p.InstallDirectory!, Paths);
+        for (int i = 0; i < cards.Count; i++)
+        {
+            var card = cards[i];
+            var instance = card.Instances[0];
+            var matching = packageClaims[instance.Path].ToArray();
+            if (matching.Length == 0) continue;
+            var evidence = matching.SelectMany(p => (p.Evidence ?? []).Select(e =>
+                new CardEvidence(p.Source, p.ObservedUtc, e)).Prepend(
+                    new(p.Source, p.ObservedUtc, "Package identity claim: " + p.Identity))).ToArray();
+            var versions = matching.Select(p => p.Version).Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(Paths).ToArray();
+            cards[i] = card with { Instances = [instance with
+                { Evidence = [.. instance.Evidence, .. evidence], Version = versions.Length == 1 ? versions[0] : null }] };
+            foreach (var p in matching) attachedPackages.Add(p);
+        }
+
+        // Source claims can group presentation only when a current, nonconflicting source
+        // identifies the observed directory. Copies retain their independent keys.
+        var byPath = cards.ToDictionary(c => c.Instances[0].Path, Paths);
+        var groups = new Dictionary<string, List<IndexedLibraryCard>>(Paths);
+        foreach (var group in external.Candidates.Where(c => c.State == UnconventionalState.Observed &&
+                     c.Conflicts.Length == 0).GroupBy(c => c.Directory, Paths))
+        {
+            var distinct = group.Select(c => (c.Kind, c.ProductId, c.Name)).Distinct().ToArray();
+            if (distinct.Length != 1 || !byPath.TryGetValue(group.Key, out var card)) continue;
+            var claim = distinct[0];
+            var key = claim.Kind + ":" + claim.ProductId + ":" + claim.Name;
+            if (!groups.TryGetValue(key, out var members)) groups[key] = members = [];
+            members.Add(card with { Name = claim.Name, Kind = claim.Kind == UnconventionalSourceKind.SteamManifest
+                ? "GameCandidate" : "ApplicationCandidate" });
+        }
+        var groupedKeys = groups.Values.SelectMany(g => g).Select(c => c.Key).ToHashSet(Paths);
+        cards.RemoveAll(c => groupedKeys.Contains(c.Key));
+        foreach (var group in groups)
+        {
+            cards.Add(new("claim:" + group.Key, group.Value[0].Name, group.Value[0].Kind,
+                group.Value.SelectMany(c => c.Instances).OrderBy(i => i.Path, Paths).ToArray(), []));
+        }
+
+        foreach (var group in external.Candidates.Where(CurrentDirectoryClaim).GroupBy(c => c.Directory, Paths))
+        {
+            if (byPath.ContainsKey(group.Key)) continue;
+            var evidence = group.SelectMany(c => new[] { new CardEvidence(c.SourcePath, c.ObservedUtc,
+                    $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim; no launch evidence)") }
+                .Concat(c.Conflicts.Select(conflict => new CardEvidence(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict))))
+                .Distinct().ToArray();
+            var instance = new IndexedCardInstance("observation:" + group.Key, group.Key,
+                "DirectoryClaim", null, [], evidence);
+            var names = group.Select(c => c.Name).Distinct(Paths).ToArray();
+            cards.Add(new(instance.Key, names.Length == 1 ? names[0] : Path.GetFileName(group.Key),
+                names.Length == 1 ? "ApplicationCandidate" : "Unresolved", [instance], []));
+        }
+
+        // Configured application rules are hints even when a folder has no executable.
+        var applicationFolders = settings.ApplicationRules.Select(r => r.Folder).ToHashSet(Paths);
+        foreach (var directory in index.Entries.Where(e => e.IsDirectory &&
+                     applicationFolders.Contains(Path.GetFileName(e.Path))))
+        {
+            var name = Path.GetFileName(directory.Path);
+            var ruleEvidence = modules == null
+                ? settings.ApplicationRules.Where(r => Paths.Equals(r.Folder, name))
+                    .SelectMany(r => files[directory.Path].Where(f =>
+                            FileSystemName.MatchesSimpleExpression(r.File, Path.GetFileName(f.Path), ignoreCase: true))
+                        .Select(f => new CardEvidence("Configured application rule: " + r.Id, f.LastSeenUtc,
+                            $"Role: {r.Role}; owner hypothesis: {r.Owner ?? "unknown"}; file: {f.Path}"))).Distinct().ToArray()
+                : modules.InspectFolder(new(directory.Path, files[directory.Path].Select(f => Path.GetFileName(f.Path)).ToArray()), null)
+                    .PackHints.Where(h => Paths.Equals(h.Source, "configured-applications"))
+                    .Select(h => new CardEvidence("Configured application rule: " + h.RuleId, directory.LastSeenUtc,
+                        $"Role: {h.Role}; owner hypothesis: {h.Owner ?? "unknown"}; {string.Join(", ", h.Evidence)}")).Distinct().ToArray();
+            if (ruleEvidence.Length == 0) continue;
+            bool found = false;
+            for (int i = 0; i < cards.Count; i++)
+            {
+                var card = cards[i];
+                if (!card.Instances.Any(x => Paths.Equals(x.Path, directory.Path))) continue;
+                cards[i] = card with { Instances = card.Instances.Select(x => Paths.Equals(x.Path, directory.Path)
+                    ? x with { Evidence = [.. x.Evidence, .. ruleEvidence] } : x).ToArray() };
+                found = true;
+            }
+            if (!found)
+            {
+                var instance = new IndexedCardInstance("observation:" + directory.Path, directory.Path,
+                    Current(directory.Path) ? "RuleHint" : "StaleOrIncomplete", null, [], ruleEvidence);
+                cards.Add(new(instance.Key, name, Current(directory.Path) ? "ApplicationCandidate" : "Unresolved",
+                    [instance], []));
+            }
+        }
+
+        // Catalog IDs and passports are durable identities. A matching indexed path cannot verify a hash.
+        // Keep their presentation separate from current observations until an explicit identity check occurs.
+        var attachedPassports = new HashSet<InstallationPassport>();
+        if (catalog != null)
+        {
+            ProductCards.Validate(catalog.Products, catalog.Entries);
+            var passportByCatalog = (passports ?? []).Where(p => Guid.TryParse(p.CatalogId, out _))
+                .ToLookup(p => Guid.Parse(p.CatalogId!), p => p);
+            var catalogTargets = catalog.Entries.ToLookup(e => Path.Combine(e.Path, e.Executable), Paths);
+            var proofs = (identityProofs ?? []).Where(p => p != null && p.ObservedUtc == epoch &&
+                p.Sha256 is { Length: 64 } && p.Sha256.All(Uri.IsHexDigit) &&
+                !string.IsNullOrWhiteSpace(p.ExecutablePath) && Current(p.ExecutablePath) &&
+                !entries[p.ExecutablePath].IsDirectory && p.ExecutablePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                .ToLookup(p => p.ExecutablePath, Paths);
+            var verifiedExecutables = new Dictionary<string, Guid>(Paths);
+            var observations = cards.SelectMany(c => c.Instances.Select(i => (Card: c, Instance: i)))
+                .SelectMany(x => x.Instance.Executables.Select(e => e.Path)
+                    .Concat(x.Instance.MainExecutable == null ? [] : new[] { x.Instance.MainExecutable })
+                    .Distinct(Paths).Select(path => (Path: path, x.Card, x.Instance)))
+                .ToLookup(x => x.Path, Paths);
+            IndexedCardInstance Copy(CatalogEntry e)
+            {
+                var matchingPassports = passportByCatalog[e.Id].ToArray();
+                var ps = matchingPassports.Length == 1 && matchingPassports[0].Id == e.Id ? matchingPassports[0] : null;
+                if (ps != null) attachedPassports.Add(ps);
+                var executable = Path.Combine(e.Path, e.Executable);
+                var hashes = proofs[executable].Select(p => p.Sha256).Distinct(Paths).ToArray();
+                bool verified = catalogTargets[executable].Count() == 1 && hashes.Length == 1 && Paths.Equals(hashes[0], e.Sha256);
+                if (verified) verifiedExecutables[executable] = e.Id;
+                var observed = verified ? observations[executable].ToArray() : [];
+                var evidence = observed.SelectMany(x => x.Card.Evidence.Concat(x.Instance.Evidence))
+                    .Concat(verified ? external.Candidates.Where(c => CurrentDirectoryClaim(c) &&
+                        Paths.Equals(c.Directory, e.Path)).Select(c => new CardEvidence(c.SourcePath, c.ObservedUtc,
+                            $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim)")) : [])
+                    .Prepend(new("UserCatalog", default, "User-confirmed catalog copy", true)).Distinct().ToArray();
+                if (matchingPassports.Length > 0 && ps == null)
+                    evidence = [.. evidence, new("Passport", default, "Conflicting passport identity records")];
+                return new("catalog:" + e.Id, e.Path, verified ? "Verified" : "IdentityNotReverified",
+                    verified ? executable : null, observed.SelectMany(x => x.Instance.Executables)
+                        .DistinctBy(x => x.Path, Paths).ToArray(),
+                    evidence)
+                {
+                    CatalogId = e.Id, PassportId = ps?.Id, Passport = ps, Version = e.UserVersion
+                };
+            }
+            var grouped = catalog.Entries.Where(e => e.ProductId.HasValue).ToLookup(e => e.ProductId!.Value);
+            foreach (var product in catalog.Products.OrderBy(p => p.Name, Paths).ThenBy(p => p.Id))
+                cards.Add(new("product:" + product.Id, product.Name, product.Kind.ToString(),
+                    grouped[product.Id].OrderBy(e => e.Path, Paths).ThenBy(e => e.Id).Select(Copy).ToArray(),
+                    [new("UserCatalog", default, "User-confirmed product group", true)]));
+            foreach (var e in catalog.Entries.Where(e => e.ProductId == null))
+                cards.Add(new("catalog:" + e.Id, e.DisplayName ?? e.DetectedName, "CatalogCopy", [Copy(e)], []));
+            for (int i = cards.Count - 1; i >= 0; i--)
+            {
+                var card = cards[i];
+                if (card.Key.StartsWith("product:", StringComparison.Ordinal) ||
+                    card.Key.StartsWith("catalog:", StringComparison.Ordinal)) continue;
+                var remaining = card.Instances.Where(instance => instance.MainExecutable == null ||
+                    !verifiedExecutables.ContainsKey(instance.MainExecutable)).ToArray();
+                if (remaining.Length == 0) cards.RemoveAt(i);
+                else if (remaining.Length != card.Instances.Length) cards[i] = card with { Instances = remaining };
+            }
+        }
+        foreach (var p in (passports ?? []).Where(p => !attachedPassports.Contains(p)))
+        {
+            var last = p.Observations.LastOrDefault();
+            if (last == null) continue;
+            var instance = new IndexedCardInstance("passport:" + p.Id, last.Path, "Historical", null, [], [])
+                { PassportId = p.Id, Passport = p, Version = last.Version };
+            cards.Add(new(instance.Key, p.Name, "Passport", [instance], []));
+        }
+
+        foreach (var package in (packages ?? []).Where(p => !attachedPackages.Contains(p)))
+        {
+            if (package == null || string.IsNullOrWhiteSpace(package.Identity) || string.IsNullOrWhiteSpace(package.Name) ||
+                string.IsNullOrWhiteSpace(package.Source) || package.ObservedUtc == default)
+            { rejected.Add("InvalidPackage"); continue; }
+            var evidence = (package.Evidence ?? []).Select(e => new CardEvidence(package.Source, package.ObservedUtc, e))
+                .Prepend(new(package.Source, package.ObservedUtc, "Package identity claim: " + package.Identity)).ToArray();
+            var instance = new IndexedCardInstance("package:" + package.Source + ":" + package.Identity,
+                package.InstallDirectory ?? "", "SourceClaim", null, [], evidence) { Version = package.Version };
+            cards.Add(new(instance.Key, package.Name, "Package", [instance], evidence));
+        }
+
+        var artifactSettings = settings.Artifacts;
+        var extensions = artifactSettings.PackageExtensions.Concat(artifactSettings.NugetExtensions).ToHashSet(Paths);
+        var artifactRules = settings.ArtifactRules.Where(r => r.Folder != null).ToLookup(r => r.Folder!, Paths);
+        var globalRules = settings.ArtifactRules.Where(r => r.Folder == null).ToArray();
+        bool artifactsEnabled = modules == null || modules.Inspect(ModuleRegistry.ArtifactModule)?.Enabled == true;
+        foreach (var e in index.Entries.Where(e => artifactsEnabled))
+        {
+            var parent = Path.GetDirectoryName(e.Path);
+            var name = Path.GetFileName(e.Path);
+            var ext = Path.GetExtension(e.Path);
+            var folderRules = parent == null ? Enumerable.Empty<ArtifactRuleSettings>() : artifactRules[Path.GetFileName(parent)];
+            var rules = globalRules.Length == 0 && !folderRules.Any()
+                ? Array.Empty<ArtifactRuleSettings>() : folderRules.Concat(globalRules)
+                    .Where(r => FileSystemName.MatchesSimpleExpression(r.File, name, ignoreCase: true)).ToArray();
+            bool plugin = !e.IsDirectory && artifactSettings.PluginExtensions.Contains(ext) && parent != null &&
+                settings.Folders.Plugin.Contains(Path.GetFileName(parent));
+            if ((e.IsDirectory || !extensions.Contains(ext)) && !plugin && rules.Length == 0) continue;
+            var evidence = new List<CardEvidence> { new("Index", e.LastSeenUtc, "Filename: " + name) };
+            foreach (var rule in rules)
+                evidence.Add(new("Configured artifact rule: " + rule.Id, e.LastSeenUtc, rule.Kind.ToString()));
+            if (plugin) evidence.Add(new("Index", e.LastSeenUtc, "Plugin directory context"));
+            var instance = new IndexedCardInstance("artifact:" + e.Path, e.Path,
+                Current(e.Path) ? "FilenameHint" : "StaleOrIncomplete", null, [],
+                evidence.ToArray());
+            cards.Add(new(instance.Key, Path.GetFileName(e.Path), "Artifact", [instance], []));
+        }
+        var ordered = cards.OrderBy(c => c.Name, Paths).ThenBy(c => c.Key, Paths).ThenBy(c => c.Key, StringComparer.Ordinal).ToArray();
+        int Count(string kind) => ordered.Count(c => c.Kind == kind);
+        var stats = new IndexedCardStatistics(ordered.Length, ordered.Sum(c => c.Instances.Length),
+            Count("Application") + Count("SystemComponent") + Count("Runtime"), Count("ApplicationCandidate") + Count("GameCandidate"),
+            Count("Package"), Count("Artifact"), Count("Component"), Count("Unresolved"));
+        return new(ordered, stats, rejected.ToArray());
+    }
+}

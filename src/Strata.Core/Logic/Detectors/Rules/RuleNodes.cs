@@ -16,7 +16,7 @@ internal interface IRuleNode
 
 internal abstract class RuleNodeBase : IRuleNode
 {
-    public double Weight { get; init; }
+    public double Weight { get; set; }
     public ExecutionPhase MinPhase { get; init; }
 
     protected RuleNodeBase(double weight, ExecutionPhase minPhase)
@@ -42,7 +42,7 @@ internal abstract class RuleNodeBase : IRuleNode
     protected abstract bool MatchInternal(string context, out List<Match> matches);
 
     public static Regex[] Compile(IEnumerable<string> patterns) => [.. patterns.Select(Compile)];
-    public static Regex Compile(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    public static Regex Compile(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
 }
 
 // --------------------------------------------------------------------------------------------------------------------
@@ -152,7 +152,7 @@ internal sealed class PathRegex : RuleNodeBase
 
     public PathRegex(string pattern) : base(1, ExecutionPhase.Shallow)
     {
-        Regex = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        Regex = RuleNodeBase.Compile(pattern);
     }
 
     protected override double EvaluateInternal(RuleContext context)
@@ -181,7 +181,7 @@ internal sealed class RootRegex : RuleNodeBase
 
     public RootRegex(string pattern) : base(1, ExecutionPhase.Shallow)
     {
-        Regex = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        Regex = RuleNodeBase.Compile(pattern);
     }
 
     protected override double EvaluateInternal(RuleContext context)

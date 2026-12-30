@@ -1,0 +1,366 @@
+{
+  "version": 1,
+  "scan": {
+    "maxScanDepth": 2,
+    "maxDataScanDepth": 1,
+    "maxAppIndexerDepth": 4,
+    "appLazyIndexerDepth": 3,
+    "indexerBlacklist": ["cache", "stats", "dump", "localization", "local(?=es)", "translation", "lang", "config", "(log)s{0,1}"]
+  },
+  "environment": {
+    "systemDrive": ["SystemDrive", "HOMEDRIVE"],
+    "systemRoot": ["windir", "SystemRoot"],
+    "appData": ["APPDATA", "LOCALAPPDATA"],
+    "user": ["USERNAME", "USERDOMAIN", "USERDOMAIN_ROAMINGPROFILE"],
+    "home": ["USERPROFILE", "HOMEPATH"],
+    "programData": ["ProgramData", "ALLUSERSPROFILE"],
+    "programFiles": ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"],
+    "commonFiles": ["CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432"],
+    "temp": ["TMP", "TEMP"]
+  },
+  "folders": {
+    "containers": ["Apps", "Applications", "Programs", "Games", "Library", "Portable", "SteamLibrary", "steamapps", "common"],
+    "excluded": [
+      "Archive",
+      "Archives",
+      "Plugins",
+      "Extensions",
+      "Addons",
+      "Backup",
+      "Backups",
+      "Documents",
+      "Projects",
+      "Users",
+      "Desktop",
+      "Downloads",
+      "Pictures",
+      "Videos",
+      "Music",
+      "AppData",
+      "OneDrive",
+      "cache",
+      "logs",
+      "temp",
+      "node_modules",
+      ".git",
+      "redist",
+      "runtimes",
+      "drivers",
+      "services",
+      "Updater",
+      "Update",
+      "Support",
+      "Tools"
+    ],
+    "support": ["Updater", "Update", "Support", "Tools"],
+    "cache": ["cache", "gpucache", "shadercache", "code cache"],
+    "plugin": ["Plugins", "VSTPlugins", "VST2", "VST3"],
+    "artifact": ["Extensions"]
+  },
+  "artifacts": {
+    "packageExtensions": [".msix", ".appx", ".msixbundle", ".appxbundle"],
+    "nugetExtensions": [".nupkg"],
+    "pluginExtensions": [".vst3", ".vst"],
+    "packageFiles": ["AppxManifest.xml", "AppxBlockMap.xml"],
+    "extensionManifest": "extension.vsixmanifest",
+    "extensionContentTypes": "[Content_Types].xml",
+    "assemblyExtension": ".dll"
+  },
+  "profiles": [
+    {
+      "id": "Config",
+      "type": "Config",
+      "role": "Настройки",
+      "folderPattern": "^(config(s|uration)?|settings)$",
+      "filePattern": "^(settings|config|preferences|options)\\.(json|ini|xml|toml|ya?ml)$"
+    },
+    {
+      "id": "Saves",
+      "type": "Data",
+      "role": "Сохранения",
+      "folderPattern": "^(saves?|saved games|savegames?)$",
+      "filePattern": "\\.(sav|save|ess)$"
+    },
+    {
+      "id": "Cache",
+      "type": "Cache",
+      "role": "Кэш",
+      "folderPattern": "^(cache|code cache|gpucache|shadercache)$",
+      "filePattern": "\\.cache$"
+    },
+    { "id": "Logs", "type": "Logs", "role": "Журналы", "folderPattern": "^logs?$", "filePattern": "\\.log(\\.\\d+)?$" }
+  ],
+  "legacyDetectors": {
+    "HasBin": { "kind": "RequireAnyRegex", "args": ["bin\\d*","win(?:32|64|-x32|-x64)"], "weight": 2 },
+    "HasBinary": { "kind": "HasExtensionRule", "args": [".dll",{"named":"minCount","value":2}] },
+    "HasLib": { "kind": "RequireAnyRegex", "args": ["lib","include"], "weight": 2 },
+    "HasInstall": { "kind": "RequireAnyRegex", "args": ["setup","(?<!un)instal"], "weight": 2 },
+    "HasUninstall": { "kind": "RequireAnyRegex", "args": ["unins(?:tal)"], "weight": 2 },
+    "HasUpdater": { "kind": "RequireAnyRegex", "args": ["update"], "weight": 2 },
+    "HasExecution": { "kind": "RequireAnyRegex", "args": ["\\.exe","\\.msi","\\.bat","\\.ps1"] },
+    "HasLicence": { "kind": "RequireAnyRegex", "args": ["LICENSE"] },
+    "HasData": { "kind": "RequireAnyRegex", "args": ["(?<!app)data"] },
+    "HasJunk": { "kind": "RequireAnyRegex", "args": ["log","report","cache","crash","dump"] },
+    "HasConfig": { "kind": "RequireAnyRegex", "args": ["config","manifest","settings","\\.yaml","\\.json","(?!^desktop\\.ini).*\\.ini"] },
+    "HasSave": { "kind": "RequireAnyRegex", "args": ["save"] },
+    "HasModes": { "kind": "RequireAnyRegex", "args": ["mode"] },
+    "HasLocalization": { "kind": "RequireAnyRegex", "args": ["locals","lang","localization","^[a-z]{2}-[a-z]{2}$","^[a-z]{2}$"] },
+    "DetectorWindowsApp": {
+      "kind": "EntityRules",
+      "args": [
+        "WindowsStoreApp",
+        { "ref": "TypeDetection.Application" },
+        100,
+        { "kind": "NotRule", "args": [{"kind":"RootRegex","args":["_neutral_"]}] },
+        { "kind": "RequireRegex", "args": ["AppxSignature\\.","AppxBlockMap\\."], "weight": 6 },
+        { "kind": "RequireAnyRegex", "args": ["AppxManifest\\.","AppxMetadata\\."], "weight": 5 }
+      ],
+      "threshold": 1
+    },
+    "DetectorSteamGame": {
+      "kind": "EntityRules",
+      "args": [
+        "SteamGame",
+        { "ref": "TypeDetection.Installation" },
+        90,
+        { "kind": "PathRegex", "args": ["(?:^|[\\\\/])steamapps[\\\\/]common[\\\\/][^\\\\/]+[\\\\/]?$"], "weight": 2 }
+      ],
+      "threshold": 0.8
+    },
+    "DetectorEGSGame": {
+      "kind": "EntityRules",
+      "args": [
+        "EpicGame",
+        { "ref": "TypeDetection.Installation" },
+        90,
+        { "kind": "RequireRegex", "args": ["egstore"], "weight": 3 },
+        {
+          "kind": "OrRule",
+          "args": [{"ref":"HasBin"}, {"kind":"OptionalRegex","args":["engine","runtime","launcher","movies"]}]
+        }
+      ],
+      "threshold": 0.75
+    },
+    "DetectorGame": {
+      "kind": "EntityRules",
+      "args": [
+        "GenericGame",
+        { "ref": "TypeDetection.Installation" },
+        80,
+        {
+          "kind": "OrRule",
+          "args": [
+            { "ref": "HasBin" },
+            { "ref": "HasBinary" },
+            { "kind": "RegexRule", "args": ["^(?!.*(?:unins\\w*)\\.exe$).*\\.exe$"] },
+            { "kind": "RegexRule", "args": ["launcher"] },
+            { "ref": "HasLocalization" },
+            { "ref": "HasUninstall" }
+          ]
+        },
+        {
+          "kind": "OptionalRule",
+          "args": [
+            { "kind": "OptionalRegex", "args": ["userdata","steam_api\\d*\\.dll","steam\\.txt"], "weight": 2 },
+            { "kind": "OptionalRegex", "args": ["retail","data","core","patch"] },
+            {
+              "kind": "OptionalRegex",
+              "args": ["unity", "D3D12", "GameAssembly", "player", "music", "audio", "movies", "MonoBleedingEdge"],
+              "weight": 3
+            },
+            {
+              "kind": "OptionalRegex",
+              "args": ["game", "dlc", "mods", "animations", "reshade", "shader", "plugins", "maps", "sounds", "engine", "textures"],
+              "weight": 3
+            }
+          ],
+          "weight": 2
+        }
+      ],
+      "threshold": 0.6
+    },
+    "DetectorInstallDir": {
+      "kind": "EntityRules",
+      "args": [
+        "InstallDir",
+        { "ref": "TypeDetection.Installation" },
+        75,
+        {
+          "kind": "OrRule",
+          "args": [
+            {
+              "kind": "OptionalRule",
+              "args": [
+                { "ref": "HasLicence" },
+                { "ref": "HasConfig" },
+                { "ref": "HasInstall" },
+                { "ref": "HasUpdater" },
+                { "ref": "HasUninstall" },
+                { "ref": "HasBinary" }
+              ]
+            },
+            { "kind": "AndRule", "args": [{"ref":"HasBinary"},{"ref":"HasExecution"}] },
+            { "kind": "AndRule", "args": [{"ref":"HasBin"},{"ref":"HasLib"}] },
+            { "ref": "HasBin" }
+          ]
+        }
+      ],
+      "threshold": 0.65
+    },
+    "DetectorPortableApp": {
+      "kind": "EntityRules",
+      "args": [
+        "PortableApp",
+        { "ref": "TypeDetection.Application" },
+        40,
+        {
+          "kind": "OrRule",
+          "args": [
+            { "ref": "HasData" },
+            { "ref": "HasJunk" },
+            { "ref": "HasLicence" },
+            { "ref": "HasConfig" },
+            { "ref": "HasInstall" },
+            { "ref": "HasUpdater" },
+            { "ref": "HasUninstall" },
+            { "ref": "HasBinary" },
+            { "ref": "HasLib" }
+          ],
+          "weight": 2
+        },
+        { "ref": "HasExecution" }
+      ]
+    },
+    "DetectorSingleApp": {
+      "kind": "EntityRules",
+      "args": ["SingleApp", {"ref":"TypeDetection.Application"}, 30, {"kind":"RootRule","args":[{"ref":"HasExecution"}]}]
+    },
+    "DetectorSDK": {
+      "kind": "EntityRules",
+      "args": [
+        "SDK",
+        { "ref": "TypeDetection.SDK" },
+        70,
+        { "kind": "RootRegex", "args": ["(?:\\\\)*(.*sdk.*\\$[^\\\\]*\\b)"], "weight": 2 },
+        { "kind": "OptionalRule", "args": [{"ref":"HasBin"},{"ref":"HasLib"}], "weight": 2 }
+      ],
+      "threshold": 0.8
+    },
+    "DetectorUpdater": {
+      "kind": "EntityRules",
+      "args": [
+        "Updater",
+        { "ref": "TypeDetection.Updaters" },
+        67,
+        { "kind": "RootRule", "args": [{"ref":"HasUpdater"}] },
+        {
+          "kind": "OrRule",
+          "args": [{"kind":"NotRule","args":[{"kind":"HasExtensionRule","args":[".*"]}]}, {"ref":"HasExecution"}]
+        }
+      ]
+    },
+    "DetectorInstaller": {
+      "kind": "EntityRules",
+      "args": [
+        "Installer",
+        { "ref": "TypeDetection.Installer" },
+        65,
+        { "kind": "RootRule", "args": [{"ref":"HasInstall"}] },
+        {
+          "kind": "OrRule",
+          "args": [{"kind":"NotRule","args":[{"kind":"HasExtensionRule","args":[".*"]}]}, {"ref":"HasExecution"}]
+        }
+      ]
+    },
+    "DetectorUninstaller": {
+      "kind": "EntityRules",
+      "args": [
+        "Uninstaller",
+        { "ref": "TypeDetection.Uninstaller" },
+        66,
+        { "kind": "RootRule", "args": [{"ref":"HasUninstall"}] },
+        {
+          "kind": "OrRule",
+          "args": [{"kind":"NotRule","args":[{"kind":"HasExtensionRule","args":[".*"]}]}, {"ref":"HasExecution"}]
+        }
+      ]
+    },
+    "DetectorJunk": {
+      "kind": "EntityRules",
+      "args": ["Junk", {"ref":"TypeDetection.Logs"}, 55, {"kind":"RootRule","args":[{"ref":"HasJunk"}]}]
+    },
+    "DetectorConfig": {
+      "kind": "EntityRules",
+      "args": ["Config", {"ref":"TypeDetection.Config"}, 55, {"kind":"RootRule","args":[{"ref":"HasConfig"}]}]
+    },
+    "DetectorSaves": {
+      "kind": "EntityRules",
+      "args": ["Saves", {"ref":"TypeDetection.Data"}, 55, {"kind":"RootRule","args":[{"ref":"HasSave"}]}]
+    },
+    "DetectorMods": {
+      "kind": "EntityRules",
+      "args": ["Mods", {"ref":"TypeDetection.Data"}, 55, {"kind":"RootRule","args":[{"ref":"HasModes"}]}]
+    },
+    "DetectorData": {
+      "kind": "EntityRules",
+      "args": [
+        "DataDir",
+        { "ref": "TypeDetection.Data" },
+        50,
+        {
+          "kind": "OrRule",
+          "args": [
+            { "kind": "RootRegex", "args": ["resources"], "weight": 1.5 },
+            { "kind": "RootRule", "args": [{"ref":"HasData"}] },
+            { "kind": "RootRule", "args": [{"ref":"HasLicence"}] },
+            { "kind": "RootRule", "args": [{"ref":"HasLocalization"}] }
+          ]
+        }
+      ],
+      "threshold": 0.5
+    },
+    "DetectorExecutables": {
+      "kind": "EntityRules",
+      "args": ["Executables", {"ref":"TypeDetection.Executers"}, 10, {"kind":"RootRule","args":[{"ref":"HasExecution"}]}]
+    },
+    "DetectorBranch": {
+      "kind": "EntityRules",
+      "args": [
+        "Branch",
+        { "ref": "TypeDetection.Branch" },
+        10,
+        {
+          "kind": "RequireAnyRegex",
+          "args": [
+            "branch",
+            "stable",
+            "demo",
+            "preview",
+            "insider",
+            "alfa",
+            "beta",
+            "lts",
+            "latest",
+            "release",
+            "dev",
+            "test",
+            "portable"
+          ]
+        }
+      ]
+    },
+    "DetectorArch": {
+      "kind": "EntityRules",
+      "args": ["Arch", {"ref":"TypeDetection.Arch"}, 10, {"kind":"RequireAnyRegex","args":["x64","x86","arm64","[^\\s]arm","amd64"]}]
+    }
+  },
+  "applicationRules": [],
+  "artifactRules": [],
+  "legacyScanRoots": [
+    { "type": "ProgramsDir", "path": "C:\\Programs" },
+    { "type": "ProgramsDir", "path": "D:\\Programs" },
+    { "type": "ProgramsDir", "path": "D:\\Programs\\portables" },
+    { "type": "GameDir", "path": "C:\\Game" },
+    { "type": "GameDir", "path": "D:\\Game" }
+  ]
+}

@@ -1,6 +1,7 @@
 ﻿
 using System.Diagnostics.CodeAnalysis;
 using CORE.SystemWatcher;
+using CORE.Plugins.Configuration;
 
 namespace CORE.ConfigsAndPolicy;
 
@@ -10,10 +11,10 @@ namespace CORE.ConfigsAndPolicy;
 public class Config
 {
     Dictionary<ESourceType, List<string>> UsersPath { get; } = [];
-    public short MaxScanDepth { get; set; } = 2;
-    public short MaxDataScanDepth { get; set; } = 1;
-    public short MaxAppIndexerDepth { get; set; } = 4;
-    public short AppLazyIndexerDepth { get; set; } = 3;
+    public short MaxScanDepth { get; set; } = PluginSettings.Current.Scan.MaxScanDepth;
+    public short MaxDataScanDepth { get; set; } = PluginSettings.Current.Scan.MaxDataScanDepth;
+    public short MaxAppIndexerDepth { get; set; } = PluginSettings.Current.Scan.MaxAppIndexerDepth;
+    public short AppLazyIndexerDepth { get; set; } = PluginSettings.Current.Scan.AppLazyIndexerDepth;
 
     public Config() {}
 
@@ -42,9 +43,6 @@ public class Config
 
     internal HashSet<string> GetBlackListIndexer()
     {
-        return new() { "cache", "stats", "dump",
-            "localization", "local(?=es)", "translation", "lang",
-            "config", "(log)s{0,1}"
-        };
+        return PluginSettings.Current.Scan.IndexerBlacklist.ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 }

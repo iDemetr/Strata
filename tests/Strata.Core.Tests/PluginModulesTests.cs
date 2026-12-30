@@ -9,16 +9,16 @@ namespace Strata.Core.Tests;
 
 public sealed class PluginModulesTests : IDisposable
 {
-    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("StrataModules-");
+    private readonly ConfinedFixture fixture = new();
 
     [Fact]
     public void BundledModulesRecognizeAndSuggestWithoutChangingFiles()
     {
-        var cache = root.CreateSubdirectory("Cache").FullName;
-        var file = Path.Combine(cache, "data.cache");
-        File.WriteAllText(file, "keep this");
+        var cache = fixture.DirectoryAt("Cache");
+        fixture.Write(@"Cache\data.cache", System.Text.Encoding.UTF8.GetBytes("keep this"));
+        var file = fixture.PathFor(@"Cache\data.cache");
         var modules = ModuleRegistry.CreateBundled();
-        Assert.Equal(6, modules.List().Length);
+        Assert.Contains(modules.List(), module => module.Id == ModuleRegistry.FolderModule);
         Assert.Equal("Matched", FolderInspector.Inspect(cache, modules: modules).Outcome);
         Assert.Equal(ModuleRegistry.CacheModule, Assert.Single(modules.Suggest(cache)).ModuleId);
 
@@ -37,23 +37,39 @@ public sealed class PluginModulesTests : IDisposable
     public void MonitoringSourceIsRegisteredAndCanBeDisabled()
     {
         var modules = ModuleRegistry.CreateBundled();
-        var source = Assert.Single(modules.MonitorSources());
+        var source = Assert.Single(modules.MonitorSources(), source => source.ModuleId == ModuleRegistry.HistoryModule);
         Assert.Equal(ModuleRegistry.HistoryModule, source.ModuleId);
         Assert.Equal("snapshot", source.Kind);
         Assert.True(modules.SetEnabled(source.ModuleId, false));
-        Assert.Empty(modules.MonitorSources());
+        Assert.DoesNotContain(modules.MonitorSources(), source => source.ModuleId == ModuleRegistry.HistoryModule);
         Assert.False(modules.SetEnabled("missing", false));
     }
 
     [Fact]
     public void DisablingRecognitionDoesNotDisableMaintenance()
     {
-        var cache = root.CreateSubdirectory("Cache").FullName;
+        var cache = fixture.DirectoryAt("Cache");
         var modules = ModuleRegistry.CreateBundled();
         modules.SetEnabled(ModuleRegistry.FolderModule, false);
         Assert.Equal("NoMatch", FolderInspector.Inspect(cache, modules: modules).Outcome);
         Assert.Single(modules.Suggest(cache));
     }
 
-    public void Dispose() => root.Delete(recursive: true);
+    [Fact]
+    public void DisabledCapabilitiesFailBeforeOpeningOrReadingAnything()
+    {
+        var modules = ModuleRegistry.CreateBundled();
+        Assert.True(modules.SetEnabled(ModuleRegistry.IndexMonitorModuleId, false));
+        Assert.True(modules.SetEnabled(ModuleRegistry.InventoryModuleId, false));
+        Assert.True(modules.SetEnabled(ModuleRegistry.IndexedCardsModuleId, false));
+
+        Assert.Throws<InvalidOperationException>(() => modules.OpenIndexMonitor(null!));
+        Assert.Throws<InvalidOperationException>(() => modules.RefreshInventory(null!, null));
+        Assert.Throws<InvalidOperationException>(() => modules.BuildIndexedCards(null!));
+
+        Assert.True(modules.SetEnabled(ModuleRegistry.IndexMonitorModuleId, true));
+        Assert.Contains(modules.MonitorSources(), source => source.ModuleId == ModuleRegistry.IndexMonitorModuleId);
+        Assert.Throws<InvalidOperationException>(() => modules.RefreshInventory(null!, null));
+    }
+    public void Dispose() => fixture.Dispose();
 }

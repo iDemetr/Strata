@@ -34,6 +34,7 @@ namespace StrataUI
         /// </summary>
         public App()
         {
+            CORE.Plugins.Configuration.PluginSettings.Initialize();
             InitializeComponent();
         }
 

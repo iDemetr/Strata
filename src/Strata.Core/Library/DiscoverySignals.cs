@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using CORE.Plugins.Configuration;
 
 namespace CORE.Library;
 
@@ -86,7 +87,7 @@ internal static class DiscoverySignals
     {
         var names = files.Where(f => f.ReleasePath == null).Select(f => Path.GetFileName(f.Path))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return names.Contains("AppxManifest.xml") && names.Contains("AppxBlockMap.xml");
+        return PluginSettings.Current.Artifacts.PackageFiles.All(names.Contains);
     }
 
     // Managed application sidecars corroborate an entry point without proving product ownership.
