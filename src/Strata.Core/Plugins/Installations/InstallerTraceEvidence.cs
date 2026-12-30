@@ -53,6 +53,7 @@ public sealed class InstallerTraceEvidence
         tracked.TryGetValue(pid, out var start) && time >= start;
 
     public bool HasTrackedProcesses => tracked.Count != 0;
+    internal bool IsClosed => closed;
 
     public void ProcessStart(int pid, int parentPid, DateTimeOffset time)
     {

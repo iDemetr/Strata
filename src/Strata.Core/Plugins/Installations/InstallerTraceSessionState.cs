@@ -19,6 +19,7 @@ internal sealed class InstallerTraceSessionState
     }
 
     internal bool Stopped => stopped;
+    internal bool HasFailed => evidence.IsClosed;
     internal bool CanStop => !evidence.HasTrackedProcesses;
 
     internal void Decode(Native.Header header, Func<string, ulong> number, Func<string, string> stringValue) =>
@@ -50,8 +51,11 @@ internal sealed class InstallerTraceSessionState
         if (stopped) return false;
         cutoff = now;
         stopped = true;
-        if (!CanStop) evidence.Gap("Tracking ended with outstanding processes", now);
-        else if (!completedNormally) evidence.Gap("Tracking canceled before completion", now);
+        if (!HasFailed)
+        {
+            if (!CanStop) evidence.Gap("Tracking ended with outstanding processes", now);
+            else if (!completedNormally) evidence.Gap("Tracking canceled before completion", now);
+        }
         return true;
     }
 

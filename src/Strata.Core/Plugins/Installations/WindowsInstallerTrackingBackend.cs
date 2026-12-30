@@ -155,6 +155,11 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
             if (consumer != ulong.MaxValue) { Native.CloseTrace(consumer); consumer = ulong.MaxValue; }
         }
 
+        public bool HasFailed
+        {
+            get { lock (gate) return state!.HasFailed; }
+        }
+
         public bool CanStop(DateTimeOffset now)
         {
             lock (gate) return state!.CanStop;

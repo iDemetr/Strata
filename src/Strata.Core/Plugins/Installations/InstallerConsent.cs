@@ -18,6 +18,7 @@ public interface IInstallerTrackingBackend
 
 public interface IInstallerTrackingLifetime
 {
+    bool HasFailed => false;
     bool CanStop(DateTimeOffset now);
     void Complete() { }
 }
@@ -49,6 +50,14 @@ public sealed class InstallerConsent : IDisposable
         if (disposed) return Array.Empty<InstallerPrompt>();
         foreach (var key in active.Keys.ToArray())
         {
+            // A terminal evidence gap cannot recover, even while the root runs.
+            if (active[key] is IInstallerTrackingLifetime { HasFailed: true })
+            {
+                active[key].Dispose();
+                active.Remove(key);
+                exited.Remove(key);
+                continue;
+            }
             var launch = new InstallerLaunch(key.Item1, key.Item2, "");
             if (source.IsRunning(launch)) continue;
             if (active[key] is IInstallerTrackingLifetime lifetime)

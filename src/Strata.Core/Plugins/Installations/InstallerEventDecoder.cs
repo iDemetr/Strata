@@ -5,6 +5,7 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
 {
     private readonly Dictionary<ulong, string> paths = new();
     private readonly Dictionary<ulong, (ulong Object, string Path)> opens = new();
+    private readonly Dictionary<ulong, ulong> pendingObjects = new();
     private readonly HashSet<ulong> requests = new();
     private DateTimeOffset lastEventUtc;
     private bool closed;
@@ -14,6 +15,7 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         closed = true;
         paths.Clear();
         opens.Clear();
+        pendingObjects.Clear();
         requests.Clear();
     }
 
@@ -21,6 +23,13 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
     {
         Clear();
         onGap(reason);
+    }
+
+    private void InvalidateObject(ulong obj)
+    {
+        paths.Remove(obj);
+        if (pendingObjects.Remove(obj, out var irp))
+            opens.Remove(irp);
     }
 
     internal void Decode(Native.Header h, DateTimeOffset traceStartedUtc, DateTimeOffset? cutoff,
@@ -46,21 +55,33 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         if (h.Id == 24)
         {
             ulong irp = number("Irp");
-            requests.Remove(irp);
+            if (!requests.Remove(irp)) return;
             int status = unchecked((int)number("Status"));
             ulong info = number("ExtraInformation");
-            if (opens.Remove(irp, out var open) && status >= 0 && info is 0 or 1 or 2 or 3 or 4 or 5)
+            if (opens.Remove(irp, out var open))
             {
-                if (paths.Count >= 100000) { Gap("File object limit reached"); return; }
-                paths[open.Object] = open.Path;
+                pendingObjects.Remove(open.Object);
+                if (status == 0 && info is 0 or 1 or 2 or 3 or 4 or 5)
+                {
+                    if (paths.Count >= 100000) { Gap("File object limit reached"); return; }
+                    paths[open.Object] = open.Path;
+                }
             }
             evidence.FileEnd(irp, time, status, info);
             return;
         }
         if (h.Id == 14)
         {
-            paths.Remove(number("FileObject"));
+            InvalidateObject(number("FileObject"));
             return;
+        }
+        // A create starts a new lifetime even when its process is unrelated.
+        // Discard the old association before any later completion can restore it.
+        ulong createObject = 0;
+        if (h.Id == 12)
+        {
+            createObject = number("FileObject");
+            InvalidateObject(createObject);
         }
         // A reused IRP must not complete an earlier scoped request.
         if (h.Id is >= 12 and <= 23 or >= 25 and <= 34)
@@ -78,7 +99,7 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         if (h.Id == 12)
         {
             ulong irp = number("Irp");
-            ulong obj = number("FileObject");
+            ulong obj = createObject;
             string path = stringValue("FileName");
             if (irp == 0 || obj == 0 || string.IsNullOrWhiteSpace(path) || path.Length > 32767)
             {
@@ -87,6 +108,7 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
             }
             if (opens.Count >= 100000) { Gap("Pending operation limit reached"); return; }
             opens[irp] = (obj, path);
+            pendingObjects[obj] = irp;
             requests.Add(irp);
             bool directory = (number("CreateOptions") & 1) != 0;
             evidence.FileBegin(irp, processId, time, path, true, directory);
