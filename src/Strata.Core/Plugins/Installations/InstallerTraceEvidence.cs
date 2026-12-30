@@ -83,9 +83,14 @@ public sealed class InstallerTraceEvidence
 
     public void ProcessStop(int pid, DateTimeOffset time)
     {
+        if (!tracked.ContainsKey(pid)) return;
         if (!Accept(time)) return;
+        if (pending.Values.Any(request => request.Pid == pid))
+        {
+            Gap("Process exited with incomplete file requests", time);
+            return;
+        }
         tracked.Remove(pid);
-        RemovePending(pid);
     }
 
     private void RemovePending(int pid)

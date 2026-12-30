@@ -94,6 +94,37 @@ public sealed class InstallerTraceEvidenceTests
     }
 
     [Fact]
+    public void ExitingTrackedProcessWithPendingRequestClosesAttribution()
+    {
+        var trace = NewTrace();
+        trace.FileBegin(1, 10, T(6), "completed", true);
+        trace.FileEnd(1, T(7), 0, 2);
+        trace.ProcessStart(20, 10, T(8));
+        trace.FileBegin(2, 20, T(9), "pending", true);
+        trace.ProcessStop(99, T(10)); // Unrelated exits do not interrupt attribution.
+        Assert.True(trace.IsTracked(20, T(10)));
+        trace.ProcessStop(20, T(11));
+        trace.FileEnd(2, T(12), 0, 2);
+        trace.FileBegin(3, 10, T(13), "after-gap", true);
+        trace.FileEnd(3, T(14), 0, 2);
+        var report = trace.Snapshot("Stopped");
+        Assert.Equal("completed", Assert.Single(report.Files).Path);
+        Assert.Contains("Process exited with incomplete file requests", report.Gaps);
+    }
+
+    [Fact]
+    public void UnrelatedExitDoesNotDiscardTrackedPendingRequest()
+    {
+        var trace = NewTrace();
+        trace.FileBegin(1, 10, T(6), "pending", true);
+        trace.ProcessStop(99, T(7));
+        trace.FileEnd(1, T(8), 0, 2);
+        var report = trace.Snapshot("Stopped");
+        Assert.Empty(report.Gaps);
+        Assert.Equal("pending", Assert.Single(report.Files).Path);
+    }
+
+    [Fact]
     public void LossAndDuplicateRequestsCloseAttribution()
     {
         var trace = NewTrace();

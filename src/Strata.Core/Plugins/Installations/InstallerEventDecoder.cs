@@ -80,7 +80,11 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
             ulong irp = number("Irp");
             ulong obj = number("FileObject");
             string path = stringValue("FileName");
-            if (irp == 0 || obj == 0 || string.IsNullOrWhiteSpace(path)) return;
+            if (irp == 0 || obj == 0 || string.IsNullOrWhiteSpace(path) || path.Length > 32767)
+            {
+                Gap("Malformed file request");
+                return;
+            }
             if (opens.Count >= 100000) { Gap("Pending operation limit reached"); return; }
             opens[irp] = (obj, path);
             requests.Add(irp);
@@ -90,8 +94,9 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         else if (h.Id == 16)
         {
             ulong obj = number("FileObject");
-            if (!paths.TryGetValue(obj, out var path)) { Gap("Write path unavailable"); return; }
             ulong irp = number("Irp");
+            if (irp == 0 || obj == 0) { Gap("Malformed file request"); return; }
+            if (!paths.TryGetValue(obj, out var path)) { Gap("Write path unavailable"); return; }
             requests.Add(irp);
             evidence.FileBegin(irp, processId, time, path, false);
         }

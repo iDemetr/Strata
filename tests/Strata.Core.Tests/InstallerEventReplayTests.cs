@@ -37,6 +37,9 @@ public sealed class InstallerEventReplayTests
         internal void StartChild(int second, uint pid, uint parent) =>
             Event(true, 1, second, pid, 0, new() { ["ProcessID"] = pid, ["ParentProcessID"] = parent });
 
+        internal void Stop(int second, uint pid) =>
+            Event(true, 2, second, pid, 0, new() { ["ProcessID"] = pid });
+
         internal void Create(int second, uint pid, ulong irp, ulong obj, string path, bool directory = false) =>
             Event(false, 12, second, pid, 7, new()
             {
@@ -57,6 +60,40 @@ public sealed class InstallerEventReplayTests
             });
 
         internal InstallerTraceReport Report() => Evidence.Snapshot("Stopped") with { TraceStartedUtc = T(2) };
+    }
+
+    [Fact]
+    public void LateCompletionAfterExitCannotEnterPassport()
+    {
+        using var fixture = new ConfinedFixture();
+        var r = new Replay();
+        r.Create(3, 10, 1, 11, @"X:\Fiction\completed");
+        r.End(4, 1, 2);
+        r.StartChild(5, 20, 10);
+        r.Create(6, 20, 2, 12, @"X:\Fiction\pending");
+        r.Stop(7, 99);
+        r.Stop(8, 20);
+        r.End(9, 2, 2);
+        var report = r.Report();
+        Assert.Single(report.Files);
+        Assert.Contains("Process exited with incomplete file requests", report.Gaps);
+        Assert.Throws<ArgumentException>(() => CollectionHistory.AddPassportInstallerEvidence(
+            fixture.FileAt("history.json"), Guid.NewGuid(), report, confirmed: true));
+    }
+
+    [Theory]
+    [InlineData(0UL, 11UL, @"X:\Fiction\file")]
+    [InlineData(1UL, 0UL, @"X:\Fiction\file")]
+    [InlineData(1UL, 11UL, " ")]
+    public void MalformedTrackedCreateClosesAttribution(ulong irp, ulong obj, string path)
+    {
+        var r = new Replay();
+        r.Create(3, 10, irp, obj, path);
+        r.End(4, irp, 2);
+        r.Create(5, 10, 2, 12, @"X:\Fiction\later");
+        r.End(6, 2, 2);
+        Assert.Empty(r.Report().Files);
+        Assert.Contains("Malformed file request", r.Report().Gaps);
     }
 
     [Fact]
