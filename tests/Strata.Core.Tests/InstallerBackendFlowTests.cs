@@ -95,7 +95,11 @@ public sealed class InstallerBackendFlowTests
             });
 
         private void ProcessStart(int second, uint pid, uint parent) =>
-            Event(true, 1, second, pid, 0, new() { ["ProcessID"] = pid, ["ParentProcessID"] = parent });
+            Event(true, 1, second, pid, 0, new()
+            {
+                ["ProcessID"] = pid, ["ParentProcessID"] = parent,
+                ["CreateTime"] = (ulong)T(second).UtcDateTime.ToFileTimeUtc()
+            });
 
         private void ProcessStop(int second, uint pid) =>
             Event(true, 2, second, pid, 0, new() { ["ProcessID"] = pid });

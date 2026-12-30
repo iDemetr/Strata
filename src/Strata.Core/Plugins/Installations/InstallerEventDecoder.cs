@@ -10,6 +10,7 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
     private ulong renameSequence;
     private readonly Dictionary<ulong, ulong> pendingObjects = new();
     private readonly HashSet<ulong> requests = new();
+    private readonly Dictionary<int, ulong> processSequences = new();
     private DateTimeOffset lastEventUtc;
     private bool closed;
 
@@ -22,6 +23,7 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         requests.Clear();
         writes.Clear();
         renames.Clear();
+        processSequences.Clear();
     }
 
     private void Gap(string reason)
@@ -46,6 +48,18 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
     private bool PathChanged(ulong key, ulong sequence) =>
         key != 0 && renames.TryGetValue(key, out var renamed) && renamed > sequence;
 
+    private bool RememberSequence(int pid, ulong sequence)
+    {
+        if (sequence == 0) return true;
+        if (processSequences.TryGetValue(pid, out var known) && known != sequence)
+        {
+            Gap("Process sequence contradiction");
+            return false;
+        }
+        processSequences[pid] = sequence;
+        return true;
+    }
+
     internal void Decode(Native.Header h, DateTimeOffset traceStartedUtc, DateTimeOffset? cutoff,
         Func<string, ulong> number, Func<string, string> stringValue)
     {
@@ -61,8 +75,36 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
             if (h.Id == 1 || h.Id == 2)
             {
                 int pid = checked((int)number("ProcessID"));
-                if (h.Id == 1) evidence.ProcessStart(pid, checked((int)number("ParentProcessID")), time);
-                else evidence.ProcessStop(pid, time);
+                if (h.Id == 1)
+                {
+                    int parent = checked((int)number("ParentProcessID"));
+                    bool trackedParent = evidence.IsTracked(parent, time);
+                    bool alreadyTracked = evidence.IsTracked(pid, time);
+                    ulong childSequence = 0;
+                    // Delivery can lag behind creation, even across the consent boundary.
+                    if (trackedParent && number("CreateTime") < (ulong)traceStartedUtc.UtcDateTime.ToFileTimeUtc())
+                    {
+                        Gap("Process creation predates trace");
+                        return;
+                    }
+                    if (h.Event.Version >= 3 && trackedParent)
+                    {
+                        if (!RememberSequence(parent, number("ParentProcessSequenceNumber"))) return;
+                        childSequence = number("ProcessSequenceNumber");
+                        if (alreadyTracked && !RememberSequence(pid, childSequence)) return;
+                    }
+                    evidence.ProcessStart(pid, parent, time);
+                    // A reused PID is removed by ProcessStart and must not inherit its sequence.
+                    if (alreadyTracked) processSequences.Remove(pid);
+                    else if (childSequence != 0 && evidence.IsTracked(pid, time)) RememberSequence(pid, childSequence);
+                }
+                else
+                {
+                    if (h.Event.Version >= 2 && evidence.IsTracked(pid, time) &&
+                        !RememberSequence(pid, number("ProcessSequenceNumber"))) return;
+                    evidence.ProcessStop(pid, time);
+                    processSequences.Remove(pid);
+                }
             }
             return;
         }

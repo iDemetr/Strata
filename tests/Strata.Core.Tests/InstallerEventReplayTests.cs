@@ -35,7 +35,11 @@ public sealed class InstallerEventReplayTests
         }
 
         internal void StartChild(int second, uint pid, uint parent) =>
-            Event(true, 1, second, pid, 0, new() { ["ProcessID"] = pid, ["ParentProcessID"] = parent });
+            Event(true, 1, second, pid, 0, new()
+            {
+                ["ProcessID"] = pid, ["ParentProcessID"] = parent,
+                ["CreateTime"] = (ulong)T(second).UtcDateTime.ToFileTimeUtc()
+            });
 
         internal void Stop(int second, uint pid) =>
             Event(true, 2, second, pid, 0, new() { ["ProcessID"] = pid });
