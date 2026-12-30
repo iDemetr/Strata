@@ -12,7 +12,10 @@ public sealed record ReviewInstallation(string Id, string Name, string Path)
 }
 public sealed record ReviewScope(string InstallationId, string Path, string Kind, string? Role);
 public sealed record ReviewMatch(string InstallationId, string Kind, string Scope, string? Role);
-public sealed record ReviewDirectory(string Path, bool Stale, string[] Reasons, string[] Evidence, ReviewMatch[] Matches);
+public sealed record ReviewDirectory(string Path, bool Stale, string[] Reasons, string[] Evidence, ReviewMatch[] Matches)
+{
+    public IndexedRecognitionEvidence? Recognition { get; init; }
+}
 public sealed record ReviewStatistics(int Directories, int Unknown, int Shared, int Ambiguous, int Stale,
     int CoverageIssues, int ExecutableHints);
 public sealed record DirectoryReviewDocument(int Version, DateTimeOffset IndexRefreshedUtc, string[] Roots,
@@ -58,6 +61,7 @@ public static class DirectoryReview
         var ownersById = installations.ToDictionary(i => i.Id, Paths);
         var issuePaths = index.Issues.Select(i => i.Path).ToHashSet(Paths);
         var issueAncestors = index.Issues.SelectMany(i => Ancestors(i.Path)).ToHashSet(Paths);
+        var recognition = IndexedRecognition.Build(index).ToDictionary(r => r.Path, Paths);
         var files = index.Entries.Where(e => !e.IsDirectory).ToLookup(e => Path.GetDirectoryName(e.Path) ?? "", Paths);
         var filesByPath = index.Entries.Where(e => !e.IsDirectory).ToDictionary(e => e.Path, Paths);
         var selectedExecutables = observed.Where(i => i.CatalogId != null)
@@ -67,6 +71,7 @@ public static class DirectoryReview
         // An issue can describe an unreadable root or redirect absent from Entries.
         // Keep its location visible without claiming it was observed as a directory.
         var locations = indexedDirectories.Concat(index.Issues.Select(i => i.Path).Concat(scopes.Select(s => s.Path))
+            .Concat(recognition.Keys)
             .Where(p => !indexedPaths.Contains(p)).Distinct(Paths)
             .Select(p => new IndexEntry(p, true, null, index.RefreshedUtc, false)));
         var directories = locations.Select(e =>
@@ -92,6 +97,19 @@ public static class DirectoryReview
             if (!indexedPaths.Contains(e.Path)) reasons.Add("Unobserved");
             if (!indexedPaths.Contains(e.Path) && scopesByPath.Contains(e.Path)) reasons.Add("ScopeNotIndexed");
             if (issueAncestors.Contains(e.Path) || Ancestors(e.Path).Any(issuePaths.Contains)) reasons.Add("CoverageIssue");
+            recognition.TryGetValue(e.Path, out var indexedRecognition);
+            if (indexedRecognition != null)
+            {
+                reasons.Add(indexedRecognition.Classification switch
+                {
+                    IndexedRecognitionKind.ProductCandidate => "IndexedProductCandidate",
+                    IndexedRecognitionKind.PossibleProduct => "IndexedPossibleProduct",
+                    IndexedRecognitionKind.Component => "IndexedComponent",
+                    _ => "IndexedRecognitionUnresolved"
+                });
+                if (indexedRecognition.Incomplete) reasons.Add("IndexedRecognitionIncomplete");
+                if (indexedRecognition.Stale) reasons.Add("IndexedRecognitionStale");
+            }
             foreach (var owner in selectedExecutables[e.Path])
             {
                 if (owner.MainExecutable == null || !Canonical(owner.MainExecutable) || !Within(owner.MainExecutable, e.Path))
@@ -117,7 +135,8 @@ public static class DirectoryReview
                 evidence.Add(file.Path);
             }
             return new ReviewDirectory(e.Path, e.Stale, reasons.Distinct().Order().ToArray(),
-                evidence.Order(Paths).ToArray(), matches.OrderBy(m => m.InstallationId, Paths).ThenBy(m => m.Kind).ToArray());
+                evidence.Order(Paths).ToArray(), matches.OrderBy(m => m.InstallationId, Paths).ThenBy(m => m.Kind).ToArray())
+                { Recognition = indexedRecognition };
         }).OrderBy(d => d.Path, Paths).ToArray();
         var stats = new ReviewStatistics(directories.Length, Count("Unknown"), Count("Shared"), Count("Ambiguous"),
             Count("Stale"), Count("CoverageIssue"), Count("ExecutableHint"));
@@ -136,16 +155,24 @@ public static class DirectoryReview
     {
         ArgumentNullException.ThrowIfNull(review);
         ArgumentNullException.ThrowIfNull(query);
-        return review.Directories.Where(d => d.Path.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+        bool Contains(string text) => text.Contains(query, StringComparison.OrdinalIgnoreCase);
+        bool MatchesQuery(ReviewDirectory d) => Contains(d.Path) || d.Reasons.Any(Contains) ||
+            d.Evidence.Any(Contains) || d.Recognition is { } r &&
+            (Contains(r.Classification.ToString()) || Contains(r.Status) || Contains(r.Uncertainty) ||
+             Contains(r.Disposition) || r.Reasons.Any(Contains) ||
+             r.Executables.Any(e => Contains(e.Path) || Contains(e.Role.ToString()) || e.Evidence.Any(Contains)));
+        return review.Directories.Where(d => MatchesQuery(d) &&
             (installationId == null || d.Matches.Any(m => Paths.Equals(m.InstallationId, installationId))) &&
             (!unresolvedOnly || IsUnresolved(d)) &&
-            (reason == null || d.Reasons.Contains(reason, Paths))).ToArray();
+            (reason == null || d.Reasons.Contains(reason, Paths) ||
+             d.Recognition?.Reasons.Contains(reason, Paths) == true)).ToArray();
     }
 
     public static bool IsUnresolved(ReviewDirectory directory) => directory.Reasons.Any(r => r is
         "Unknown" or "NameHint" or "TentativeInstallationScope" or "Shared" or "Ambiguous" or "Stale" or
         "StaleEvidence" or "CoverageIssue" or "Unobserved" or "ScopeNotIndexed" or "ExecutableNotIndexed" or
-        "ExecutableNotRecorded" or "NestedExecutable" or "AmbiguousExecutable");
+        "ExecutableNotRecorded" or "NestedExecutable" or "AmbiguousExecutable" or "IndexedPossibleProduct" or
+        "IndexedRecognitionUnresolved" or "IndexedRecognitionIncomplete" or "IndexedRecognitionStale");
 
     private static IEnumerable<string> Ancestors(string path)
     {
@@ -219,7 +246,17 @@ public static class DirectoryReview
                 s.Kind is not ("InstallationScope" or "TentativeInstallationScope" or "ExplicitFolder")) ||
             review.Directories.Any(d => d == null || !Canonical(d.Path) ||
                 (!Covered(d.Path) && !scopePaths.Contains(d.Path)) ||
-                d.Reasons == null || d.Evidence == null || d.Matches == null ||
+                d.Reasons == null || d.Reasons.Any(string.IsNullOrWhiteSpace) ||
+                d.Evidence == null || d.Evidence.Any(string.IsNullOrWhiteSpace) || d.Matches == null ||
+                d.Recognition is { } r && (!Paths.Equals(r.Path, d.Path) || !Enum.IsDefined(r.Classification) ||
+                    string.IsNullOrWhiteSpace(r.Status) || string.IsNullOrWhiteSpace(r.Uncertainty) ||
+                    string.IsNullOrWhiteSpace(r.Disposition) ||
+                    r.MainExecutable != null && (!Canonical(r.MainExecutable) ||
+                        !Paths.Equals(Path.GetDirectoryName(r.MainExecutable), d.Path)) ||
+                    r.Reasons == null || r.Reasons.Any(string.IsNullOrWhiteSpace) ||
+                    r.Executables == null || r.Executables.Any(x => x == null ||
+                        !Canonical(x.Path) || !Paths.Equals(Path.GetDirectoryName(x.Path), d.Path) ||
+                        !Enum.IsDefined(x.Role) || x.Evidence == null || x.Evidence.Any(string.IsNullOrWhiteSpace))) ||
                 d.Matches.Any(m => m == null || !Canonical(m.Scope) || !ids.Contains(m.InstallationId))) ||
             review.Directories.Select(d => d.Path).Distinct(Paths).Count() != review.Directories.Length ||
             review.Issues.Any(i => i == null || !Canonical(i.Path) || !Covered(i.Path) || string.IsNullOrWhiteSpace(i.Reason)))

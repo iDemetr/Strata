@@ -5,7 +5,7 @@ internal static class ReviewCommands
 {
     internal const string Help = """
       index review build <review-json> <index-json> [--history <history-json>]
-      index review query <review-json> <path-fragment> [--installation <id>] [--unresolved] [--reason <reason>]
+      index review query <review-json> <text> [--installation <id>] [--unresolved] [--reason <reason>]
       index review status <review-json>
       index review owners <review-json>
     """;
@@ -86,6 +86,14 @@ internal static class ReviewCommands
             Console.WriteLine($"{directory.Path} | {string.Join(", ", directory.Reasons)}");
             foreach (var match in directory.Matches)
                 Console.WriteLine($"  {match.InstallationId} | {match.Kind} | {match.Scope} | {match.Role}");
+            if (directory.Recognition is { } recognition)
+            {
+                Console.WriteLine($"  Indexed recognition: {recognition.Classification} | {recognition.Status} | " +
+                    $"{recognition.Uncertainty} | {recognition.Disposition}");
+                foreach (var reason in recognition.Reasons) Console.WriteLine($"  Reason: {reason}");
+                foreach (var executable in recognition.Executables)
+                    Console.WriteLine($"  {executable.Role} | {executable.Path} | {string.Join(" ", executable.Evidence)}");
+            }
             foreach (var evidence in directory.Evidence) Console.WriteLine($"  Evidence: {evidence}");
         }
     }

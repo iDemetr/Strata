@@ -121,7 +121,7 @@ public static class ApplicationDiscovery
         return new(library, entries, search, issues?.DistinctBy(issue => issue.Path, StringComparer.OrdinalIgnoreCase).ToArray() ?? [], artifacts);
     }
 
-    private static DiscoveryEntry Recognize(CandidateFolder folder)
+    internal static DiscoveryEntry Recognize(CandidateFolder folder)
     {
         var name = new DirectoryInfo(folder.Path).Name;
         var executables = folder.Files.Where(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
