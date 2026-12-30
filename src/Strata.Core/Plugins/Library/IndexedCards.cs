@@ -42,12 +42,14 @@ public static class IndexedCards
         IReadOnlyList<IndexedIdentityProof>? identityProofs = null, PluginSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(index);
-        settings ??= PluginSettings.Current;
+        settings ??= modules?.Settings ?? PluginSettings.Current;
         var epoch = index.RefreshedUtc;
         var entries = index.Entries.ToDictionary(e => e.Path, Paths);
         var lookup = new IndexedFileEvidenceLookup(index);
         var recognition = IndexedRecognition.Build(index, lookup, settings);
-        var applicationFolders = settings.ApplicationRules.Select(r => r.Folder).ToHashSet(Paths);
+        var applicationFolders = (modules?.RecognitionPackFolders() ?? Enumerable.Empty<string>())
+            .Concat(settings.ApplicationRules.Select(r => r.Folder))
+            .ToHashSet(Paths);
         var inspectedFolders = recognition.Select(r => r.Path).ToHashSet(Paths);
         foreach (var directory in index.Entries.Where(e => e.IsDirectory &&
                      applicationFolders.Contains(Path.GetFileName(e.Path))))
@@ -90,15 +92,8 @@ public static class IndexedCards
             }
             if (modules != null)
             {
-                var report = modules.InspectFolder(new(r.Path, files[r.Path].Select(e => Path.GetFileName(e.Path)).ToArray()), null);
-                foreach (var hint in report.PackHints)
-                {
-                    if (Paths.Equals(hint.Source, "configured-applications")) continue;
-                    evidence.Add(new(hint.Source + "/" + hint.RuleId, epoch,
-                        $"Role: {hint.Role}; owner hypothesis: {hint.Owner ?? "unknown"}; {string.Join(", ", hint.Evidence)}"));
-                }
-                foreach (var conflict in report.PackConflicts)
-                    evidence.Add(new(conflict.Source + "/" + conflict.RuleId, epoch, "Conflict: " + conflict.Reason));
+                var report = modules.InspectFolder(new(r.Path, files[r.Path].Where(e => Current(e.Path))
+                    .Select(e => Path.GetFileName(e.Path)).ToArray()), null);
                 foreach (var candidate in report.Candidates)
                     evidence.Add(new(candidate.Detector, epoch, $"Role hypothesis: {candidate.Role}; {string.Join(", ", candidate.Reasons)}"));
             }
@@ -233,40 +228,61 @@ public static class IndexedCards
                 names.Length == 1 ? "ApplicationCandidate" : "Unresolved", [AttachPackages(instance)], []));
         }
 
-        // Configured application rules are hints even when a folder has no executable.
+        // Rules and packs are hints. Index paths once so matching common folder names
+        // does not require scanning all cards for each directory.
+        var cardByPath = new Dictionary<string, int>(Paths);
+        for (int i = 0; i < cards.Count; i++)
+            foreach (var instance in cards[i].Instances)
+                cardByPath[instance.Path] = i;
+        var configuredRules = settings.ApplicationRules.ToLookup(r => r.Folder, Paths);
         foreach (var directory in index.Entries.Where(e => e.IsDirectory &&
-                     applicationFolders.Contains(Path.GetFileName(e.Path))))
+                     applicationFolders.Contains(Path.GetFileName(e.Path)) && Current(e.Path)))
         {
             var name = Path.GetFileName(directory.Path);
-            var ruleEvidence = modules == null
-                ? settings.ApplicationRules.Where(r => Paths.Equals(r.Folder, name))
-                    .SelectMany(r => files[directory.Path].Where(f =>
-                            FileSystemName.MatchesSimpleExpression(r.File, Path.GetFileName(f.Path), ignoreCase: true))
-                        .Select(f => new CardEvidence("Configured application rule: " + r.Id, f.LastSeenUtc,
-                            $"Role: {r.Role}; owner hypothesis: {r.Owner ?? "unknown"}; file: {f.Path}"))).Distinct().ToArray()
-                : modules.InspectFolder(new(directory.Path, files[directory.Path].Select(f => Path.GetFileName(f.Path)).ToArray()), null)
-                    .PackHints.Where(h => Paths.Equals(h.Source, "configured-applications"))
-                    .Select(h => new CardEvidence("Configured application rule: " + h.RuleId, directory.LastSeenUtc,
-                        $"Role: {h.Role}; owner hypothesis: {h.Owner ?? "unknown"}; {string.Join(", ", h.Evidence)}")).Distinct().ToArray();
-            if (ruleEvidence.Length == 0) continue;
-            bool found = false;
-            for (int i = 0; i < cards.Count; i++)
+            var freshFiles = files[directory.Path].Where(f => Current(f.Path)).ToArray();
+            var ruleEvidence = new List<CardEvidence>();
+            bool configured = false;
+            if (modules == null)
             {
-                var card = cards[i];
-                if (!card.Instances.Any(x => Paths.Equals(x.Path, directory.Path))) continue;
-                cards[i] = card with { Instances = card.Instances.Select(x => Paths.Equals(x.Path, directory.Path)
-                    ? x with { Evidence = [.. x.Evidence, .. ruleEvidence] } : x).ToArray() };
-                found = true;
+                foreach (var rule in configuredRules[name])
+                foreach (var file in freshFiles.Where(f =>
+                             FileSystemName.MatchesSimpleExpression(rule.File, Path.GetFileName(f.Path), ignoreCase: true)))
+                {
+                    configured = true;
+                    ruleEvidence.Add(new("Configured application rule: " + rule.Id, file.LastSeenUtc,
+                        $"Role: {rule.Role}; owner hypothesis: {rule.Owner ?? "unknown"}; file: {file.Path}"));
+                }
             }
-            if (!found)
+            else
+            {
+                var report = modules.InspectFolder(new(directory.Path,
+                    freshFiles.Select(f => Path.GetFileName(f.Path)).ToArray()), null);
+                foreach (var hint in report.PackHints)
+                {
+                    bool configuredHint = modules.IsConfiguredApplicationPack(hint.Source);
+                    configured |= configuredHint;
+                    ruleEvidence.Add(new(configuredHint ? "Configured application rule: " + hint.RuleId :
+                        hint.Source + "/" + hint.RuleId, epoch,
+                        $"Role: {hint.Role}; owner hypothesis: {hint.Owner ?? "unknown"}; {string.Join(", ", hint.Evidence)}"));
+                }
+                foreach (var conflict in report.PackConflicts)
+                    ruleEvidence.Add(new(conflict.Source + "/" + conflict.RuleId, epoch, "Conflict: " + conflict.Reason));
+            }
+            if (ruleEvidence.Count == 0) continue;
+            var evidence = ruleEvidence.Distinct().ToArray();
+            if (cardByPath.TryGetValue(directory.Path, out var cardIndex))
+            {
+                var card = cards[cardIndex];
+                cards[cardIndex] = card with { Instances = card.Instances.Select(x => Paths.Equals(x.Path, directory.Path)
+                    ? x with { Evidence = [.. x.Evidence, .. evidence] } : x).ToArray() };
+            }
+            else
             {
                 var instance = new IndexedCardInstance("observation:" + directory.Path, directory.Path,
-                    Current(directory.Path) ? "RuleHint" : "StaleOrIncomplete", null, [], ruleEvidence);
-                cards.Add(new(instance.Key, name, Current(directory.Path) ? "ApplicationCandidate" : "Unresolved",
-                    [instance], []));
+                    "RuleHint", null, [], evidence);
+                cards.Add(new(instance.Key, name, configured ? "ApplicationCandidate" : "Unresolved", [instance], []));
             }
         }
-
         // Catalog IDs and passports are durable identities. A matching indexed path cannot verify a hash.
         // Keep their presentation separate from current observations until an explicit identity check occurs.
         var attachedPassports = new HashSet<InstallationPassport>();

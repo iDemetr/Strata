@@ -16,15 +16,16 @@ public sealed partial class ModuleRegistry
     public const string ArtifactModule = "collection-artifacts";
     private readonly Dictionary<string, IStrataModule> modules = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> disabled = new(StringComparer.OrdinalIgnoreCase);
+    internal PluginSettings Settings { get; }
 
-    private ModuleRegistry() { }
+    private ModuleRegistry(PluginSettings settings) => Settings = settings;
 
     public static ModuleRegistry CreateBundled() => CreateBundled(PluginSettings.Current);
 
     internal static ModuleRegistry CreateBundled(PluginSettings settings, CORE.Indexing.IVolumeTopologySource? testTopology = null,
         Func<string, string, bool>? testMatches = null)
     {
-        var registry = new ModuleRegistry();
+        var registry = new ModuleRegistry(settings);
         registry.Register(new FolderRecognitionModule());
         registry.Register(new CacheSuggestionModule());
         registry.Register(new CollectionHistoryModule());
@@ -69,6 +70,12 @@ public sealed partial class ModuleRegistry
 
     private IEnumerable<T> Active<T>() where T : IStrataModule =>
         modules.Values.Where(m => !disabled.Contains(m.Id)).OfType<T>();
+
+    internal IEnumerable<string> RecognitionPackFolders() =>
+        Active<PackRecognitionModule>().SelectMany(pack => pack.Folders);
+
+    internal bool IsConfiguredApplicationPack(string id) =>
+        !Settings.ApplicationRules.IsEmpty && string.Equals(id, "configured-applications", StringComparison.OrdinalIgnoreCase);
 
     internal FolderReport InspectFolder(FolderObservation observation, AppLibrary? library)
     {

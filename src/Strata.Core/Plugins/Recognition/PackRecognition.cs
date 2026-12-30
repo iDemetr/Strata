@@ -15,6 +15,8 @@ internal sealed record PackRule(string? Id, string? Folder, string? File, string
 internal sealed class PackRecognitionModule(string id, PackRule[] rules)
     : StrataModule(id, id, ModuleKind.Recognition, "Local declarative recognition pack."), IRecognitionModule
 {
+    internal IEnumerable<string> Folders => rules.Select(rule => rule.Folder!);
+
     public FolderReport Inspect(FolderObservation observation, AppLibrary? library)
     {
         var folder = Path.GetFileName(observation.Path);

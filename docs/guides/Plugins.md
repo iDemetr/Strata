@@ -77,6 +77,10 @@ The report identifies the pack and rule, proposed role and owner, supporting
 evidence and conflicts. A pack provides hints only and cannot authorize changes
 to files. Unsupported API versions and invalid packs are rejected. Packs are read
 only when explicitly supplied. The bundled outcome remains separate from pack hints.
+Indexed cards also use active recognition packs supplied through the Core module
+registry. Matching indexed folders can show unresolved hints without an executable.
+Stale files are excluded from fresh evidence. Hints grant no authority and supply
+no executable. CLI `--pack` remains limited to `plugins` and `analyze`.
 
 ## Plugin settings
 
