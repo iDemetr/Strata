@@ -1,4 +1,6 @@
 using System.Text;
+using System.IO;
+using System.Linq;
 using CORE.History;
 using CORE.Library;
 using Xunit;
@@ -7,6 +9,44 @@ namespace Strata.Core.Tests;
 
 public sealed class SharedProductCatalogTests
 {
+    [Fact]
+    public void ConflictingAlternateTargetsDoNotSuppressAnIndependentCopyInTheSameFolder()
+    {
+        const string folder = @"Q:\Fiction\Suite";
+        const string nested = @"Q:\Fiction\Suite\bin";
+        const string data = @"Q:\Fiction\Data";
+        var hash = new string('A', 64);
+        var first = new CatalogEntry(Guid.NewGuid(), folder, "Editor.exe", hash, "Editor", null, null, [], false, false)
+        {
+            Targets = [new(@"bin\Shared.exe", hash)],
+            Folders = [new(data, "Editor settings")]
+        };
+        var second = new CatalogEntry(Guid.NewGuid(), nested, "Shared.exe", hash, "Other", null, null, [], false, false);
+        var independent = new CatalogEntry(Guid.NewGuid(), folder, "Player.exe", hash, "Player", null, null, [], false, false)
+        {
+            Folders = [new(data, "Player settings")]
+        };
+        InstallationObservation Observe(string path, string exe) => new(Guid.NewGuid().ToString("N"),
+            "Observed", "Application", [path], [])
+        {
+            PhysicalPath = path, MainExecutable = Path.Combine(path, exe)
+        };
+        var rows = CollectionHistory.BindCatalog([Observe(folder, "Editor.exe"), Observe(nested, "Shared.exe")],
+            [first, second, independent], [], []);
+        var confirmed = Assert.Single(rows, r => r.CatalogId != null);
+        Assert.Equal(independent.Id.ToString("N"), confirmed.CatalogId);
+        Assert.Equal("Player settings", Assert.Single(confirmed.Folders).Role);
+        var unresolved = rows.Where(r => r.CatalogId == null).ToArray();
+        Assert.Equal(2, unresolved.Length);
+        Assert.All(unresolved, r =>
+        {
+            Assert.True(r.PassportIdentityAmbiguous);
+            Assert.Null(r.MainExecutable);
+            Assert.Empty(r.Folders);
+            Assert.Empty(r.RegisteredEntryPoints);
+        });
+    }
+
     [Fact]
     public void DiscoveryRetainsCompetingEntrypointsAndSeparatesMaintenanceEvidence()
     {

@@ -422,8 +422,10 @@ public static partial class CollectionHistory
                     !ValidCatalogEvidence(i) ||
                     i.Executables == null || i.Executables.Any(e => e == null || string.IsNullOrWhiteSpace(e.Name))) ||
                  installations.Select(i => i.Id).Distinct(Paths).Count() != installations.Length ||
-                 installations.SelectMany(i => i.Paths).GroupBy(p => p, Paths).Any(g => g.Count() > 1 &&
-                     g.Any(p => installations.Any(i => i.CatalogId == null && i.Paths.Contains(p, Paths)))) ||
+                 installations.SelectMany(i => i.Paths.Select(p => (Path: p, Item: i)))
+                     .GroupBy(x => x.Path, Paths).Any(g => g.Count() > 1 &&
+                         (g.Count(x => x.Item.CatalogId == null) > 1 ||
+                          g.Any(x => x.Item.CatalogId == null && !x.Item.PassportIdentityAmbiguous))) ||
                  !installations.SelectMany(i => i.Paths).ToHashSet(Paths).SetEquals(snapshot.Products)))
                 throw new InvalidDataException("Некорректные сведения об установках.");
         }

@@ -41,8 +41,27 @@ public static partial class CollectionHistory
         InstallationObservation[]? discovered = null)
     {
         var byPath = available.GroupBy(e => e.Path, Paths).ToDictionary(g => g.Key, g => g.ToArray(), Paths);
+        // A catalog read normally rejects duplicate targets. Also defend this boundary
+        // against conflicting in-memory records, including overlapping folder roots.
+        var conflicted = available.GroupBy(e => e.Id).Where(g => g.Count() > 1)
+            .Select(g => g.Key).ToHashSet();
+        foreach (var group in available.SelectMany(e => CatalogStore.AllTargets(e)
+                     .Select(t => (e.Id, Path: Path.GetFullPath(Path.Combine(e.Path, t.Executable)))))
+                 .GroupBy(t => t.Path, Paths).Where(g => g.Select(t => t.Id).Distinct().Count() > 1))
+            foreach (var target in group) conflicted.Add(target.Id);
         var result = observations.Where(i => i.PhysicalPath == null || !byPath.ContainsKey(i.PhysicalPath)).ToList();
-        foreach (var entry in available)
+        foreach (var group in available.Where(e => conflicted.Contains(e.Id)).GroupBy(e => e.Path, Paths))
+        {
+            var observed = (discovered ?? observations).FirstOrDefault(i => Paths.Equals(i.PhysicalPath, group.Key));
+            result.Add(new InstallationObservation(
+                string.IsNullOrWhiteSpace(observed?.Id) ? Guid.NewGuid().ToString("N") : observed.Id,
+                Path.GetFileName(group.Key), "Unknown", [group.Key], [])
+            {
+                PhysicalPath = group.Key,
+                PassportIdentityAmbiguous = true
+            });
+        }
+        foreach (var entry in available.Where(e => !conflicted.Contains(e.Id)))
         {
             var id = entry.Id.ToString("N");
             var executable = Path.Combine(entry.Path, entry.Executable);
