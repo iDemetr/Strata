@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using CORE.Library;
 using CORE.Logic.Detectors;
+using CORE.Plugins.Configuration;
 
 namespace CORE.Modules;
 
@@ -10,7 +11,7 @@ public sealed record PackHint(string Source, string RuleId, string Role, string?
 public sealed record PackConflict(string Source, string RuleId, string Against, string Reason);
 
 internal sealed record PackDocument(string? Id, int ApiVersion, PackRule[]? Rules);
-internal sealed record PackRule(string? Id, string? Folder, string? File, string? Role, string? Owner);
+internal sealed record PackRule(string? Id, string? Folder, string? File, string? Role, string? Owner, string? ParentFile = null);
 
 internal sealed class PackRecognitionModule(string id, PackRule[] rules)
     : StrataModule(id, id, ModuleKind.Recognition, "Local declarative recognition pack."), IRecognitionModule
@@ -24,11 +25,13 @@ internal sealed class PackRecognitionModule(string id, PackRule[] rules)
         foreach (var rule in rules)
         {
             if (!string.Equals(folder, rule.Folder, StringComparison.OrdinalIgnoreCase)) continue;
+            if (rule.ParentFile != null && observation.HasParentFile?.Invoke(rule.ParentFile) != true) continue;
             var files = observation.Entries.Where(file =>
                 FileSystemName.MatchesSimpleExpression(rule.File!, file, ignoreCase: true)).ToArray();
             if (files.Length == 0) continue;
             hints.Add(new(Id, rule.Id!, rule.Role!, rule.Owner,
-                [ $"Folder: {folder}", .. files.Select(file => $"File: {file}") ]));
+                [ $"Folder: {folder}", .. files.Select(file => $"File: {file}"),
+                    .. (rule.ParentFile == null ? Array.Empty<string>() : new[] { "Parent file: " + rule.ParentFile }) ]));
         }
         return new FolderReport(observation.Path, "NoMatch", [], []) { PackHints = hints.ToArray() };
     }
@@ -73,6 +76,8 @@ public sealed partial class ModuleRegistry
                 throw new InvalidDataException($"Rule '{rule.Id}' requires a literal folder name without paths or wildcards.");
             if (!ValidName(rule.File, allowWildcards: true))
                 throw new InvalidDataException($"Rule '{rule.Id}' requires a filename pattern using only * and ? as wildcards.");
+            if (rule.ParentFile != null && !PluginSettings.LiteralFileName(rule.ParentFile))
+                throw new InvalidDataException($"Rule '{rule.Id}' requires a literal parent filename.");
             if (string.IsNullOrWhiteSpace(rule.Role) || (rule.Owner is not null && string.IsNullOrWhiteSpace(rule.Owner)))
                 throw new InvalidDataException($"Rule '{rule.Id}' requires a role and a nonempty owner if supplied.");
         }

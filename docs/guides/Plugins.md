@@ -66,6 +66,12 @@ workspace.
 
 The `folder` value is a literal folder name. The `file` pattern supports
 `*` and `?` wildcards. Each rule requires an ID and a role. `owner` is optional.
+An optional `parentFile` requires a file with that literal name in the direct
+parent directory of the matching folder. For example, add `"parentFile": "orbit.ini"`
+to the rule above to require `orbit.ini` beside `Profiles`.
+The name is limited to 128 characters and cannot contain wildcards or paths.
+Indexed matching uses only fresh parent directory and file evidence. Without
+parent context, including standalone `analyze`, the rule does not match.
 Use a fictional folder with matching metadata for the following commands.
 
 ```powershell
@@ -102,6 +108,7 @@ file, then restart the application to load changes. Keep a copy of the defaults
 when experimenting in an isolated installation. Scan depth limits and exclusion
 patterns affect discovery and cannot establish complete volume coverage.
 Configured application rules appear as the `configured-applications` pack.
+Their optional `parentFile` follows the same matching rules as local packs.
 Artifact rules describe candidate artifacts, not installation identities.
 
 `scan.priorityFolders` controls traversal priority for all-volume indexing.

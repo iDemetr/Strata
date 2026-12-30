@@ -76,6 +76,14 @@ public static class IndexedCards
                 if (blocked.Contains(p)) return false;
             return true;
         }
+        bool HasParentFile(string folder, string name)
+        {
+            if (!PluginSettings.LiteralFileName(name)) return false;
+            var parent = Path.GetDirectoryName(folder);
+            if (parent == null || !Current(parent) || !entries[parent].IsDirectory) return false;
+            var file = Path.Combine(parent, name);
+            return Current(file) && !entries[file].IsDirectory;
+        }
         CardVersionEvidence[] Versions(IEnumerable<UnconventionalCandidate> candidates) =>
             candidates.Where(c => c.CurrentSourceAndDirectory && c.Version != null)
                 .Select(c => new CardVersionEvidence(c.SourcePath, c.ProductId, c.Version!, c.ObservedUtc))
@@ -245,18 +253,23 @@ public static class IndexedCards
             if (modules == null)
             {
                 foreach (var rule in configuredRules[name])
-                foreach (var file in freshFiles.Where(f =>
-                             FileSystemName.MatchesSimpleExpression(rule.File, Path.GetFileName(f.Path), ignoreCase: true)))
                 {
-                    configured = true;
-                    ruleEvidence.Add(new("Configured application rule: " + rule.Id, file.LastSeenUtc,
-                        $"Role: {rule.Role}; owner hypothesis: {rule.Owner ?? "unknown"}; file: {file.Path}"));
+                    if (rule.ParentFile != null && !HasParentFile(directory.Path, rule.ParentFile)) continue;
+                    foreach (var file in freshFiles.Where(f =>
+                                 FileSystemName.MatchesSimpleExpression(rule.File, Path.GetFileName(f.Path), ignoreCase: true)))
+                    {
+                        configured = true;
+                        ruleEvidence.Add(new("Configured application rule: " + rule.Id, file.LastSeenUtc,
+                            $"Role: {rule.Role}; owner hypothesis: {rule.Owner ?? "unknown"}; file: {file.Path}" +
+                            (rule.ParentFile == null ? "" : "; Parent file: " + rule.ParentFile)));
+                    }
                 }
             }
             else
             {
                 var report = modules.InspectFolder(new(directory.Path,
-                    freshFiles.Select(f => Path.GetFileName(f.Path)).ToArray()), null);
+                    freshFiles.Select(f => Path.GetFileName(f.Path)).ToArray())
+                    { HasParentFile = file => HasParentFile(directory.Path, file) }, null);
                 foreach (var hint in report.PackHints)
                 {
                     bool configuredHint = modules.IsConfiguredApplicationPack(hint.Source);

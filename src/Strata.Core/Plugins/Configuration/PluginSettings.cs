@@ -24,7 +24,7 @@ public sealed record ArtifactSettings(FrozenSet<string> PackageExtensions, Froze
     FrozenSet<string> PluginExtensions, ImmutableArray<string> PackageFiles, string ExtensionManifest,
     string ExtensionContentTypes, string AssemblyExtension);
 public sealed record FolderProfileSettings(string Id, string Type, string Role, string FolderPattern, string FilePattern);
-public sealed record ApplicationRuleSettings(string Id, string Folder, string File, string Role, string? Owner);
+public sealed record ApplicationRuleSettings(string Id, string Folder, string File, string Role, string? Owner, string? ParentFile = null);
 public sealed record ArtifactRuleSettings(string Id, string? Folder, string File, DiscoveredArtifactKind Kind);
 
 /// <summary>Validated, immutable settings for bundled plugins. Loading never executes configuration.</summary>
@@ -67,7 +67,7 @@ public sealed class PluginSettings
             [.. a.PackageFiles!], a.ExtensionManifest!, a.ExtensionContentTypes!, a.AssemblyExtension!);
         Profiles = [.. doc.Profiles!.Select(p => new FolderProfileSettings(p.Id!, p.Type!, p.Role!, p.FolderPattern!, p.FilePattern!))];
         LegacyRules = LegacyRuleCompiler.Compile(doc.LegacyDetectors!);
-        ApplicationRules = [.. doc.ApplicationRules!.Select(p => new ApplicationRuleSettings(p.Id!, p.Folder!, p.File!, p.Role!, p.Owner))];
+        ApplicationRules = [.. doc.ApplicationRules!.Select(p => new ApplicationRuleSettings(p.Id!, p.Folder!, p.File!, p.Role!, p.Owner, p.ParentFile))];
         ArtifactRules = [.. doc.ArtifactRules!.Select(p => new ArtifactRuleSettings(p.Id!, p.Folder, p.File!,
             Enum.Parse<DiscoveredArtifactKind>(p.Kind!)))];
     }
@@ -163,7 +163,8 @@ public sealed class PluginSettings
             doc.Profiles.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != doc.Profiles.Length)
             throw new InvalidDataException("Invalid folder profiles.");
         if (doc.ApplicationRules.Length > 256 || doc.ApplicationRules.Any(p => p is null ||
-            !Id(p.Id) || !Name(p.Folder) || !Glob(p.File) || !Name(p.Role) || (p.Owner != null && !Name(p.Owner))) ||
+            !Id(p.Id) || !Name(p.Folder) || !Glob(p.File) || !Name(p.Role) || (p.Owner != null && !Name(p.Owner)) ||
+            (p.ParentFile != null && !LiteralFileName(p.ParentFile))) ||
             doc.ApplicationRules.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != doc.ApplicationRules.Length)
             throw new InvalidDataException("Invalid application rules.");
         if (doc.ArtifactRules.Length > 256 || doc.ArtifactRules.Any(p => p is null ||
@@ -176,6 +177,7 @@ public sealed class PluginSettings
 
     private static bool Name(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 128 &&
         value is not "." and not ".." && !value.Any(c => char.IsControl(c) || "<>:\\/\"|?*".Contains(c));
+    internal static bool LiteralFileName(string? value) => Name(value) && value == value!.Trim() && !value.EndsWith('.');
     private static bool LegacyPath(string? value) => value is { Length: >= 4 and <= 240 } &&
         char.IsAsciiLetter(value[0]) && value[1] == ':' && value[2] == '\\' &&
         value[3..].Split('\\').All(Name);
@@ -226,6 +228,6 @@ public sealed class PluginSettings
         string[]? PluginExtensions, string[]? PackageFiles, string? ExtensionManifest,
         string? ExtensionContentTypes, string? AssemblyExtension);
     private sealed record ProfileDocument(string? Id, string? Type, string? Role, string? FolderPattern, string? FilePattern);
-    private sealed record ApplicationDocument(string? Id, string? Folder, string? File, string? Role, string? Owner);
+    private sealed record ApplicationDocument(string? Id, string? Folder, string? File, string? Role, string? Owner, string? ParentFile);
     private sealed record ArtifactRuleDocument(string? Id, string? Folder, string? File, string? Kind);
 }

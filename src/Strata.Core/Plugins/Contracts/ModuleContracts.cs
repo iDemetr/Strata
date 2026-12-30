@@ -15,6 +15,8 @@ public sealed record ModuleSource(string ModuleId, string Kind, string Descripti
 // Modules receive observations and return proposals. CORE owns filesystem access and actions.
 internal sealed record FolderObservation(string Path, IReadOnlyList<string> Entries)
 {
+    internal Func<string, bool>? HasParentFile { get; init; }
+
     internal static FolderObservation Read(string directory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
