@@ -3,6 +3,8 @@
 The index stores names, paths, logical file sizes and modification times from explicitly selected
 roots. It is a point-in-time view. It does not start a watcher or infer ownership.
 Keep the index private because paths can disclose local information.
+See the [coverage specification](CoverageSpecification.md) for the target
+whole-namespace contract and the limits of the current selected scope.
 
 ## Import a legacy index
 

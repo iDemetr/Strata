@@ -1,4 +1,4 @@
-# Decisions
+﻿# Decisions
 
 Read the entry for the constraint you are about to change.
 The [product brief](../../../docs/PROJECT.md) separates agreed scope from proposed features.
@@ -79,7 +79,7 @@ specific executable by path and hash. A replacement must not inherit those choic
 
 For #30, #31 and #32, check each issue's current scope and prerequisites before
 implementation. Preserve evidence and uncertainty across boundaries. A graph is
-one possible representation of relationships, subject to evaluation. Verify
+required as a logical model by SEM-02 and [D12](#d12-interpret-storage-through-evidence-and-unknowns). The physical storage representation remains open. Verify
 positive and near-miss cases in [DiscoveryHypothesisTests](../../../tests/Strata.Core.Tests/DiscoveryHypothesisTests.cs)
 [HistoryTests](../../../tests/Strata.Core.Tests/HistoryTests.cs) and
 [CatalogStoreTests](../../../tests/Strata.Core.Tests/CatalogStoreTests.cs), including
@@ -115,3 +115,44 @@ Import into a separate file preserves legacy JSON. Optional file evidence
 requires explicit roots because version resources and shortcut paths disclose
 more information than directory listings. See the [storage tests](../../../tests/Strata.Core.Tests/SqliteIndexTests.cs)
 and [evidence workflow](../../../tests/Strata.Core.Tests/EnrichedIndexTests.cs).
+
+## D11 Define coverage over the accessible disk namespace
+
+The target index covers the accessible disk namespace across volumes. Priority roots
+control discovery order and effort, and do not define the boundary of coverage.
+[Coverage specification](../../../docs/CoverageSpecification.md) owns the scope and
+reporting contract. D7 describes the current selected-root discovery workflow.
+
+Track physical enumeration, semantic classification, relationships and freshness
+independently. A path can be enumerated while its purpose or owner remains unknown.
+A roots-only index would be cheaper but could miss portable applications and data
+outside conventional locations. Broad coverage costs more I/O and storage and must
+expose inaccessible, excluded and unobserved areas. Verify with a fictional volume
+containing an application and data outside priority roots, plus an inaccessible area.
+
+## D12 Interpret storage through evidence and unknowns
+
+[Storage semantics](../../../docs/StorageSemantics.md) distinguishes observed storage,
+purpose, application use and ownership. An application may use a shared location
+without owning it. Start with unknowns and add supported hypotheses with their
+sources and conflicts. A score measures rule evidence.
+
+Treating every recognized name or use as ownership would simplify attribution but
+could authorize unsafe actions on shared or personal data. Keeping uncertainty
+requires review and can leave links unresolved. Verify a fictional shared folder
+used by two applications and a similarly named unrelated folder. Neither may be
+classified as solely owned from name or use alone.
+
+## D13 Keep evidence collection and tracking selective
+
+[D10](#d10-use-sqlite-for-the-shared-path-index) selects the index store. Directory
+enumeration does not require optional file evidence or a detailed file journal.
+Keep application and folder history by default. Detailed journaling is selective
+and time-limited. Extended installer tracking requires consent for each launch and
+attributes only actions of the installer and demonstrably related processes.
+
+Collecting all metadata and continuously journaling every file would increase
+storage, privacy exposure and tracking cost. Selectivity leaves gaps that must be
+visible. These design choices do not authorize a live scan or tracking session.
+Verify fictional observations with evidence disabled and enabled, journal expiry,
+and unrelated processes excluded from installer attribution.

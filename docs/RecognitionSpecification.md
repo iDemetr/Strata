@@ -1,5 +1,8 @@
 # Recognition decision specification
 
+See [Storage semantics](StorageSemantics.md) for file and folder relationships,
+ownership uncertainty and the unknown-storage summary contract.
+
 ## Status and boundaries
 
 This specification records operator decisions for eight review groups. It defines

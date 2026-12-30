@@ -1,0 +1,103 @@
+# Coverage specification
+
+This is the target contract for interpreting index coverage. The current
+[search documentation](Search.md) describes the implemented commands and their
+limits. The selected-collection work in
+[#54](https://github.com/iDemetr/Strata/issues/54) is an incremental step toward
+this contract. It does not establish whole-namespace coverage or continuous monitoring.
+
+## COV-1 Scope
+
+The whole-namespace view must account for every accessible volume and mounted
+location in the authorized namespace. Record the enumeration time, volume and
+mount identities, aliases, exclusions and discovery failures. Follow mount
+boundaries only when authorized and avoid cycles and duplicate counting through
+aliases. Conventional application and data roots may be indexed first to make
+results available sooner. They cannot establish completeness for a volume.
+
+An explicit selection covers only its declared roots. Show that scope on every
+result and distinguish a path inside it, a path intersecting it and a path
+outside it. Never silently widen selection. A root or mount that cannot be
+enumerated remains unknown.
+
+For example, indexing `D:\Apps` cannot establish that `D:\Portable` is empty.
+If a mounted volume beneath `D:\Apps` is inaccessible, its contents remain
+unknown even when the parent listing succeeds.
+
+## COV-2 Independent dimensions
+
+Report these dimensions independently for each scope and relevant subtree.
+
+| Dimension | Required interpretation |
+| --- | --- |
+| Physical enumeration | Selected or discovered scope, successful listings, skipped boundaries, failures and unobserved descendants. |
+| Semantic role | Supported role hypotheses and unresolved roles. Record whether optional metadata was requested, collected, unavailable or invalidated. |
+| Relationships | Evidence and uncertainty for ownership, usage and provenance. A listing or role alone establishes none of them. |
+| Change and freshness | Observation times, fresh, stale or unavailable state, snapshot times, selective journal scope and retention, and known continuity gaps. Preserve the last successful observation when access fails. |
+
+Use [StorageSemantics](StorageSemantics.md) for role and relationship rules.
+A fresh listing with no metadata can have complete listing coverage and unknown
+ownership. An offline volume retains its last observations as stale and cannot
+be treated as empty or uninstalled.
+
+## COV-3 Counts and unknown subtrees
+
+Every coverage percentage must identify its scope, unit and denominator.
+Separate observed files, known logical bytes, unknown sizes, stale observations
+and unenumerated subtrees. Never assign zero bytes to an unobserved subtree.
+When the total population is unknown, report measured counts and gaps instead
+of a whole-volume percentage. Logical bytes do not measure physical allocation.
+
+For generic subtree sizes, include direct and nested files once and report
+incomplete or stale totals alongside the ranking. A directory with a 3-byte
+direct file and a nested 7-byte file has 10 known logical bytes. If the nested
+directory failed enumeration, show 3 observed bytes and the gap.
+
+The unknown-role summary follows
+[SEM-05](StorageSemantics.md#sem-05-unknown-role-storage-summary), including its
+direct-file bucket, fresh-byte ranking, deterministic ties and omitted totals.
+Ownership and role are independent of each other.
+
+## COV-4 Query boundaries
+
+Use SQLite for scoped, bounded search and aggregation. Apply scope and freshness
+filters in queries, limit result pages and report truncation. Scoped streaming
+aggregation is permitted. Avoid loading the entire namespace for a search or a
+largest-subtree view. Keep path containment
+separate from ownership. A query returning no rows must expose relevant coverage
+gaps and stale records so absence is not interpreted as proof.
+
+For example, searching an indexed root with one denied child returns no matches
+for an unknown filename while reporting the denied child. Searching a disjoint
+root must not return that child as a gap within the queried scope.
+
+## COV-5 Optional enrichment and privacy
+
+Directory listings and basic metadata do not authorize reading file contents,
+version resources or shortcut targets. Require explicit selection for enrichment,
+retain provenance and invalidate evidence when its source changes. Keep paths,
+metadata, databases and derived reports private. Never publish machine inventories
+or infer permission to act from a role or an ownership hint.
+
+For example, a plain scan may list an executable without its product name.
+An authorized enrichment can add that name, but a subsequent changed file must
+not retain the old evidence as current.
+
+## COV-6 History and reconciliation
+
+Keep application and folder snapshots by default. Detailed file journaling is
+selective and time-limited. Continuous monitoring and event continuity are
+separate from stored journal configuration. Extended installer tracking requires
+consent for each launch and attribution only to the installer and demonstrably
+related processes. Do not start a watcher as a side effect of search or coverage.
+
+After an event gap, reconcile the affected scope with a fresh listing and retain
+the gap in history. Successful reconciliation establishes current observations,
+not the missing event sequence. Failed reconciliation preserves the last
+successful snapshot as stale. Only a successful relevant listing can support
+absence within that scope, and absence alone cannot prove uninstall.
+
+For example, if a volume disconnects and reconnects after events were missed,
+the next successful listing updates the current view while the interval remains
+unobserved. A configured journal with no monitoring must report continuity as
+unassessed.

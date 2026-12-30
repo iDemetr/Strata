@@ -35,3 +35,18 @@ Use [DiscoveryComparisonTests](../../../tests/Strata.Core.Tests/DiscoveryCompari
 The [comparison](../../../tests/Strata.Core.Tests/DiscoveryComparisonTests.cs) checks repeatability for both scanners.
 Only `Discover` must equal the expected set. Inspect the legacy extras and misses in detailed output.
 A faster run with changed classification needs a separate accuracy review.
+
+## P6 A quiet index can look complete
+
+A consumer can mistake zero matches within selected roots for absence across the
+disk. It can also mistake a journal with no events for continuous monitoring.
+Neither result establishes coverage outside observed roots or during a gap.
+[D7](DECISIONS.md#d7-observe-selected-roots-and-preserve-identity-uncertainty)
+describes bounded discovery. Consult the [coverage specification](../../../docs/CoverageSpecification.md)
+for coverage and freshness separately.
+
+In a fictional collection, place a product outside the priority roots and omit a
+journal interval. A zero count must remain unknown for the unobserved location
+and interval. Compare with a successful observation of the same location and
+interval before reporting absence. No live scan is needed to reproduce the
+interpretation error.

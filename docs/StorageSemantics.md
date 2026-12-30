@@ -1,0 +1,110 @@
+# Storage semantics specification
+
+## Status
+
+This document defines target semantics and acceptance criteria. The current
+index and recognition code do not yet guarantee this model. See
+[CoverageSpecification](CoverageSpecification.md) for physical coverage and
+observation time. [RecognitionSpecification](RecognitionSpecification.md)
+defines product and installation recognition.
+
+## SEM-01 Separate role, ownership, use and origin
+
+Every observed file or folder may have zero or more role hypotheses, including
+an unknown role. Roles describe purpose, such as executable, settings, cache,
+save or personal document. A folder may contain mixed roles. A role does not
+identify an owner or establish value.
+
+Ownership identifies the installation or other entity responsible for an item.
+Usage identifies an entity that consumes or accesses it. Provenance describes
+how or from where it originated. These relationships are independent. An
+application can use a personal document without owning it. A download source
+does not own the resulting independent copy. Unknown ownership means no
+supported owner is established. It does not mean unused, orphaned or safe to
+remove.
+
+## SEM-02 Represent relationships with evidence
+
+Represent files, folders, products, installations and other relevant entities
+as nodes with typed edges for containment, ownership, usage and provenance.
+Containment describes observed location only. Retain multiple candidates,
+contradictions and unresolved relationships. Each edge must carry its source,
+observation time, scope and confirmation status. Explicit user assertions
+must retain their scope and provenance. Changes must not silently transfer
+relationships to a replacement installation at the same path.
+
+Evidence may include observed structure and metadata, application manifests,
+registry records, documented rules, installation observations or explicit user
+input. Record the particular source and its limits. A manifest or registry
+record may describe intent or a stale installation. Names, proximity, scores
+and rule matches are hints. No single hint establishes exclusive ownership.
+Observed use alone does not establish ownership. An explicit assertion is
+reviewable and does not authorize an action by itself.
+
+## SEM-03 Preserve independent copies and uncertainty
+
+Distinct copies remain distinct objects even when names, content or hashes
+match. A shared product identity does not collapse installation identities or
+their data. Link copies only with evidence of a particular relationship.
+Deduplication and physical storage identity are separate questions.
+
+Personal and private content remains protected even when an application uses
+it. Mixed folders inherit no blanket ownership from their location. Shared,
+conflicting, unknown or ambiguous content remains protected from cleanup.
+A label, score or absence of known owners never authorizes deletion, movement
+or cleanup. Action authorization requires a separate explicit workflow.
+
+## SEM-04 Measure coverage alongside conclusions
+
+Report the requested scope, observed scope, freshness and incomplete regions.
+Keep inaccessible, unobserved, stale and successfully observed regions
+distinguishable. A missing observation cannot prove deletion or uninstall.
+Retain the last successful observation when access fails. Report logical
+bytes separately from any supported physical measurements. Do not infer
+physical allocation from logical size. Coverage and time rules belong to
+[CoverageSpecification](CoverageSpecification.md).
+
+## SEM-05 Unknown role storage summary
+
+The first implementation shall query the saved snapshot for a requested absolute
+directory. Access to the index database is allowed. The query shall perform no
+I/O on indexed objects. Include files for which `StorageRoles.Classify` returns
+`Unknown`. Ownership and usage are independent of this filter. A known owner
+does not exclude a file with unknown role. An unknown owner does not include a
+file with a known role. Preserve ambiguity in ownership and usage separately.
+
+Group unknown files by the immediate child directory of the requested root.
+Include a separate bucket for files directly in the root. Each file contributes
+once. Directory entries do not add their own logical size to descendant totals.
+Use path boundaries and Windows path comparison consistently. Exclude paths
+outside the root and do not follow redirects to expand the scope.
+
+For each bucket report disjoint fresh and stale file counts, known logical
+bytes and unknown-size counts. A known zero contributes zero bytes and is not
+an unknown size. A stale record remains stale even if its path still appears
+in the index. Preserve coverage gaps and unavailable regions separately, with
+no invented file counts or sizes for unobserved content. Physical sizes remain
+unavailable unless supported by evidence under the coverage specification.
+
+Rank buckets by descending fresh known logical bytes, then by deterministic
+path order. Use the requested scope path as the direct-file bucket's sort key.
+The direct-file bucket counts toward the limit. Return
+the requested top limit and totals for omitted buckets, including the same
+fresh and stale counters. Report the scope totals so returned and omitted
+counters reconcile. Labels describe observations and never recommend cleanup.
+
+## SEM-06 Falsifiable examples
+
+All names and measurements below are fictional.
+
+| Case | Expected result |
+| --- | --- |
+| Root contains a fresh unknown file of 4 bytes and child A contains one of 9 bytes | Two buckets, A first and the direct-file bucket second. |
+| A has fresh sizes 9 and unknown, and a stale size 7 | Fresh count 2, fresh known bytes 9, fresh unknown-size count 1, stale count 1, stale known bytes 7. |
+| A and B each have 9 fresh known bytes, limit 1 | Stable path order selects A. B contributes to omitted totals. |
+| A has unknown role and a known owner, B has a known role and unknown owner | Only A enters the summary. |
+| A has unknown role and conflicting owner candidates | A enters the summary. Its candidates remain distinct from usage evidence. |
+| An inaccessible child has no observations | Report the gap without asserting zero actual bytes or deletion. |
+| An application opens a personal document | Record usage if supported. Preserve personal protection and unresolved ownership. |
+| Two installations contain equal file hashes | Keep distinct copies. Equal hashes establish neither common ownership nor cleanup permission. |
+| A directory has a redirect outside the root | Do not traverse or count its target as part of this query. |
