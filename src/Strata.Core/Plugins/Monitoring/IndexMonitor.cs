@@ -1,5 +1,6 @@
 using CORE.Indexing;
 using System.Collections.Concurrent;
+using System.Text.Json;
 
 namespace CORE.Plugins.Monitoring;
 
@@ -13,6 +14,7 @@ public sealed class IndexMonitor : IDisposable
     private string[] roots;
     private readonly bool allVolumes;
     private string? topologySignature;
+    private bool topologyUnresolved;
     private string scope;
     private readonly ConcurrentQueue<MonitorHint> hints = new();
     // Keep invalidations until a reconciliation commits, including across cancellation.
@@ -92,6 +94,8 @@ public sealed class IndexMonitor : IDisposable
         cancellation.ThrowIfCancellationRequested();
         now = now.ToUniversalTime();
         if (now < lastCheckpoint) throw new InvalidOperationException("The clock moved backwards.");
+        if (topologyUnresolved)
+            foreach (var root in roots) Gap(root, lastCheckpoint, now, "TopologyUnresolved");
         bool reconcile = false;
         if (rebound.Length > 0)
         {
@@ -101,17 +105,18 @@ public sealed class IndexMonitor : IDisposable
             reconcile = true;
         }
         VolumeEnumeration? observation = null;
+        string? observedSignature = null;
         if (allVolumes && source is IVolumeMonitorSource volumeReader)
         {
             observation = volumeReader.Enumerate(now);
-            var signature = string.Join("\n", observation.Volumes.OrderBy(v => v.Identity, StringComparer.OrdinalIgnoreCase)
-                .Select(v => v.Identity + "|" + v.Available + "|" +
-                    string.Join(",", v.Mounts.Order(StringComparer.OrdinalIgnoreCase))));
+            var signature = JsonSerializer.Serialize(observation.Volumes
+                .OrderBy(v => v.Identity, StringComparer.OrdinalIgnoreCase)
+                .Select(v => new { v.Identity, v.Available, Mounts = v.Mounts.Order(StringComparer.OrdinalIgnoreCase) }));
             if (signature != topologySignature)
             {
-                topologySignature = signature;
                 reconcile = true;
             }
+            observedSignature = signature;
         }
         if (!started)
         {
@@ -202,13 +207,14 @@ public sealed class IndexMonitor : IDisposable
                         new CancellableSource(volumes.VerifiedSource(observation), cancellation), now, scope, cancellation,
                         metadataInvalidations, readMetadata, metadataRefreshRequired);
                     scope = PathIndex.MonitorScope(header);
+                    topologySignature = observedSignature;
+                    topologyUnresolved = false;
                     if (!roots.SequenceEqual(header.Roots, StringComparer.OrdinalIgnoreCase))
                     {
                         rebound = header.Roots.Except(roots, StringComparer.OrdinalIgnoreCase).ToArray();
                         roots = header.Roots;
-                        volumes.Bind(header);
                     }
-                    else volumes.Bind(header);
+                    volumes.Bind(header with { Entries = [] });
                     notices = source.Connect(roots, Hint);
                 }
                 catch (InvalidOperationException)
@@ -217,6 +223,8 @@ public sealed class IndexMonitor : IDisposable
                     foreach (var root in roots) Gap(root, lastCheckpoint, now, "TopologyUnresolved");
                     PathIndex.MonitorReconcile(path, new CancellableSource(source, cancellation), now, scope, cancellation,
                         metadataInvalidations, readMetadata, metadataRefreshRequired);
+                    topologyUnresolved = true;
+                    topologySignature = observedSignature;
                 }
             }
             else PathIndex.MonitorReconcile(path, new CancellableSource(source, cancellation), now, scope, cancellation,
@@ -234,7 +242,8 @@ public sealed class IndexMonitor : IDisposable
             Interlocked.Exchange(ref lost, 1);
         }
         cancellation.ThrowIfCancellationRequested();
-        PathIndex.MonitorCheckpoint(path, gaps.ToArray(), now, scope);
+        scope = PathIndex.MonitorCheckpoint(path, gaps.ToArray(), now, scope,
+            topologyUnresolved ? null : observation);
         lastCheckpoint = now;
         return notices;
     }

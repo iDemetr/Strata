@@ -9,24 +9,32 @@ public sealed class MonitorVolumeTests
     private sealed class ModelVolumes : IVolumeMonitorSource
     {
         public VolumeObservation[] Volumes = [new("first", [@"Q:\"])];
+        public string[] Failures = [];
+        public int ListingCount;
+        public Action<MonitorHint>? Notify;
         public PathIndexDocument? Bound;
         public readonly Dictionary<string, IndexNode[]> Listings = new(StringComparer.OrdinalIgnoreCase);
-        public VolumeEnumeration Enumerate(DateTimeOffset observedUtc) => new(Volumes, []);
+        public VolumeEnumeration Enumerate(DateTimeOffset observedUtc) => new(Volumes, Failures);
         public IPathIndexSource VerifiedSource(VolumeEnumeration observation) => new Verified(this, observation);
         private sealed class Verified(ModelVolumes model, VolumeEnumeration observation) : IPathIndexSource
         {
             public IReadOnlyList<IndexNode> ReadDirectory(string path)
             {
+                model.ListingCount++;
                 if (!observation.Volumes.Any(v => v.Available && v.Mounts.Contains(path, StringComparer.OrdinalIgnoreCase)))
                     throw new DriveNotFoundException();
                 return model.Listings.TryGetValue(path, out var nodes) ? nodes : [];
             }
         }
         public void Bind(PathIndexDocument header) => Bound = header;
-        public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> notify) =>
-            roots.Select(r => new MonitorNotice(r, "Watching")).ToArray();
+        public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> notify)
+        {
+            Notify = notify;
+            return roots.Select(r => new MonitorNotice(r, "Watching")).ToArray();
+        }
         public IReadOnlyList<IndexNode> ReadDirectory(string path)
         {
+            ListingCount++;
             if (Bound?.Topology is { } topology)
             {
                 var old = topology.Volumes.FirstOrDefault(v => StringComparer.OrdinalIgnoreCase.Equals(v.Root, path));
@@ -36,6 +44,65 @@ public sealed class MonitorVolumeTests
             return Listings.TryGetValue(path, out var nodes) ? nodes : [];
         }
         public void Dispose() { }
+    }
+
+    [Fact]
+    public void EnumerationFailuresAndRecoveryArePersistedWithoutRelisting()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("volumes.sqlite");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var source = new ModelVolumes();
+        source.Listings[@"Q:\"] = [new(@"Q:\old.dat", false, now, SizeBytes: 4)];
+        var index = PathIndex.BuildAllVolumes(source, source.VerifiedSource(source.Enumerate(now)), now: now);
+        source.Bind(index);
+        PathIndex.WriteDatabase(database, index, null);
+        using var monitor = new IndexMonitor(database, source);
+        monitor.Tick(now.AddSeconds(1));
+        var baseline = PathIndex.Load(database);
+        source.ListingCount = 0;
+
+        source.Failures = ["EnumerationUnavailable"];
+        monitor.Tick(now.AddSeconds(2));
+        var failed = PathIndex.Load(database);
+        Assert.Equal(source.Failures, failed.Topology!.Failures);
+        Assert.Equal(baseline.Entries, failed.Entries);
+        Assert.Equal(0, source.ListingCount);
+
+        source.Failures = [];
+        monitor.Tick(now.AddSeconds(3));
+        var recovered = PathIndex.Load(database);
+        Assert.Empty(recovered.Topology!.Failures);
+        Assert.Equal(baseline.Entries, recovered.Entries);
+        Assert.Equal(0, source.ListingCount);
+    }
+
+    [Fact]
+    public void ChangedUnavailableReasonIsPersistedWithoutRelisting()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("volumes.sqlite");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var source = new ModelVolumes();
+        source.Listings[@"Q:\"] = [new(@"Q:\old.dat", false, now, SizeBytes: 4)];
+        var index = PathIndex.BuildAllVolumes(source, source.VerifiedSource(source.Enumerate(now)), now: now);
+        source.Bind(index);
+        PathIndex.WriteDatabase(database, index, null);
+        using var monitor = new IndexMonitor(database, source);
+        monitor.Tick(now.AddSeconds(1));
+        source.Volumes = [new("first", [@"Q:\"], false, "Offline")];
+        monitor.Tick(now.AddSeconds(2));
+        var offline = PathIndex.Load(database);
+        Assert.True(offline.Entries.Single(e => e.Path == @"Q:\old.dat").Stale);
+        Assert.Equal("Offline", offline.Topology!.Volumes.Single().Reason);
+        source.ListingCount = 0;
+
+        source.Volumes = [new("first", [@"Q:\"], false, "AccessDenied")];
+        monitor.Tick(now.AddSeconds(3));
+        var changed = PathIndex.Load(database);
+        Assert.Equal("AccessDenied", changed.Topology!.Volumes.Single().Reason);
+        Assert.Equal(offline.Entries, changed.Entries);
+        Assert.Equal(0, source.ListingCount);
     }
 
     [Fact]
@@ -51,6 +118,8 @@ public sealed class MonitorVolumeTests
         PathIndex.WriteDatabase(database, index, null);
         using var monitor = new IndexMonitor(database, source);
         monitor.Tick(now.AddSeconds(1));
+        Assert.Empty(source.Bound!.Entries);
+        Assert.Contains(PathIndex.Load(database).Entries, e => e.Path == @"Q:\old.dat");
         source.Volumes = [new("first", [@"Q:\"]), new("second", [@"R:\"])];
         source.Listings[@"R:\"] = [new(@"R:\new.dat", false, now, SizeBytes: 8)];
         monitor.Tick(now.AddSeconds(2));
@@ -62,5 +131,36 @@ public sealed class MonitorVolumeTests
         Assert.True(preserved.Entries.Single(e => e.Path == @"Q:\old.dat").Stale);
         Assert.DoesNotContain(preserved.Entries, e => e.Path == @"Q:\replacement.dat");
         Assert.Contains(preserved.MonitorGaps!, g => g.Reason == "TopologyUnresolved");
+
+        source.ListingCount = 0;
+        source.Failures = ["EnumerationUnavailable"];
+        monitor.Tick(now.AddSeconds(4));
+        var unresolved = PathIndex.Load(database);
+        Assert.Equal("first", unresolved.Topology!.Volumes.Single(v => v.Root == @"Q:\").Identity);
+        Assert.True(unresolved.Entries.Single(e => e.Path == @"Q:\old.dat").Stale);
+        Assert.DoesNotContain(unresolved.Entries, e => e.Path == @"Q:\replacement.dat");
+        Assert.DoesNotContain(unresolved.MonitorGaps!, g => g.Reason == "EventOverflow");
+        Assert.Equal(0, source.ListingCount);
+
+        source.Listings[@"R:\"] = [new(@"R:\new.dat", false, now, SizeBytes: 8),
+            new(@"R:\created.dat", false, now, SizeBytes: 16)];
+        source.Notify!(new(@"R:\created.dat", IndexChangeKind.Create));
+        monitor.Tick(now.AddSeconds(5));
+        var updated = PathIndex.Load(database);
+        Assert.Contains(updated.Entries, e => e.Path == @"R:\created.dat" && !e.Stale);
+        Assert.True(updated.Entries.Single(e => e.Path == @"Q:\old.dat").Stale);
+        Assert.DoesNotContain(updated.Entries, e => e.Path == @"Q:\replacement.dat");
+
+        source.Volumes = [new("first", [@"Q:\"]), new("second", [@"R:\"])];
+        source.Failures = [];
+        source.Listings[@"Q:\"] = [new(@"Q:\old.dat", false, now, SizeBytes: 4),
+            new(@"Q:\recovered.dat", false, now, SizeBytes: 12)];
+        monitor.Tick(now.AddSeconds(6));
+        var recovered = PathIndex.Load(database);
+        Assert.Equal("first", recovered.Topology!.Volumes.Single(v => v.Root == @"Q:\").Identity);
+        Assert.False(recovered.Entries.Single(e => e.Path == @"Q:\old.dat").Stale);
+        Assert.Contains(recovered.Entries, e => e.Path == @"Q:\recovered.dat" && !e.Stale);
+        Assert.DoesNotContain(recovered.Entries, e => e.Path == @"Q:\replacement.dat");
+        Assert.True(source.ListingCount > 0);
     }
 }

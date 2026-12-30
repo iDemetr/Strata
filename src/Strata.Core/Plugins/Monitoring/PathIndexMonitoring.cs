@@ -93,7 +93,8 @@ public static partial class PathIndex
     }
 
     // Advancing the checkpoint also invalidates the stored inventory.
-    internal static void MonitorCheckpoint(string path, MonitorGap[] gaps, DateTimeOffset checkpoint, string scope)
+    internal static string MonitorCheckpoint(string path, MonitorGap[] gaps, DateTimeOffset checkpoint, string scope,
+        VolumeEnumeration? observation = null)
     {
         path = Full(path);
         EnsurePlainParent(path);
@@ -104,7 +105,12 @@ public static partial class PathIndex
         var hasInventory = CheckDatabaseSchema(connection, transaction);
         var (header, revision) = ReadHeader(connection, transaction);
         CheckMonitorScope(header, scope);
-        var updated = header with { MonitorGaps = gaps, MonitorCheckpointUtc = checkpoint };
+        var updated = header with {
+            MonitorGaps = gaps,
+            MonitorCheckpointUtc = checkpoint,
+            Topology = observation == null ? header.Topology :
+                VolumeTopology.Reconcile(observation, header.Topology, checkpoint)
+        };
         Validate(updated);
         ClearInventory(connection, transaction, hasInventory);
         using var command = connection.CreateCommand();
@@ -115,6 +121,7 @@ public static partial class PathIndex
         command.Parameters.AddWithValue("$document", JsonSerializer.Serialize(updated, Json));
         if (command.ExecuteNonQuery() != 1) throw new IOException("Index changed during monitoring.");
         transaction.Commit();
+        return MonitorScope(updated);
     }
 
     internal static void MonitorReconcile(string path, IPathIndexSource source, DateTimeOffset now, string scope,
