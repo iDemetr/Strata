@@ -12,6 +12,13 @@ internal static class CatalogCommands
       catalog unlink <json> <id> <folder>
       catalog target-add|target-remove <json> <id> <relative-exe>
       catalog exclude|include <json> <id> <folder>
+      catalog product-create <json> <name> <Application|SystemComponent|Runtime>
+      catalog product-edit <json> <product-id> <name> <kind>
+      catalog product-assign <json> <copy-id> <product-id> --confirm
+      catalog product-unassign <json> <copy-id> --confirm
+      catalog product-list <json>
+      catalog version <json> <copy-id> <user-version>
+      catalog version-clear <json> <copy-id>
       catalog edit <json> <id> [--name <text>] [--category <text>] [--tag <text> ...]
           [--clear-tags] [--favorite on|off|toggle] [--hidden on|off] [--exe <relative-exe>]
     """;
@@ -30,6 +37,35 @@ internal static class CatalogCommands
                 break;
             case ["catalog", "list", var path]:
                 foreach (var entry in CatalogStore.Read(path)) Print(entry);
+                break;
+            case ["catalog", "product-create", var path, var name, var kind]:
+                Console.WriteLine(CatalogStore.CreateProduct(path, name, ParseKind(kind)).Id);
+                break;
+            case ["catalog", "product-edit", var path, var productId, var name, var kind]:
+                Console.WriteLine(CatalogStore.EditProduct(path, ParseId(productId), name, ParseKind(kind)));
+                break;
+            case ["catalog", "product-assign", var path, var copyId, var productId, "--confirm"]:
+                Print(CatalogStore.AssignProduct(path, ParseId(copyId), ParseId(productId), confirmed: true));
+                break;
+            case ["catalog", "product-unassign", var path, var copyId, "--confirm"]:
+                Print(CatalogStore.AssignProduct(path, ParseId(copyId), null, confirmed: true));
+                break;
+            case ["catalog", "product-list", var path]:
+                var catalog = CatalogStore.ReadCatalog(path);
+                foreach (var view in ProductCards.Views(catalog.Products, catalog.Entries))
+                {
+                    Console.WriteLine($"{view.Card.Name} | {view.Card.Kind} | Product ID: {view.Card.Id}");
+                    foreach (var copy in view.Copies)
+                        Console.WriteLine($"  Copy: {copy.Id} | Version (user): {copy.UserVersion ?? "unknown"} | {copy.Path}");
+                }
+                foreach (var copy in catalog.Entries.Where(e => e.ProductId == null))
+                    Console.WriteLine($"Ungrouped copy: {copy.Id} | Version (user): {copy.UserVersion ?? "unknown"} | {copy.Path}");
+                break;
+            case ["catalog", "version", var path, var copyId, var version]:
+                Print(CatalogStore.SetUserVersion(path, ParseId(copyId), version));
+                break;
+            case ["catalog", "version-clear", var path, var copyId]:
+                Print(CatalogStore.SetUserVersion(path, ParseId(copyId), null));
                 break;
             case ["catalog", "launch", var path, var id]:
                 if (!Guid.TryParse(id, out var launchId)) throw new ArgumentException("Invalid catalog ID.");
@@ -67,6 +103,14 @@ internal static class CatalogCommands
 
     private static Guid ParseId(string id) => Guid.TryParse(id, out var guid)
         ? guid : throw new ArgumentException("Invalid catalog ID.");
+
+    private static ProductKind ParseKind(string value) => value switch
+    {
+        "Application" => ProductKind.Application,
+        "SystemComponent" => ProductKind.SystemComponent,
+        "Runtime" => ProductKind.Runtime,
+        _ => throw new ArgumentException("Expected Application, SystemComponent or Runtime.")
+    };
 
     private static CatalogEdit ParseEdit(string[] options)
     {
@@ -123,6 +167,7 @@ internal static class CatalogCommands
         Console.WriteLine($"  Detected name: {entry.DetectedName} | Exe: {entry.Executable}");
         foreach (var target in entry.Targets) Console.WriteLine($"  Alternate executable: {target.Executable}");
         Console.WriteLine($"  Category: {entry.Category ?? "-"} | Tags: {string.Join(", ", entry.Tags)} | Favorite: {entry.Favorite} | Hidden: {entry.Hidden}");
+        Console.WriteLine($"  Product: {entry.ProductId?.ToString() ?? "ungrouped"} | Version (user): {entry.UserVersion ?? "unknown"}");
         foreach (var folder in entry.Folders) Console.WriteLine($"  Linked folder: {folder.Path} | {folder.Role}");
         foreach (var folder in entry.Exclusions) Console.WriteLine($"  Excluded folder: {folder}");
     }

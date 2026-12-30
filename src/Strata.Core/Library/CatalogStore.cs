@@ -11,6 +11,8 @@ public sealed record CatalogEntry(Guid Id, string Path, string Executable, strin
     public CatalogFolder[] Folders { get; init; } = [];
     public string[] Exclusions { get; init; } = [];
     public CatalogTarget[] Targets { get; init; } = [];
+    public Guid? ProductId { get; init; }
+    public string? UserVersion { get; init; }
 }
 
 public sealed record CatalogFolder(string Path, string Role);
@@ -23,7 +25,10 @@ public enum CatalogStatus { Available, Missing, Changed, Unavailable }
 
 public static partial class CatalogStore
 {
-    private sealed record Document(int Version, CatalogEntry[] Entries);
+    private sealed record Document(int Version, CatalogEntry[] Entries)
+    {
+        public ProductCard[] Products { get; init; } = [];
+    }
     private const int Version = 1;
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -43,6 +48,8 @@ public static partial class CatalogStore
     }
 
     public static CatalogEntry[] Read(string path) => Parse(File.ReadAllBytes(path)).Entries;
+
+    public static ProductCard[] ReadProducts(string path) => Parse(File.ReadAllBytes(path)).Products;
 
     public static CatalogEntry Add(string path, string folder, string executable, string? detectedName = null)
     {
@@ -209,6 +216,7 @@ public static partial class CatalogStore
         catch (JsonException ex) { throw new InvalidDataException("Invalid catalog JSON.", ex); }
         if (doc is null || doc.Version != Version || doc.Entries is null)
             throw new InvalidDataException("Unsupported or invalid catalog.");
+        ProductCards.Validate(doc.Products, doc.Entries);
         var ids = new HashSet<Guid>();
         foreach (var e in doc.Entries)
         {
@@ -245,16 +253,30 @@ public static partial class CatalogStore
     private static bool ValidFolder(string? path) => !string.IsNullOrWhiteSpace(path) &&
         Path.IsPathFullyQualified(path) && Paths.Equals(FullFolder(path), path);
 
-    private static void Change(string path, Func<CatalogEntry[], CatalogEntry[]> edit)
+    private static void Change(string path, Func<CatalogEntry[], CatalogEntry[]> edit) =>
+        ChangeDocument(path, doc => doc with { Entries = edit(doc.Entries) });
+
+    private static void ChangeDocument(string path, Func<Document, Document> edit)
     {
         path = Path.GetFullPath(path);
         // All writers take the same lock. Check the original bytes again before replacement.
         using var gate = new FileStream(path + ".lock", FileMode.CreateNew, FileAccess.ReadWrite,
             FileShare.None, 1, FileOptions.DeleteOnClose);
         var original = File.ReadAllBytes(path);
-        var entries = edit(Parse(original).Entries);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(new Document(Version, entries), Json);
+        var document = Parse(original);
+        var bytes = Serialize(edit(document));
+        WriteChanged(path, original, bytes);
+    }
+
+    private static byte[] Serialize(Document document)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
         _ = Parse(bytes);
+        return bytes;
+    }
+
+    private static void WriteChanged(string path, byte[] original, byte[] bytes)
+    {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {

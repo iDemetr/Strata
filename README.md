@@ -287,6 +287,36 @@ the linked folder and role for each copy. Inspection prints both explicit
 links. The editor retains `Editor.exe` as an alternate until removed with
 `catalog target-remove`. These links record choices and do not authorize cleanup.
 
+#### Product cards and copies
+
+Create a card and explicitly assign available catalog copies to it. Names alone
+never group copies. Each copy keeps its catalog ID, settings, folder links,
+passport and selected executable. The version is an optional user-supplied label.
+It is shown as unknown until supplied and is not an observed file version.
+The label and card association are stored in the catalog. Existing history
+snapshots and observed passport versions are not rewritten.
+
+For an isolated fictional catalog, use the IDs printed by the catalog commands.
+
+```powershell
+dotnet run --project src/Strata.Cli -- catalog product-create "catalog.json" "Example Editor" Application
+dotnet run --project src/Strata.Cli -- catalog product-assign "catalog.json" $firstCopyId $productId --confirm
+dotnet run --project src/Strata.Cli -- catalog product-assign "catalog.json" $secondCopyId $productId --confirm
+dotnet run --project src/Strata.Cli -- catalog version "catalog.json" $firstCopyId "1.0"
+dotnet run --project src/Strata.Cli -- catalog product-list "catalog.json"
+dotnet run --project src/Strata.Cli -- browse --catalog "catalog.json" --products
+dotnet run --project src/Strata.Cli -- catalog product-unassign "catalog.json" $firstCopyId --confirm
+```
+
+Use `catalog version-clear` to remove the user version label. Use
+`catalog product-edit` to change a card name or kind. Supported kinds are
+`Application`, `SystemComponent` and `Runtime`. System components and runtimes
+are omitted from browse by default. Add `--system` to include them again.
+This filter applies to confirmed catalog rows only. Unresolved discovery
+observations remain visible because they cannot safely be assigned to a card.
+The separate `--hidden` option includes copies marked hidden by the user.
+Ungrouping changes the card association and preserves the copy and its passport.
+
 ### Bundled plugins
 
 List the bundled modules and their enabled state, or analyze a folder with evidence
