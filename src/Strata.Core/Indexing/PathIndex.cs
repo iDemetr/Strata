@@ -10,6 +10,8 @@ public sealed record PathIndexDocument(int Version, string[] Roots, IndexEntry[]
     IndexIssue[] Issues, DateTimeOffset RefreshedUtc)
 {
     public bool AllVolumes { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IndexJournalState? Journal { get; init; }
 }
 
 /// <summary>Returns a complete directory listing or throws if it cannot be read completely.</summary>
@@ -57,6 +59,9 @@ public static partial class PathIndex
         if (selected.Length == 0) throw new ArgumentException("Select at least one root.");
         if (previous != null) Validate(previous);
         var timestamp = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        if (previous?.Journal is { } journal && (timestamp < previous.RefreshedUtc ||
+            journal.Roots.Any(p => !selected.Any(root => Within(p, root)))))
+            throw new InvalidOperationException("Disable the journal before changing its indexed scope or moving time backwards.");
         var excluded = excludedPath == null ? null : Full(excludedPath);
         var entries = new Dictionary<string, IndexEntry>(Paths);
         var coverage = new Dictionary<string, bool>(Paths);
@@ -141,7 +146,7 @@ public static partial class PathIndex
             }
         }
         return new(Version, selected, entries.Values.OrderBy(e => e.Path, Paths).ToArray(),
-            issues.OrderBy(i => i.Path, Paths).ToArray(), timestamp);
+            issues.OrderBy(i => i.Path, Paths).ToArray(), timestamp) { Journal = Pruned(previous?.Journal, timestamp) };
     }
 
     public static IndexEntry[] Search(PathIndexDocument index, string query, IndexSearchMode mode = IndexSearchMode.Name)

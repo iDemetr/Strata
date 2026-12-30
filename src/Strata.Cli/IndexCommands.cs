@@ -18,6 +18,7 @@ internal static class IndexCommands
     {
         if (args.Length == 0 || args[0] != "index") return false;
         if (IndexChangeCommands.Run(args)) return true;
+        if (IndexJournalCommands.Run(args)) return true;
         if (ReviewCommands.Run(args)) return true;
         switch (args)
         {

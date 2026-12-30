@@ -141,7 +141,7 @@ public static partial class PathIndex
         }
         var result = index with { Entries = entries.Values.OrderBy(e => e.Path, Paths).ToArray(),
             Issues = issues.OrderBy(i => i.Path, Paths).ThenBy(i => i.Reason, StringComparer.Ordinal).ToArray(),
-            RefreshedUtc = timestamp };
+            Journal = AppendJournal(index.Journal, batch, timestamp), RefreshedUtc = timestamp };
         Validate(result);
         return result;
     }

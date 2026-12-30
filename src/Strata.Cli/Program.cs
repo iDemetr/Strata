@@ -34,6 +34,7 @@ try
             Console.WriteLine(PassportCommands.Help);
             Console.WriteLine(IndexCommands.Help);
             Console.WriteLine(IndexChangeCommands.Help);
+            Console.WriteLine(IndexJournalCommands.Help);
             Console.WriteLine(ReviewCommands.Help);
 
             break;

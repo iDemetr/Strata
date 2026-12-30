@@ -13,6 +13,7 @@
     <Compile Include="../../src/Strata.Cli/HistoryCommands.cs" Link="Cli/HistoryCommands.cs" />
     <Compile Include="../../src/Strata.Cli/IndexCommands.cs" Link="Cli/IndexCommands.cs" />
     <Compile Include="../../src/Strata.Cli/IndexChangeCommands.cs" Link="Cli/IndexChangeCommands.cs" />
+    <Compile Include="../../src/Strata.Cli/IndexJournalCommands.cs" Link="Cli/IndexJournalCommands.cs" />
     <Compile Include="../../src/Strata.Cli/ReviewCommands.cs" Link="Cli/ReviewCommands.cs" />
     <ProjectReference Include="../../src/Strata.Core/Strata.Core.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />

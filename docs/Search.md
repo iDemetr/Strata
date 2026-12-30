@@ -74,3 +74,5 @@ match cannot prove that the same installation still occupies the path.
 
 See [index changes](IndexChanges.md) for explicit event batches and
 [directory review](DirectoryReview.md) for unresolved folder evidence.
+The [selective journal](IndexJournal.md) retains imported changes for selected
+indexed roots within the configured retention period.

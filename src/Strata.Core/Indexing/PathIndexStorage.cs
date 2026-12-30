@@ -19,7 +19,8 @@ public static partial class PathIndex
         path = Full(path);
         EnsurePlainParent(path);
         EnsurePlainFile(path);
-        return Decode(File.ReadAllBytes(path));
+        var index = Decode(File.ReadAllBytes(path));
+        return index with { Journal = Pruned(index.Journal, DateTimeOffset.UtcNow) };
     }
 
     private static PathIndexDocument Decode(byte[] bytes)
@@ -46,6 +47,7 @@ public static partial class PathIndex
             index.Issues.Any(i => i == null || !Canonical(i.Path) || string.IsNullOrWhiteSpace(i.Reason) ||
                 !index.Roots.Any(root => Within(i.Path, root))))
             throw new InvalidDataException("Invalid path index.");
+        ValidateJournal(index);
     }
 
     /// <summary>Replace only a valid Strata index, or create a new file without overwriting.</summary>
@@ -54,6 +56,10 @@ public static partial class PathIndex
     private static void SaveCore(string path, PathIndexDocument index, byte[]? expected, bool checkExpected)
     {
         Validate(index);
+        var savedAt = DateTimeOffset.UtcNow;
+        if (index.Journal != null && savedAt < index.RefreshedUtc)
+            throw new InvalidOperationException("The clock precedes the index. Journal records were not saved.");
+        index = index with { Journal = Pruned(index.Journal, savedAt) };
         path = Full(path);
         if (index.Entries.Any(e => Excluded(e.Path, path)))
             throw new InvalidDataException("An index cannot contain its own output files.");
