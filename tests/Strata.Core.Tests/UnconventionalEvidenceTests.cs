@@ -1,0 +1,183 @@
+using System.Text;
+using System.Text.Json;
+using CORE.Indexing;
+using Xunit;
+
+namespace Strata.Core.Tests;
+
+public sealed class UnconventionalEvidenceTests
+{
+    private static readonly DateTimeOffset Time = DateTimeOffset.UnixEpoch.AddDays(10);
+    private const string RegistryKey = @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\";
+
+    // All paths are fictional strings. No filesystem or registry adapter is used.
+    private static PathIndexDocument Snapshot(params (string Path, bool Directory, bool Stale)[] rows) =>
+        new(1, [@"Q:\Fiction", @"R:\Fiction"], rows.Select(r =>
+            new IndexEntry(r.Path, r.Directory, Time, Time, r.Stale)).ToArray(), [], Time);
+
+    private static UnconventionalSource Registry(string key, string dir, DateTimeOffset? observed = null) =>
+        new(UnconventionalSourceKind.Registry, RegistryKey + key,
+            JsonSerializer.Serialize(new { DisplayName = key, InstallLocation = dir }),
+            observed ?? Time, null);
+
+    private static UnconventionalSource Steam(string path, string id, string name, string folder) =>
+        new(UnconventionalSourceKind.SteamManifest, path,
+            $$""" "AppState" { "appid" "{{id}}" "name" "{{name}}" "installdir" "{{folder}}" } """,
+            Time, Time);
+
+    [Fact]
+    public void MultiVolumeLabelsMeasurePrecisionAmbiguityAndMisses()
+    {
+        const string editor = @"Q:\Fiction\Portable\Ink";
+        const string game = @"R:\Fiction\steamapps\common\Star";
+        const string app = @"Q:\Fiction\Loose\Sketch";
+        const string shared = @"R:\Fiction\Tools\Shared";
+        const string missed = @"R:\Fiction\Portable\Unlisted";
+        const string steam = @"R:\Fiction\steamapps\appmanifest_42.acf";
+        const string manifest = app + @"\AppxManifest.xml";
+        var index = Snapshot((editor, true, false), (editor + @"\Ink.exe", false, false),
+            (game, true, false), (game + @"\Star.exe", false, false), (steam, false, false),
+            (app, true, false), (app + @"\Sketch.exe", false, false), (manifest, false, false),
+            (shared, true, false), (shared + @"\Helper.exe", false, false),
+            (missed, true, false), (missed + @"\Unlisted.exe", false, false),
+            (@"Q:\Fiction\Portable\InkArchive", true, false),
+            (@"Q:\Fiction\Portable\InkArchive\Ink.exe", false, false));
+        UnconventionalSource[] sources = [
+            Registry("Ink", editor), Steam(steam, "42", "Star", "Star"),
+            new(UnconventionalSourceKind.ApplicationManifest, manifest,
+                "<Package><Identity Name='Sketch'/></Package>", Time, Time),
+            Registry("ToolA", shared), Registry("ToolB", shared),
+            Registry("OldInk", @"Q:\Fiction\Portable\InkArchive", Time.AddDays(-1))
+        ];
+        var disabled = UnconventionalEvidence.Evaluate(index, sources);
+        Assert.DoesNotContain(disabled.Candidates, c => c.Kind == UnconventionalSourceKind.Registry);
+        var report = UnconventionalEvidence.Evaluate(index, sources, true);
+        var accepted = report.Candidates.Where(c => c.State == UnconventionalState.Observed &&
+            c.Conflicts.Length == 0).ToArray();
+        // Ground truth includes an unlisted portable copy which no supplied source identifies.
+        var truth = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { editor, game, app, missed };
+        var truePositives = accepted.Count(c => truth.Contains(c.Directory));
+        var falsePositives = accepted.Length - truePositives;
+        var misses = truth.Count(path => !accepted.Any(c => StringComparer.OrdinalIgnoreCase.Equals(c.Directory, path)));
+        Assert.Equal(3, truePositives);
+        Assert.Equal(0, falsePositives);
+        Assert.Equal(1, misses);
+        Assert.Equal(2, report.Candidates.Count(c => c.Conflicts.Length > 0));
+        Assert.Contains(report.Candidates, c => c.Name == "OldInk" && c.State == UnconventionalState.Invalidated);
+        Assert.Contains(report.Executables, e => e.Path == missed + @"\Unlisted.exe");
+        Assert.DoesNotContain(report.Candidates, c => c.Directory == missed);
+    }
+
+    [Fact]
+    public void ChangedMissingAndBlockedSourcesCannotBindCopies()
+    {
+        const string folder = @"R:\Fiction\steamapps\common\Star";
+        const string manifest = @"R:\Fiction\steamapps\appmanifest_42.acf";
+        var index = Snapshot((folder, true, false), (folder + @"\Star.exe", false, false),
+            (manifest, false, false));
+        var source = Steam(manifest, "42", "Star", "Star");
+        var changed = index with { Entries = index.Entries.Select(e =>
+            e.Path == manifest ? e with { LastWriteUtc = Time.AddMinutes(1) } : e).ToArray() };
+        Assert.Equal(UnconventionalState.Invalidated,
+            UnconventionalEvidence.Evaluate(changed, [source]).Candidates.Single().State);
+        var denied = index with { Issues = [new(folder, "AccessDenied")] };
+        Assert.Equal(UnconventionalState.Incomplete,
+            UnconventionalEvidence.Evaluate(denied, [source]).Candidates.Single().State);
+        var missing = index with { Entries = index.Entries.Where(e => e.Path != folder).ToArray() };
+        Assert.Equal(UnconventionalState.Missing,
+            UnconventionalEvidence.Evaluate(missing, [source]).Candidates.Single().State);
+        var next = index with { RefreshedUtc = Time.AddMinutes(1) };
+        Assert.NotEqual(UnconventionalState.Observed,
+            UnconventionalEvidence.Evaluate(next, [source]).Candidates.Single().State);
+        Assert.Equal(UnconventionalState.Invalidated, UnconventionalEvidence.Evaluate(index,
+            [source with { ObservedUtc = Time.AddMinutes(1) }]).Candidates.Single().State);
+    }
+
+    [Fact]
+    public void IndependentCopiesAndContradictoryKeysRemainSeparate()
+    {
+        const string first = @"Q:\Fiction\Portable\Ink";
+        const string second = @"R:\Fiction\Portable\Ink";
+        const string misleading = @"R:\Fiction\Portable\InkArchive";
+        const string maintenance = @"Q:\Fiction\Portable\SetupOnly";
+        var index = Snapshot((first, true, false), (first + @"\Ink.exe", false, false),
+            (second, true, false), (second + @"\Ink.exe", false, false),
+            (misleading, true, false), (misleading + @"\Ink.exe", false, false),
+            (maintenance, true, false), (maintenance + @"\uninstall.exe", false, false));
+        var report = UnconventionalEvidence.Evaluate(index, [
+            Registry("InkFirst", first), Registry("InkSecond", second),
+            Registry("InkFirst", second), Registry("OldInk", misleading, Time.AddDays(-1)),
+            Registry("SetupOnly", maintenance),
+            Registry("Future", misleading, DateTimeOffset.UtcNow.AddDays(1))
+        ], true);
+        Assert.Equal(2, report.Candidates.Count(c => c.Name == "InkFirst" && c.Conflicts.Length > 0));
+        Assert.Contains(report.Candidates, c => c.Name == "InkSecond" && c.Conflicts.Length > 0);
+        Assert.All(report.Candidates.Where(c => c.Name is "OldInk" or "Future"), c =>
+        {
+            Assert.Equal(UnconventionalState.Invalidated, c.State);
+            Assert.Empty(c.Conflicts);
+        });
+        Assert.Equal(UnconventionalState.Incomplete, report.Candidates.Single(c => c.Name == "SetupOnly").State);
+        var independent = UnconventionalEvidence.Evaluate(index,
+            [Registry("InkFirst", first), Registry("InkSecond", second),
+             Registry("OldInk", first, Time.AddDays(-1))], true);
+        Assert.All(independent.Candidates.Where(c => c.State == UnconventionalState.Observed),
+            c => Assert.Empty(c.Conflicts));
+    }
+
+    [Fact]
+    public void RejectsMalformedAndEscapingManifestsWithoutOpeningPaths()
+    {
+        const string manifest = @"R:\Fiction\steamapps\appmanifest_42.acf";
+        var index = Snapshot();
+        var report = UnconventionalEvidence.Evaluate(index, [
+            Steam(manifest, "42", "Star", ".."),
+            Steam(manifest, "43", "Star", "Star"),
+            new(UnconventionalSourceKind.ApplicationManifest, @"Q:\Fiction\AppxManifest.xml",
+                "<!DOCTYPE Package [<!ENTITY x 'bad'>]><Package><Identity Name='&x;'/></Package>", Time, Time)
+        ]);
+        Assert.Empty(report.Candidates);
+        Assert.Equal(3, report.Rejected.Length);
+    }
+
+    [Fact]
+    public void SqliteCorroborationAndCliUseConfinedFiles()
+    {
+        using var fixture = new ConfinedFixture();
+        var folder = fixture.DirectoryAt("apps");
+        var indexPath = fixture.FileAt("index.db");
+        var sourcesPath = fixture.FileAt("sources.json");
+        var exe = Path.Combine(folder, "Ink.exe");
+        var index = new PathIndexDocument(1, [folder],
+            [new(folder, true, null, Time, false), new(exe, false, Time, Time, false),
+             new(Path.Combine(folder, "notes.txt"), false, Time, Time, false)], [], Time);
+        PathIndex.Save(indexPath, index);
+        var subset = PathIndex.LoadCorroboration(indexPath);
+        Assert.Contains(subset.Entries, e => e.Path == exe);
+        Assert.DoesNotContain(subset.Entries, e => e.Path.EndsWith("notes.txt"));
+        File.WriteAllText(fixture.PathFor("sources.json"), JsonSerializer.Serialize(new[] { Registry("Ink", folder) }));
+        using var output = new StringWriter();
+        Assert.True(UnconventionalCommands.Run(["index", "corroborate", indexPath, sourcesPath, "--registry"],
+            output: output));
+        Assert.Contains("Observed", output.ToString());
+        File.WriteAllText(fixture.PathFor("sources.json"),
+            """[{"SourcePath":"key","Content":"{}","ObservedUtc":"2020-01-01T00:00:00Z"}]""");
+        Assert.Throws<ArgumentException>(() => UnconventionalCommands.Run(
+            ["index", "corroborate", indexPath, sourcesPath, "--registry"], output: output));
+    }
+
+    [Fact]
+    public void CliUsesOnlyExplicitInputsAndRegistryOptIn()
+    {
+        const string folder = @"Q:\Fiction\Portable\Ink";
+        var index = Snapshot((folder, true, false), (folder + @"\Ink.exe", false, false));
+        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] { Registry("Ink", folder) }));
+        using var output = new StringWriter();
+        Assert.True(UnconventionalCommands.Run(["index", "corroborate", "index", "sources", "--registry"],
+            path => path == "index" ? index : throw new InvalidOperationException(),
+            path => path == "sources" ? bytes : throw new InvalidOperationException(), output));
+        Assert.Contains("Ink.exe", output.ToString());
+        Assert.Contains("Observed", output.ToString());
+        Assert.Throws<ArgumentException>(() => UnconventionalCommands.Run(["index", "corroborate", "index"]));
+    }
+}

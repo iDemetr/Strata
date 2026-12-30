@@ -12,6 +12,7 @@
     <Compile Include="../../src/Strata.Cli/PassportCommands.cs" Link="Cli/PassportCommands.cs" />
     <Compile Include="../../src/Strata.Cli/HistoryCommands.cs" Link="Cli/HistoryCommands.cs" />
     <Compile Include="../../src/Strata.Cli/IndexCommands.cs" Link="Cli/IndexCommands.cs" />
+    <Compile Include="../../src/Strata.Cli/UnconventionalCommands.cs" Link="Cli/UnconventionalCommands.cs" />
     <Compile Include="../../src/Strata.Cli/IndexChangeCommands.cs" Link="Cli/IndexChangeCommands.cs" />
     <Compile Include="../../src/Strata.Cli/IndexJournalCommands.cs" Link="Cli/IndexJournalCommands.cs" />
     <Compile Include="../../src/Strata.Cli/ReviewCommands.cs" Link="Cli/ReviewCommands.cs" />

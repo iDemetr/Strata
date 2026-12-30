@@ -1,0 +1,245 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace CORE.Indexing;
+
+[JsonConverter(typeof(JsonStringEnumConverter<UnconventionalSourceKind>))]
+public enum UnconventionalSourceKind { Registry, ApplicationManifest, SteamManifest }
+
+[JsonConverter(typeof(JsonStringEnumConverter<UnconventionalState>))]
+public enum UnconventionalState { Observed, Stale, Missing, Incomplete, Invalidated, Invalid }
+
+/// <summary>Explicitly supplied data. ObservedUtc must equal the snapshot epoch.
+/// SourcePath is a label, never opened.</summary>
+public sealed record UnconventionalSource([property: JsonRequired] UnconventionalSourceKind Kind, string SourcePath,
+    string Content, DateTimeOffset ObservedUtc, DateTimeOffset? SourceLastWriteUtc);
+
+public sealed record UnconventionalCandidate(string ProductId, string Name, string Directory,
+    UnconventionalSourceKind Kind, string SourcePath, DateTimeOffset ObservedUtc,
+    UnconventionalState State, string[] Conflicts, string[] Executables);
+
+public sealed record IndexedExecutableObservation(string Path, UnconventionalState State);
+
+public sealed record UnconventionalReport(string[] Roots, IndexIssue[] Issues,
+    UnconventionalCandidate[] Candidates, string[] Rejected, IndexedExecutableObservation[] Executables);
+
+/// <summary>Evaluate supplied records against a saved index. Never opens a source or target.</summary>
+public static class UnconventionalEvidence
+{
+    private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+    public const int MaxContentChars = 1_048_576;
+    public const int MaxSources = 4096;
+
+    private sealed record Parsed(string Id, string Name, string Directory);
+    private sealed record RegistryRecord(string DisplayName, string InstallLocation, string? DisplayVersion);
+
+    public static UnconventionalReport Evaluate(PathIndexDocument index,
+        IReadOnlyList<UnconventionalSource> sources, bool includeRegistry = false)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(sources);
+        if (sources.Count > MaxSources) throw new ArgumentException("Too many sources.");
+        var entries = index.Entries.ToDictionary(e => e.Path, Paths);
+        var issues = index.Issues.Select(i => i.Path).ToHashSet(Paths);
+        bool Within(string p, string root) => Paths.Equals(p, root) ||
+            p.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase);
+        bool Blocked(string path)
+        {
+            for (string? p = path; p != null; p = Path.GetDirectoryName(p))
+                if (issues.Contains(p) || entries.TryGetValue(p, out var e) && e.IsDirectory && e.Stale) return true;
+            return false;
+        }
+        var executableFiles = entries.Values.Where(e => !e.IsDirectory &&
+            e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)).ToArray();
+        var currentExecutables = executableFiles.Where(e => !e.Stale && !Blocked(e.Path) &&
+            !Maintenance(e.Path) &&
+            Path.GetDirectoryName(e.Path) != null)
+            .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
+        var result = new List<UnconventionalCandidate>();
+        var rejected = new List<string>();
+        foreach (var source in sources)
+        {
+            if (source == null || !Enum.IsDefined(source.Kind) || string.IsNullOrWhiteSpace(source.SourcePath) ||
+                source.Content == null || source.Content.Length > MaxContentChars || source.ObservedUtc == default)
+            { rejected.Add("InvalidSource"); continue; }
+            if (source.Kind == UnconventionalSourceKind.Registry && !includeRegistry)
+            { rejected.Add("RegistryNotSelected: " + source.SourcePath); continue; }
+            try
+            {
+                Parsed parsed = source.Kind switch
+                {
+                    UnconventionalSourceKind.Registry => ParseRegistry(source),
+                    UnconventionalSourceKind.ApplicationManifest => ParseAppx(source),
+                    UnconventionalSourceKind.SteamManifest => ParseSteam(source),
+                    _ => throw new FormatException()
+                };
+                if (!Canonical(parsed.Directory)) throw new FormatException();
+                var dir = Path.TrimEndingDirectorySeparator(parsed.Directory);
+                var state = UnconventionalState.Observed;
+                if (!index.Roots.Any(root => Within(dir, root)))
+                    state = UnconventionalState.Incomplete;
+                else if (Blocked(dir)) state = UnconventionalState.Incomplete;
+                else if (!entries.TryGetValue(dir, out var target) || !target.IsDirectory)
+                    state = UnconventionalState.Missing;
+                else if (target.Stale) state = UnconventionalState.Stale;
+                // A supplied observation from an older snapshot cannot bind a new copy.
+                if (source.ObservedUtc != index.RefreshedUtc || source.ObservedUtc > DateTimeOffset.UtcNow)
+                    state = UnconventionalState.Invalidated;
+
+                if (source.Kind != UnconventionalSourceKind.Registry)
+                {
+                    if (!Canonical(source.SourcePath) || !entries.TryGetValue(source.SourcePath, out var file) || file.IsDirectory)
+                        state = UnconventionalState.Incomplete;
+                    else if (file.Stale || Blocked(file.Path)) state = UnconventionalState.Stale;
+                    else if (source.SourceLastWriteUtc == null || file.LastWriteUtc == null)
+                        state = UnconventionalState.Incomplete;
+                    else if (file.LastWriteUtc != source.SourceLastWriteUtc)
+                        state = UnconventionalState.Invalidated;
+                }
+                var executables = currentExecutables[dir].Concat(currentExecutables[Path.Combine(dir, "bin")])
+                    .Select(e => e.Path).Order(Paths).ToArray();
+                if (state == UnconventionalState.Observed && executables.Length == 0)
+                    state = UnconventionalState.Incomplete;
+                result.Add(new(parsed.Id, parsed.Name, dir, source.Kind, source.SourcePath,
+                    source.ObservedUtc, state, [], executables));
+            }
+            catch (Exception ex) when (ex is FormatException or JsonException or XmlException or ArgumentException or
+                NotSupportedException or IOException or InvalidOperationException)
+            { rejected.Add("InvalidSource: " + source.SourcePath); }
+        }
+        // Keep each source and path independent. Different product claims on one directory conflict.
+        var candidates = result.Select(c => c with
+        {
+            Conflicts = c.State != UnconventionalState.Observed ? [] : LimitConflicts(result.Where(other =>
+                    other.State == UnconventionalState.Observed &&
+                    (Paths.Equals(other.Directory, c.Directory) && !Paths.Equals(other.ProductId, c.ProductId) ||
+                    Paths.Equals(other.ProductId, c.ProductId) &&
+                    (!Paths.Equals(other.Directory, c.Directory) || !Paths.Equals(other.Name, c.Name))))
+                .Select(other => other.ProductId + " @ " + other.Directory + " (" + other.Name + ")")
+                .Distinct(Paths).Take(9).Order(Paths))
+        }).OrderBy(c => c.Directory, Paths).ThenBy(c => c.SourcePath, Paths).ToArray();
+        var executableObservations = executableFiles.Where(e => index.Roots.Any(root => Within(e.Path, root)))
+            .Select(e => new IndexedExecutableObservation(e.Path, e.Stale ? UnconventionalState.Stale :
+                Blocked(e.Path) ? UnconventionalState.Incomplete : UnconventionalState.Observed))
+            .OrderBy(e => e.Path, Paths).ToArray();
+        return new(index.Roots, index.Issues, candidates, rejected.ToArray(), executableObservations);
+    }
+
+    private static bool Canonical(string? path) => !string.IsNullOrWhiteSpace(path) &&
+        Path.IsPathFullyQualified(path) && Paths.Equals(path, Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+
+    private static string[] LimitConflicts(IEnumerable<string> conflicts)
+    {
+        var first = conflicts.Take(9).ToArray();
+        return first.Length > 8 ? [.. first.Take(8), "Additional conflicts omitted"] : first;
+    }
+
+    private static bool Maintenance(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        return name.StartsWith("unins", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("uninstall", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("setup", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("updater", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static Parsed ParseRegistry(UnconventionalSource source)
+    {
+        const string prefix = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\";
+        const string userPrefix = @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\";
+        var key = source.SourcePath;
+        var suffix = key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? key[prefix.Length..] :
+            key.StartsWith(userPrefix, StringComparison.OrdinalIgnoreCase) ? key[userPrefix.Length..] : "";
+        if (suffix.Length == 0 || suffix.Contains('\\')) throw new FormatException();
+        var record = JsonSerializer.Deserialize<RegistryRecord>(source.Content, new JsonSerializerOptions
+        {
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+            AllowDuplicateProperties = false
+        });
+        if (record == null || string.IsNullOrWhiteSpace(record.DisplayName) ||
+            string.IsNullOrWhiteSpace(record.InstallLocation)) throw new FormatException();
+        return new("registry:" + key, record.DisplayName, record.InstallLocation);
+    }
+
+    private static Parsed ParseAppx(UnconventionalSource source)
+    {
+        if (!Paths.Equals(Path.GetFileName(source.SourcePath), "AppxManifest.xml")) throw new FormatException();
+        using var reader = XmlReader.Create(new StringReader(source.Content), new XmlReaderSettings
+        { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaxContentChars });
+        var root = XDocument.Load(reader).Root;
+        if (root == null || root.Name.LocalName != "Package") throw new FormatException();
+        var identities = root.Elements().Where(e => e.Name.LocalName == "Identity").ToArray();
+        if (identities.Length != 1) throw new FormatException();
+        var name = (string?)identities[0].Attribute("Name");
+        if (string.IsNullOrWhiteSpace(name)) throw new FormatException();
+        return new("appx:" + name, name, Path.GetDirectoryName(source.SourcePath) ?? throw new FormatException());
+    }
+
+    private static Parsed ParseSteam(UnconventionalSource source)
+    {
+        var file = Path.GetFileName(source.SourcePath);
+        if (!file.StartsWith("appmanifest_", StringComparison.OrdinalIgnoreCase) ||
+            !file.EndsWith(".acf", StringComparison.OrdinalIgnoreCase)) throw new FormatException();
+        var id = file[12..^4];
+        if (id.Length == 0 || !id.All(char.IsAsciiDigit)) throw new FormatException();
+        var steamapps = Path.GetDirectoryName(source.SourcePath);
+        if (!Paths.Equals(Path.GetFileName(steamapps), "steamapps")) throw new FormatException();
+        var fields = SteamFields.Parse(source.Content);
+        if (!fields.TryGetValue("appid", out var appId) || appId != id ||
+            !fields.TryGetValue("name", out var name) || string.IsNullOrWhiteSpace(name) ||
+            !fields.TryGetValue("installdir", out var folder) || string.IsNullOrWhiteSpace(folder) ||
+            folder is "." or ".." || folder.IndexOfAny(['\\', '/', ':']) >= 0)
+            throw new FormatException();
+        return new("steam:" + id, name, Path.Combine(steamapps!, "common", folder));
+    }
+
+    // Parse the flat AppState fields used by Steam app manifests. Nested objects are skipped.
+    private static class SteamFields
+    {
+        internal static Dictionary<string, string> Parse(string text)
+        {
+            var tokens = new List<string>();
+            var i = 0;
+            while (i < text.Length)
+            {
+                if (char.IsWhiteSpace(text[i])) { i++; continue; }
+                if (text[i] is '{' or '}') { tokens.Add(text[i++].ToString()); continue; }
+                if (text[i++] != '"') throw new FormatException();
+                var value = new System.Text.StringBuilder();
+                bool closed = false;
+                while (i < text.Length)
+                {
+                    var c = text[i++];
+                    if (c == '"') { closed = true; break; }
+                    if (c == '\\' && i < text.Length && text[i] is '\\' or '"') c = text[i++];
+                    value.Append(c);
+                }
+                if (!closed) throw new FormatException();
+                tokens.Add(value.ToString());
+            }
+            if (tokens.Count < 4 || !Paths.Equals(tokens[0], "AppState") || tokens[1] != "{")
+                throw new FormatException();
+            var fields = new Dictionary<string, string>(Paths);
+            var position = 2;
+            void ReadObject(int depth)
+            {
+                if (depth > 32) throw new FormatException();
+                while (position < tokens.Count && tokens[position] != "}")
+                {
+                    var key = tokens[position++];
+                    if (key == "{" || position >= tokens.Count) throw new FormatException();
+                    var value = tokens[position++];
+                    if (value == "{") ReadObject(depth + 1);
+                    else if (value == "}" || depth == 0 && !fields.TryAdd(key, value)) throw new FormatException();
+                }
+                if (position >= tokens.Count || tokens[position++] != "}") throw new FormatException();
+            }
+            ReadObject(0);
+            if (position != tokens.Count) throw new FormatException();
+            return fields;
+        }
+    }
+}
