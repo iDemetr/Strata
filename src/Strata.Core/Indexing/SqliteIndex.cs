@@ -116,10 +116,12 @@ public static partial class PathIndex
         };
     }
 
-    internal static PathIndexDocument ReadDatabase(string path, out string revision, bool evidenceOnly = false)
+    internal static PathIndexDocument ReadDatabase(string path, out string revision, bool evidenceOnly = false,
+        IndexBuildProgress? progress = null)
     {
         try
         {
+            progress?.Check();
             using var connection = OpenIndexDatabase(Full(path), false);
             using var transaction = connection.BeginTransaction(deferred: true);
             CheckDatabaseSchema(connection, transaction);
@@ -132,9 +134,16 @@ public static partial class PathIndex
             command.CommandText = $"SELECT {EntryColumns} FROM Entries{filter} ORDER BY Path";
             var entries = new List<IndexEntry>();
             using (var reader = command.ExecuteReader())
-                while (reader.Read()) entries.Add(ReadEntry(reader));
+                while (reader.Read())
+                {
+                    progress?.Check();
+                    entries.Add(ReadEntry(reader));
+                    progress?.Loaded();
+                }
+            progress?.Check();
             var document = header.Document with { Entries = entries.ToArray() };
             Validate(document);
+            progress?.Check();
             transaction.Commit();
             revision = header.Revision;
             return document;
@@ -202,8 +211,9 @@ public static partial class PathIndex
     }
 
     internal static void WriteDatabase(string path, PathIndexDocument index, string? expectedRevision,
-        PathIndexDocument? previous = null)
+        PathIndexDocument? previous = null, IndexBuildProgress? progress = null)
     {
+        progress?.Check();
         Validate(index);
         path = Full(path);
         if (index.Entries.Any(e => Excluded(e.Path, path)))
@@ -240,7 +250,12 @@ public static partial class PathIndex
             if (expectedRevision != null && previous != null)
             {
                 remaining.EnsureCapacity(previous.Entries.Length);
-                foreach (var old in previous.Entries) remaining.Add(old.Path, old);
+                foreach (var old in previous.Entries)
+                {
+                    progress?.Check();
+                    remaining.Add(old.Path, old);
+                    progress?.Tick();
+                }
             }
             else if (expectedRevision != null)
             {
@@ -264,7 +279,12 @@ public static partial class PathIndex
             command.Prepare();
             foreach (var entry in index.Entries)
             {
-                if (remaining.Remove(entry.Path, out var old) && old == entry) continue;
+                progress?.Check();
+                if (remaining.Remove(entry.Path, out var old) && old == entry)
+                {
+                    progress?.Saved();
+                    continue;
+                }
                 command.Parameters["$path"].Value = entry.Path;
                 command.Parameters["$directory"].Value = entry.IsDirectory ? 1 : 0;
                 command.Parameters["$write"].Value = entry.LastWriteUtc?.ToString("O", CultureInfo.InvariantCulture) as object ?? DBNull.Value;
@@ -273,6 +293,7 @@ public static partial class PathIndex
                 command.Parameters["$size"].Value = entry.SizeBytes as object ?? DBNull.Value;
                 command.Parameters["$metadata"].Value = entry.Metadata == null ? DBNull.Value : JsonSerializer.Serialize(entry.Metadata, Json);
                 command.ExecuteNonQuery();
+                progress?.Saved();
             }
             command.Parameters.Clear();
             command.CommandText = "DELETE FROM Entries WHERE Path=$path";
@@ -280,6 +301,8 @@ public static partial class PathIndex
             command.Prepare();
             foreach (var old in remaining.Keys)
             {
+                progress?.Check();
+                progress?.Tick();
                 deletePath.Value = old;
                 command.ExecuteNonQuery();
             }
@@ -288,6 +311,7 @@ public static partial class PathIndex
             command.Parameters.AddWithValue("$revision", Guid.NewGuid().ToString("N"));
             command.Parameters.AddWithValue("$document", JsonSerializer.Serialize(index with { Entries = [] }, Json));
             command.ExecuteNonQuery();
+            progress?.Check();
             transaction.Commit();
             reserved = false;
         }

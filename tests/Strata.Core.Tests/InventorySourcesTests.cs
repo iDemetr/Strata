@@ -80,6 +80,42 @@ public sealed class InventorySourcesTests
     }
 
     [Fact]
+    public void ProgressAndCancellationUseOnlyConfinedFiles()
+    {
+        using var fixture = new ConfinedFixture();
+        var root = fixture.DirectoryAt("apps");
+        fixture.Write("apps/AppxManifest.xml", "<Package><Identity Name='Fiction'/></Package>"u8.ToArray());
+        var db = fixture.FileAt("index.sqlite");
+        var modules = ModuleRegistry.CreateBundled();
+        var phases = new List<string>();
+        var initial = modules.RefreshInventory(db, [root], report: p => phases.Add(p.Phase));
+        Assert.Contains("finished", phases);
+
+        using var cancellation = new CancellationTokenSource();
+        Assert.Throws<OperationCanceledException>(() => modules.RefreshInventory(db, [root],
+            report: p => { if (p.Phase == "walking") cancellation.Cancel(); },
+            cancellationToken: cancellation.Token));
+        Assert.Equal(initial.Index.RefreshedUtc, PathIndex.Load(db).RefreshedUtc);
+        Assert.Throws<ArgumentException>(() => InventoryCommands.Run(
+            ["index", "inventory-report", db, fixture.PathFor("unused.json"), "--progress"], modules));
+    }
+
+    [Fact]
+    public void CanceledCollectionDoesNotReadOrCallNativeSources()
+    {
+        var index = new PathIndexDocument(1, [@"Q:\Fiction"], [
+            new(@"Q:\Fiction\AppxManifest.xml", false, Time, Time, false, 100)
+        ], [], Time);
+        var native = new Native();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Assert.Throws<OperationCanceledException>(() => InventorySources.Collect(index,
+            _ => throw new InvalidOperationException(), native, true, true, cancellation.Token));
+        Assert.Equal(0, native.RegistryCalls);
+        Assert.Equal(0, native.PackageCalls);
+    }
+
+    [Fact]
     public void SyntheticRefreshCollectsManifestsWithoutNativeSources()
     {
         using var fixture = new ConfinedFixture();

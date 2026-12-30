@@ -34,11 +34,11 @@ public static partial class PathIndex
         return index with { Journal = Pruned(index.Journal, DateTimeOffset.UtcNow) };
     }
 
-    private static PathIndexDocument OpenForUpdate(string path, out string revision)
+    private static PathIndexDocument OpenForUpdate(string path, out string revision, IndexBuildProgress? progress = null)
     {
         if (!IsDatabase(path))
             throw new InvalidDataException("Expected a Strata SQLite index. Import legacy JSON into a new database first.");
-        return ReadDatabase(path, out revision);
+        return ReadDatabase(path, out revision, progress: progress);
     }
 
     public static PathIndexDocument ImportJson(string source, string destination)
@@ -119,8 +119,9 @@ public static partial class PathIndex
     public static void Save(string path, PathIndexDocument index) => SaveCore(path, index, null, false);
 
     private static PathIndexDocument SaveCore(string path, PathIndexDocument index, string? expected,
-        bool checkExpected, PathIndexDocument? previous = null)
+        bool checkExpected, PathIndexDocument? previous = null, IndexBuildProgress? progress = null)
     {
+        progress?.Check();
         Validate(index);
         var savedAt = DateTimeOffset.UtcNow;
         if (index.Journal != null && savedAt < index.RefreshedUtc)
@@ -133,7 +134,7 @@ public static partial class PathIndex
         if (!checkExpected && File.Exists(path))
             previous = OpenForUpdate(path, out expected);
         if (expected != null)
-            WriteDatabase(path, index, expected, previous);
+            WriteDatabase(path, index, expected, previous, progress);
         else
         {
             if (File.Exists(path)) throw new IOException("Destination already exists.");
@@ -141,10 +142,11 @@ public static partial class PathIndex
                 throw new InvalidDataException("An index cannot contain its own output files.");
             CheckSidecars(path);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            WriteDatabase(temp, index, null);
+            WriteDatabase(temp, index, null, progress: progress);
             var published = false;
             try
             {
+                progress?.Check();
                 EnsurePlainParent(path);
                 EnsurePlainFile(temp);
                 CheckSidecars(path);
@@ -168,25 +170,42 @@ public static partial class PathIndex
     public static PathIndexDocument Refresh(string indexPath, IEnumerable<string> roots, bool metadata = false)
         => RefreshCore(indexPath, roots, null, metadata);
 
+    public static PathIndexDocument Refresh(string indexPath, IEnumerable<string> roots, bool metadata,
+        Action<PathIndexProgress>? report, CancellationToken cancellationToken)
+        => RefreshCore(indexPath, roots, null, metadata, progress: new(report, cancellationToken));
+
     /// <summary>Explicitly index all enumerated volume roots, retaining unavailable previous volumes.</summary>
     public static PathIndexDocument RefreshAllVolumes(string indexPath)
         => RefreshCore(indexPath, null, new WindowsVolumeTopologySource(), false);
+
+    public static PathIndexDocument RefreshAllVolumes(string indexPath, Action<PathIndexProgress>? report,
+        CancellationToken cancellationToken)
+        => RefreshCore(indexPath, null, new WindowsVolumeTopologySource(), false, progress: new(report, cancellationToken));
     internal static PathIndexDocument RefreshInventory(string indexPath, IEnumerable<string>? roots,
-        Action<PathIndexDocument, Func<string, bool>> collect)
-        => RefreshCore(indexPath, roots, roots == null ? new WindowsVolumeTopologySource() : null, true, collect);
+        Action<PathIndexDocument, Func<string, bool>> collect, Action<PathIndexProgress>? report = null,
+        CancellationToken cancellationToken = default)
+        => RefreshCore(indexPath, roots, roots == null ? new WindowsVolumeTopologySource() : null, true, collect,
+            new(report, cancellationToken));
     private static PathIndexDocument RefreshCore(string indexPath, IEnumerable<string>? roots, IVolumeTopologySource? volumes,
-        bool metadata, Action<PathIndexDocument, Func<string, bool>>? collect = null)
+        bool metadata, Action<PathIndexDocument, Func<string, bool>>? collect = null, IndexBuildProgress? progress = null)
     {
+        progress ??= new(null, default);
+        progress.Check();
         indexPath = Full(indexPath);
         EnsurePlainParent(indexPath);
         PathIndexDocument? previous = null;
         string? expected = null;
         if (File.Exists(indexPath))
-            previous = OpenForUpdate(indexPath, out expected);
+        {
+            progress.Phase("loading");
+            progress.Check();
+            previous = OpenForUpdate(indexPath, out expected, progress);
+        }
+        progress.Check();
         var source = new FileSystemSource();
         var index = volumes == null
-            ? Build(roots!, source, previous, excludedPath: indexPath)
-            : BuildWindowsVolumes(volumes, source, previous, indexPath);
+            ? BuildCore(roots!, source, previous, null, indexPath, null, progress)
+            : BuildWindowsVolumes(volumes, source, previous, indexPath, progress);
         bool Verified(string path)
         {
             if (volumes == null) return true;
@@ -194,18 +213,30 @@ public static partial class PathIndex
                 Within(path, v.Root)).OrderByDescending(v => v.Root!.Length).FirstOrDefault();
             return volume?.Root != null && WindowsVolumeTopologySource.Matches(volume.Root, volume.Identity);
         }
-        if (metadata) ObserveMetadata(index, Verified);
+        if (metadata)
+        {
+            progress.Phase("metadata");
+            ObserveMetadata(index, Verified, progress);
+        }
+        progress.Check();
         collect?.Invoke(index, Verified);
-        return SaveCore(indexPath, index, expected, true, previous);
+        progress.Check();
+        progress.Phase("saving");
+        var saved = SaveCore(indexPath, index, expected, true, previous, progress);
+        progress.SavedEntries = saved.Entries.Length;
+        progress.Phase("finished");
+        return saved;
     }
 
     private static PathIndexDocument BuildWindowsVolumes(IVolumeTopologySource volumes, IPathIndexSource source,
-        PathIndexDocument? previous, string excludedPath)
+        PathIndexDocument? previous, string excludedPath, IndexBuildProgress progress)
     {
         var now = DateTimeOffset.UtcNow;
+        progress.Check();
         var observation = volumes.Enumerate(now);
+        progress.Check();
         var snapshot = new FixedTopologySource(observation);
-        return BuildAllVolumes(snapshot, new VerifiedVolumeSource(observation, source), previous, now, excludedPath);
+        return BuildAllVolumesCore(snapshot, new VerifiedVolumeSource(observation, source), previous, now, excludedPath, progress);
     }
 
     private sealed class FixedTopologySource(VolumeEnumeration observation) : IVolumeTopologySource
@@ -264,7 +295,7 @@ public static partial class PathIndex
     }
 
     // Only fresh results from this explicit traversal are eligible.
-    private static void ObserveMetadata(PathIndexDocument index, Func<string, bool> verified)
+    private static void ObserveMetadata(PathIndexDocument index, Func<string, bool> verified, IndexBuildProgress progress)
     {
         var blocked = index.Issues.Select(i => i.Path)
             .Concat(index.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToHashSet(Paths);
@@ -276,6 +307,8 @@ public static partial class PathIndex
         }
         for (var i = 0; i < index.Entries.Length; i++)
         {
+            progress.Check();
+            if ((i & 1023) == 0) progress.Tick();
             var entry = index.Entries[i];
             if (entry.IsDirectory || entry.Stale || Blocked(entry.Path) || !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
                 entry.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))) continue;
@@ -325,8 +358,9 @@ public static partial class PathIndex
 
     // Called only during the fresh traversal. Never accept proofs from a saved observation.
     internal static IndexedIdentityProof[] VerifyCatalog(PathIndexDocument index, ProductCatalog catalog,
-        Func<string, bool> verified)
+        Func<string, bool> verified, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         ProductCards.Validate(catalog.Products, catalog.Entries);
         var targets = catalog.Entries.GroupBy(e => Path.Combine(e.Path, e.Executable), Paths)
             .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().Sha256, Paths);
@@ -335,6 +369,7 @@ public static partial class PathIndex
         var proofs = new List<IndexedIdentityProof>();
         foreach (var e in index.Entries)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (e.IsDirectory || e.Stale || e.LastSeenUtc != index.RefreshedUtc || e.SizeBytes == null ||
                 !e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !targets.TryGetValue(e.Path, out var expected) ||
                 blocked.Any(p => Within(e.Path, p))) continue;
@@ -351,7 +386,9 @@ public static partial class PathIndex
                 if (!Unchanged()) continue;
                 using var stream = new FileStream(e.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
                 if (stream.Length != e.SizeBytes) continue;
+                cancellationToken.ThrowIfCancellationRequested();
                 var hash = Convert.ToHexString(SHA256.HashData(stream));
+                cancellationToken.ThrowIfCancellationRequested();
                 if (Unchanged() && Paths.Equals(hash, expected))
                     proofs.Add(new(e.Path, hash, index.RefreshedUtc));
             }

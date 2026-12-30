@@ -10,6 +10,47 @@ public sealed record IndexEntry(string Path, bool IsDirectory, DateTimeOffset? L
 public sealed record IndexNode(string Path, bool IsDirectory, DateTimeOffset? LastWriteUtc, bool IsRedirect = false,
     long? SizeBytes = null);
 public sealed record IndexIssue(string Path, string Reason);
+public sealed record PathIndexProgress(string Phase, long Directories, long Files, long Issues,
+    long SavedEntries, TimeSpan Elapsed)
+{
+    public long LoadedEntries { get; init; }
+}
+
+internal sealed class IndexBuildProgress(Action<PathIndexProgress>? report, CancellationToken cancellation)
+{
+    private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    private TimeSpan lastReport;
+    private string phase = "walking";
+    internal long Directories, Files, Issues, SavedEntries, LoadedEntries;
+    internal void Check() => cancellation.ThrowIfCancellationRequested();
+    internal void Phase(string next)
+    {
+        phase = next;
+        Emit();
+    }
+    internal void Tick()
+    {
+        if (report != null && clock.Elapsed - lastReport >= TimeSpan.FromSeconds(1)) Emit();
+    }
+    internal void Loaded()
+    {
+        LoadedEntries++;
+        if (LoadedEntries == 1) Emit();
+        else Tick();
+        Check();
+    }
+    internal void Saved()
+    {
+        SavedEntries++;
+        if (SavedEntries == 1) Emit();
+        else Tick();
+    }
+    private void Emit()
+    {
+        lastReport = clock.Elapsed;
+        report?.Invoke(new(phase, Directories, Files, Issues, SavedEntries, lastReport) { LoadedEntries = LoadedEntries });
+    }
+}
 public sealed record PathIndexDocument(int Version, string[] Roots, IndexEntry[] Entries,
     IndexIssue[] Issues, DateTimeOffset RefreshedUtc)
 {
@@ -52,12 +93,20 @@ public static partial class PathIndex
     /// <summary>Build from independently identified volumes. Mount aliases are traversed once.</summary>
     public static PathIndexDocument BuildAllVolumes(IVolumeTopologySource volumes, IPathIndexSource source,
         PathIndexDocument? previous = null, DateTimeOffset? now = null, string? excludedPath = null)
+        => BuildAllVolumesCore(volumes, source, previous, now, excludedPath, new(null, default));
+
+    private static PathIndexDocument BuildAllVolumesCore(IVolumeTopologySource volumes, IPathIndexSource source,
+        PathIndexDocument? previous, DateTimeOffset? now, string? excludedPath, IndexBuildProgress progress)
     {
+        progress.Check();
         ArgumentNullException.ThrowIfNull(volumes);
         ArgumentNullException.ThrowIfNull(source);
         if (previous != null) Validate(previous);
         var timestamp = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
-        var topology = VolumeTopology.Reconcile(volumes.Enumerate(timestamp), previous?.Topology, timestamp);
+        progress.Check();
+        var observed = volumes.Enumerate(timestamp);
+        progress.Check();
+        var topology = VolumeTopology.Reconcile(observed, previous?.Topology, timestamp);
         if (previous is { Topology: null } && previous.Entries.Length > 0)
             throw new InvalidOperationException("The legacy index has no volume identities. Create a separate new database.");
         var rebased = previous?.Entries.Select(e => VolumeTopology.Rebase(e, previous.Topology, topology)).ToArray() ?? [];
@@ -80,7 +129,7 @@ public static partial class PathIndex
         var unavailable = topology.Volumes.Where(v => v.Root != null && !v.Available)
             .Select(v => v.Root!).ToHashSet(Paths);
         var availableMounts = topology.Volumes.SelectMany(v => v.Mounts).ToHashSet(Paths);
-        var result = BuildCore(roots, new VolumeSource(source, unavailable), reusable, timestamp, excludedPath, availableMounts);
+        var result = BuildCore(roots, new VolumeSource(source, unavailable), reusable, timestamp, excludedPath, availableMounts, progress);
         return result with { AllVolumes = true, Topology = topology };
     }
 
@@ -93,12 +142,21 @@ public static partial class PathIndex
     public static PathIndexDocument Build(IEnumerable<string> roots, IPathIndexSource source,
         PathIndexDocument? previous = null, DateTimeOffset? now = null, string? excludedPath = null)
     {
-        return BuildCore(roots, source, previous, now, excludedPath, null);
+        return BuildCore(roots, source, previous, now, excludedPath, null, new(null, default));
     }
 
+    public static PathIndexDocument Build(IEnumerable<string> roots, IPathIndexSource source,
+        PathIndexDocument? previous, DateTimeOffset? now, string? excludedPath,
+        Action<PathIndexProgress>? report, CancellationToken cancellationToken)
+        => BuildCore(roots, source, previous, now, excludedPath, null, new(report, cancellationToken));
+
     private static PathIndexDocument BuildCore(IEnumerable<string> roots, IPathIndexSource source,
-        PathIndexDocument? previous, DateTimeOffset? now, string? excludedPath, HashSet<string>? mounts)
+        PathIndexDocument? previous, DateTimeOffset? now, string? excludedPath, HashSet<string>? mounts,
+        IndexBuildProgress progress)
     {
+        progress.Check();
+        progress.Phase("walking");
+        progress.Check();
         ArgumentNullException.ThrowIfNull(roots);
         ArgumentNullException.ThrowIfNull(source);
         var selected = roots.Select(Full).Distinct(Paths).Order(Paths).ToArray();
@@ -123,6 +181,7 @@ public static partial class PathIndex
 
         while (pending.TryDequeue(out var directory, out _))
         {
+            progress.Check();
             if (coverage.ContainsKey(directory) || Excluded(directory, excluded)) continue;
             IReadOnlyList<IndexNode> children;
             try
@@ -136,56 +195,72 @@ public static partial class PathIndex
             }
             catch (UnauthorizedAccessException)
             {
+                progress.Issues++; progress.Tick();
                 coverage[directory] = false;
                 issues.Add(new(directory, "AccessDenied"));
                 continue;
             }
             catch (DirectoryRedirectException)
             {
+                progress.Issues++; progress.Tick();
                 coverage[directory] = false;
                 issues.Add(new(directory, "RedirectSkipped"));
                 continue;
             }
             catch (DriveNotFoundException)
             {
+                progress.Issues++; progress.Tick();
                 coverage[directory] = false;
                 issues.Add(new(directory, "VolumeUnavailable"));
                 continue;
             }
             catch (DirectoryNotFoundException)
             {
+                progress.Issues++; progress.Tick();
                 coverage[directory] = false;
                 issues.Add(new(directory, "DirectoryUnavailable"));
                 continue;
             }
             catch (IOException)
             {
+                progress.Issues++; progress.Tick();
                 coverage[directory] = false;
                 issues.Add(new(directory, "ReadFailed"));
                 continue;
             }
             coverage[directory] = true;
+            progress.Directories++;
             if (!entries.ContainsKey(directory))
                 entries[directory] = new(directory, true, null, timestamp, false);
+            var nodeCount = 0;
             foreach (var node in children)
             {
+                progress.Check();
+                if ((++nodeCount & 1023) == 0) progress.Tick();
                 if (Excluded(node.Path, excluded)) continue;
                 if (mounts?.Contains(node.Path) == true) continue;
                 if (node.IsRedirect)
                 {
+                    progress.Issues++;
                     coverage[node.Path] = false;
                     issues.Add(new(node.Path, "RedirectSkipped"));
                     continue;
                 }
                 entries[node.Path] = new(node.Path, node.IsDirectory, node.LastWriteUtc, timestamp, false, node.SizeBytes);
+                if (!node.IsDirectory) progress.Files++;
                 if (node.IsDirectory) Enqueue(node.Path);
             }
+            progress.Tick();
         }
 
+        progress.Check();
+        progress.Phase("validating");
         // Preserve only entries whose most specific observed ancestor could not be read.
         // A successful listing supersedes stale descendants even if an outer root failed.
         foreach (var old in previous?.Entries ?? [])
         {
+            progress.Check();
+            progress.Tick();
             if (entries.ContainsKey(old.Path) || Excluded(old.Path, excluded) ||
                 !selected.Any(root => Within(old.Path, root))) continue;
             var ancestor = old.Path;

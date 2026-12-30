@@ -15,9 +15,9 @@ internal interface IIndexMonitorModule : IStrataModule
 internal interface IInventoryModule : IStrataModule
 {
     (PathIndexDocument Index, InventoryObservation Observation) Refresh(string database,
-        IEnumerable<string>? roots, bool registry, bool packages);
+        IEnumerable<string>? roots, bool registry, bool packages, Action<PathIndexProgress>? report, CancellationToken cancellationToken);
     (PathIndexDocument Index, InventoryObservation Observation, IndexedIdentityProof[] Proofs) RefreshVerified(
-        string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog catalog);
+        string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog catalog, Action<PathIndexProgress>? report, CancellationToken cancellationToken);
 }
 
 internal interface IIndexedCardsModule : IStrataModule
@@ -39,11 +39,11 @@ internal sealed class InventoryModule(Func<IVolumeTopologySource>? topology = nu
     "Indexed inventory", ModuleKind.Source, "Collects selected index and opt-in native inventory observations."), IInventoryModule
 {
     public (PathIndexDocument Index, InventoryObservation Observation) Refresh(string database,
-        IEnumerable<string>? roots, bool registry, bool packages) =>
-        InventorySources.Refresh(database, roots, registry, packages);
+        IEnumerable<string>? roots, bool registry, bool packages, Action<PathIndexProgress>? report, CancellationToken cancellationToken) =>
+        InventorySources.Refresh(database, roots, registry, packages, report, cancellationToken);
     public (PathIndexDocument Index, InventoryObservation Observation, IndexedIdentityProof[] Proofs) RefreshVerified(
-        string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog catalog) =>
-        InventorySources.RefreshVerified(database, roots, registry, packages, catalog, topology, matches);
+        string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog catalog, Action<PathIndexProgress>? report, CancellationToken cancellationToken) =>
+        InventorySources.RefreshVerified(database, roots, registry, packages, catalog, topology, matches, report, cancellationToken);
 }
 
 internal sealed class IndexedCardsModule() : StrataModule(ModuleRegistry.IndexedCardsModuleId,
@@ -68,12 +68,12 @@ public sealed partial class ModuleRegistry
     public IndexMonitor OpenIndexMonitor(string path) => Require<IIndexMonitorModule>().Open(path);
 
     public (PathIndexDocument Index, InventoryObservation Observation) RefreshInventory(string database,
-        IEnumerable<string>? roots, bool registry = false, bool packages = false) =>
-        Require<IInventoryModule>().Refresh(database, roots, registry, packages);
+        IEnumerable<string>? roots, bool registry = false, bool packages = false, Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default) =>
+        Require<IInventoryModule>().Refresh(database, roots, registry, packages, report, cancellationToken);
 
     public (PathIndexDocument Index, InventoryObservation Observation, IndexedIdentityProof[] Proofs) RefreshVerifiedInventory(
-        string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog catalog) =>
-        Require<IInventoryModule>().RefreshVerified(database, roots, registry, packages, catalog);
+        string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog catalog, Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default) =>
+        Require<IInventoryModule>().RefreshVerified(database, roots, registry, packages, catalog, report, cancellationToken);
 
     public IndexedCardReport BuildIndexedCards(PathIndexDocument index,
         IReadOnlyList<UnconventionalSource>? sources = null, ProductCatalog? catalog = null,

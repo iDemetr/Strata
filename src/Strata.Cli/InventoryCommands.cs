@@ -9,7 +9,7 @@ using CORE.Plugins.Sources;
 
 internal static class InventoryCommands
 {
-    internal const string Help = "index inventory <db> (--root <program-dir> ... | --all-volumes) [--registry] [--packages] [--catalog <file>] [--history <file>] [--verify-catalog] [--observations <new-json>] [--summary] | index inventory-report <db> <observations> [--catalog <file>] [--history <file>] [--registry] [--summary]";
+    internal const string Help = "index inventory <db> (--root <program-dir> ... | --all-volumes) [--registry] [--packages] [--catalog <file>] [--history <file>] [--verify-catalog] [--observations <new-json>] [--summary] [--progress] | index inventory-report <db> <observations> [--catalog <file>] [--history <file>] [--registry] [--summary]";
     private const int MaxBytes = 16 * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -44,13 +44,32 @@ internal static class InventoryCommands
         catch (JsonException ex) { throw new InvalidDataException("Invalid inventory JSON.", ex); }
     }
 
-    internal static bool Run(string[] args, ModuleRegistry modules, TextWriter? outputWriter = null)
+    internal static bool Run(string[] args, ModuleRegistry modules, TextWriter? outputWriter = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (args.Length < 2 || args[0] != "index" || args[1] is not ("inventory" or "inventory-report")) return false;
+        if (args[1] == "inventory-report" || cancellationToken.CanBeCanceled)
+            return RunCore(args, modules, outputWriter, cancellationToken);
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
+        Console.CancelKeyPress += handler;
+        try { return RunCore(args, modules, outputWriter, cancellation.Token); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Console.Error.WriteLine("Inventory canceled.");
+            Environment.ExitCode = 130;
+            return true;
+        }
+        finally { Console.CancelKeyPress -= handler; }
+    }
+
+    private static bool RunCore(string[] args, ModuleRegistry modules, TextWriter? outputWriter, CancellationToken cancellationToken)
     {
         if (args.Length < 2 || args[0] != "index" || args[1] is not ("inventory" or "inventory-report")) return false;
         bool replay = args[1] == "inventory-report";
         if (args.Length < (replay ? 4 : 3)) throw new ArgumentException(Help);
         var roots = new List<string>();
-        bool all = false, registry = false, packages = false, summary = false, verify = false;
+        bool all = false, registry = false, packages = false, summary = false, verify = false, progress = false;
         string? output = null, catalogPath = null, history = null;
         var seen = new HashSet<string>();
         for (int i = replay ? 4 : 3; i < args.Length; i++)
@@ -62,6 +81,7 @@ internal static class InventoryCommands
                 case "--registry": registry = true; break;
                 case "--summary": summary = true; break;
                 case "--packages" when !replay: packages = true; break;
+                case "--progress" when !replay: progress = true; break;
                 case "--all-volumes" when !replay: all = true; break;
                 case "--verify-catalog" when !replay: verify = true; break;
                 case "--catalog":
@@ -93,12 +113,15 @@ internal static class InventoryCommands
         }
         else
         {
+            Action<PathIndexProgress>? reportProgress = progress ? p => Console.Error.WriteLine(
+                $"Index {p.Phase} | directories={p.Directories} files={p.Files} issues={p.Issues} loaded={p.LoadedEntries} saved={p.SavedEntries} elapsed={p.Elapsed:c}") : null;
             if (verify)
-                (index, observation, proofs) = modules.RefreshVerifiedInventory(args[2], all ? null : roots, registry, packages, catalog!);
+                (index, observation, proofs) = modules.RefreshVerifiedInventory(args[2], all ? null : roots, registry, packages, catalog!, reportProgress, cancellationToken);
             else
-                (index, observation) = modules.RefreshInventory(args[2], all ? null : roots, registry, packages);
+                (index, observation) = modules.RefreshInventory(args[2], all ? null : roots, registry, packages, reportProgress, cancellationToken);
             if (output != null)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 Validate(observation);
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(observation, Json);
                 if (bytes.Length > MaxBytes) throw new InvalidDataException("Observation output exceeds the limit.");

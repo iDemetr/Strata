@@ -19,6 +19,16 @@ public interface IInventoryNativeSource
 {
     UnconventionalSource[] Registry(DateTimeOffset epoch, List<InventoryIssue> issues);
     IndexedPackageRecord[] Packages(DateTimeOffset epoch, List<InventoryIssue> issues);
+    UnconventionalSource[] Registry(DateTimeOffset epoch, List<InventoryIssue> issues, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Registry(epoch, issues);
+    }
+    IndexedPackageRecord[] Packages(DateTimeOffset epoch, List<InventoryIssue> issues, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Packages(epoch, issues);
+    }
 }
 
 public static class InventorySources
@@ -28,16 +38,19 @@ public static class InventorySources
     /// <summary>Refresh explicitly selected roots, collecting metadata only during this traversal.
     /// Null roots selects all verified volumes. Registry and packages require separate opt-ins.</summary>
     public static (PathIndexDocument Index, InventoryObservation Observation) Refresh(string database,
-        IEnumerable<string>? roots, bool registry = false, bool packages = false)
+        IEnumerable<string>? roots, bool registry = false, bool packages = false,
+        Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default)
     {
-        var result = RefreshVerified(database, roots, registry, packages, null);
+        var result = RefreshVerified(database, roots, registry, packages, null, report: report, cancellationToken: cancellationToken);
         return (result.Index, result.Observation);
     }
 
     internal static (PathIndexDocument Index, InventoryObservation Observation, IndexedIdentityProof[] Proofs)
         RefreshVerified(string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog? catalog,
-            Func<IVolumeTopologySource>? topology = null, Func<string, string, bool>? matches = null)
+            Func<IVolumeTopologySource>? topology = null, Func<string, string, bool>? matches = null,
+            Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         InventoryObservation? observation = null;
         IndexedIdentityProof[] proofs = [];
         var volumes = catalog == null ? null : (topology?.Invoke() ?? new WindowsVolumeTopologySource()).Enumerate(DateTimeOffset.UtcNow);
@@ -56,20 +69,24 @@ public static class InventorySources
         var index = PathIndex.RefreshInventory(database, roots, (fresh, verified) =>
         {
             observation = Collect(fresh, e => PathIndex.ReadFreshManifest(e, verified,
-                UnconventionalEvidence.MaxContentChars), new WindowsInventoryNativeSource(), registry, packages);
+                UnconventionalEvidence.MaxContentChars), new WindowsInventoryNativeSource(), registry, packages, cancellationToken);
             if (catalog != null)
-                proofs = PathIndex.VerifyCatalog(fresh, catalog, p => verified(p) && SameVolume(p));
-        });
+                proofs = PathIndex.VerifyCatalog(fresh, catalog, p => verified(p) && SameVolume(p), cancellationToken);
+        }, report, cancellationToken);
         return (index, observation!, proofs);
     }
 
     // The injected reader is used only with fresh, unblocked index entries.
     internal static InventoryObservation Collect(PathIndexDocument index, Func<IndexEntry, string> read,
-        IInventoryNativeSource native, bool registry, bool packages)
+        IInventoryNativeSource native, bool registry, bool packages, CancellationToken cancellationToken = default)
     {
         var issues = new List<InventoryIssue>();
-        foreach (var entry in index.Entries.Where(e => !e.Stale && e.Metadata?.Issue != null))
-            issues.Add(new(entry.Path, entry.Metadata!.Issue!));
+        foreach (var entry in index.Entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!entry.Stale && entry.Metadata?.Issue != null)
+                issues.Add(new(entry.Path, entry.Metadata.Issue));
+        }
         var transient = new List<UnconventionalSource>();
         int totalChars = 0;
         var blocked = index.Issues.Select(i => i.Path)
@@ -82,6 +99,7 @@ public static class InventorySources
         }
         foreach (var e in index.Entries)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (e.IsDirectory || e.Stale || e.LastSeenUtc != index.RefreshedUtc || Blocked(e.Path)) continue;
             var name = Path.GetFileName(e.Path);
             UnconventionalSourceKind kind;
@@ -95,6 +113,7 @@ public static class InventorySources
             { issues.Add(new("Manifests", "SourceLimit")); break; }
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var content = read(e);
                 if (content.Length > UnconventionalEvidence.MaxContentChars) throw new IOException();
                 if (content.Length > MaxTotalManifestChars - totalChars)
@@ -106,12 +125,14 @@ public static class InventorySources
             { issues.Add(new(e.Path, "ManifestUnavailableOrChanged")); }
         }
         // Normalize to the minimal fields consumed by the offline evaluator.
+        cancellationToken.ThrowIfCancellationRequested();
         var evaluation = UnconventionalEvidence.Evaluate(index, transient);
         issues.AddRange(evaluation.Rejected.Select(r => new InventoryIssue("Manifests", r)));
         var normalized = new List<UnconventionalSource>();
         var byPath = transient.ToDictionary(s => s.SourcePath, Paths);
         foreach (var candidate in evaluation.Candidates)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var source = byPath[candidate.SourcePath];
             string content;
             if (source.Kind == UnconventionalSourceKind.ApplicationManifest)
@@ -135,12 +156,14 @@ public static class InventorySources
         }
         if (registry)
         {
-            var records = native.Registry(index.RefreshedUtc, issues);
+            cancellationToken.ThrowIfCancellationRequested();
+            var records = native.Registry(index.RefreshedUtc, issues, cancellationToken);
             if (normalized.Count + records.Length > UnconventionalEvidence.MaxSources)
                 issues.Add(new("Registry", "SourceLimit"));
             normalized.AddRange(records.Take(UnconventionalEvidence.MaxSources - normalized.Count));
         }
-        var packageRecords = packages ? native.Packages(index.RefreshedUtc, issues) : [];
+        cancellationToken.ThrowIfCancellationRequested();
+        var packageRecords = packages ? native.Packages(index.RefreshedUtc, issues, cancellationToken) : [];
         return new(index.RefreshedUtc, normalized.ToArray(), packageRecords, issues.ToArray());
     }
 }
@@ -148,12 +171,14 @@ public static class InventorySources
 internal sealed class WindowsInventoryNativeSource : IInventoryNativeSource
 {
     private const string Uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-    public UnconventionalSource[] Registry(DateTimeOffset epoch, List<InventoryIssue> issues)
+    public UnconventionalSource[] Registry(DateTimeOffset epoch, List<InventoryIssue> issues) => Registry(epoch, issues, default);
+    public UnconventionalSource[] Registry(DateTimeOffset epoch, List<InventoryIssue> issues, CancellationToken cancellationToken)
     {
         var result = new List<UnconventionalSource>();
         foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
         foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 using var root = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, view);
@@ -161,6 +186,7 @@ internal sealed class WindowsInventoryNativeSource : IInventoryNativeSource
                 if (uninstall == null) continue;
                 foreach (var key in uninstall.GetSubKeyNames())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (result.Count >= UnconventionalEvidence.MaxSources)
                     { issues.Add(new("Registry", "SourceLimit")); return result.ToArray(); }
                     try
@@ -189,14 +215,18 @@ internal sealed class WindowsInventoryNativeSource : IInventoryNativeSource
         return result.Distinct().ToArray();
     }
 
-    public IndexedPackageRecord[] Packages(DateTimeOffset epoch, List<InventoryIssue> issues)
+    public IndexedPackageRecord[] Packages(DateTimeOffset epoch, List<InventoryIssue> issues) => Packages(epoch, issues, default);
+    public IndexedPackageRecord[] Packages(DateTimeOffset epoch, List<InventoryIssue> issues, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var records = new List<IndexedPackageRecord>();
         try
         {
             var manager = new PackageManager();
+            cancellationToken.ThrowIfCancellationRequested();
             foreach (var p in manager.FindPackagesForUser(""))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (records.Count >= UnconventionalEvidence.MaxSources)
                 { issues.Add(new("WindowsPackageManager", "SourceLimit")); break; }
                 try
@@ -205,11 +235,11 @@ internal sealed class WindowsInventoryNativeSource : IInventoryNativeSource
                         $"{p.Id.Version.Major}.{p.Id.Version.Minor}.{p.Id.Version.Build}.{p.Id.Version.Revision}",
                         p.InstalledLocation?.Path, "WindowsPackageManager", epoch, ["Current-user package registration"]));
                 }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
+                catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
                 { issues.Add(new("WindowsPackageManager", "RecordUnavailable")); }
             }
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
         { issues.Add(new("WindowsPackageManager", "Unavailable")); }
         return records.ToArray();
     }

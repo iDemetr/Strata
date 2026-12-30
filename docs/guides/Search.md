@@ -38,6 +38,10 @@ dotnet run --project src/Strata.Cli -- index build "index.sqlite" "D:\ExampleApp
 dotnet run --project src/Strata.Cli -- index status "index.sqlite"
 ```
 
+Add `--progress` to `index build` to print phase and count updates to stderr.
+The final status remains on stdout. Ctrl+C requests cancellation. A canceled
+build exits with code 130 and preserves the previous index.
+
 The build command refreshes the specified index file. Select only roots you
 intend to read. Directory redirects are skipped and reported. The index and its
 write sidecars are excluded from traversal. Refresh explicitly to observe

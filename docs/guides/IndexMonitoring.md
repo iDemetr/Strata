@@ -22,6 +22,9 @@ dotnet run --project src/Strata.Cli -- index inventory-report "index.sqlite" "ob
 
 Select one or more `--root` values or `--all-volumes`. The latter enumerates
 available volumes and mounts, subject to access and redirect boundaries.
+Add `--progress` to inventory to display progress on stderr. The report remains
+on stdout. Ctrl+C requests cancellation during indexing. Check the command's
+exit status before using its output.
 `index volumes [--summary]` previews volume and mount counts without building
 an index. Inventory accepts `--catalog <file>` and `--history <file>` to
 include saved choices. With a catalog, `--verify-catalog` explicitly requests

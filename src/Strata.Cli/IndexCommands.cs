@@ -7,9 +7,9 @@ using System.Text.Json;
 internal static class IndexCommands
 {
     internal const string Help = """
-      index build <database> <root> [--root <root> ...] [--metadata]
+      index build <database> <root> [--root <root> ...] [--metadata] [--progress]
       index volumes [--summary]
-      index build <database> --all-volumes
+      index build <database> --all-volumes [--progress]
       index import <legacy-json> <new-database>
       index enrich <database> <absolute-exe-or-lnk> [...]
       index search <index> <query> [--name|--path] [--installation <folder>]
@@ -66,22 +66,26 @@ internal static class IndexCommands
             case ["index", "recommend", var file, var folder]:
                 BrowseCommands.PrintRanking(Console.Out, IndexedRecognition.Recommend(PathIndex.Load(file), folder));
                 break;
-            case ["index", "build", var file, "--all-volumes"]:
-                PrintStatus(PathIndex.RefreshAllVolumes(file));
+            case ["index", "build", var file, "--all-volumes", .. var volumeOptions]:
+                if (volumeOptions.Length > 1 || volumeOptions.Length == 1 && volumeOptions[0] != "--progress")
+                    throw new ArgumentException(Help);
+                RunBuild(volumeOptions.Length == 1, (report, token) => PathIndex.RefreshAllVolumes(file, report, token));
                 break;
             case ["index", "build", var file, var root, .. var options]:
                 if (root.StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException(Help);
                 var roots = new List<string> { root };
                 var metadata = false;
+                var progress = false;
                 for (var i = 0; i < options.Length; i++)
                 {
                     if (options[i] == "--metadata" && !metadata) { metadata = true; continue; }
+                    if (options[i] == "--progress" && !progress) { progress = true; continue; }
                     if (options[i] != "--root" || i + 1 >= options.Length ||
                         options[i + 1].StartsWith("--", StringComparison.Ordinal))
                         throw new ArgumentException(Help);
                     roots.Add(options[++i]);
                 }
-                PrintStatus(PathIndex.Refresh(file, roots, metadata));
+                RunBuild(progress, (report, token) => PathIndex.Refresh(file, roots, metadata, report, token));
                 break;
             case ["index", "search", var file, var query, .. var options]:
                 var mode = IndexSearchMode.Name;
@@ -158,6 +162,27 @@ internal static class IndexCommands
                 throw new ArgumentException(Help);
         }
         return true;
+    }
+
+    private static void RunBuild(bool showProgress,
+        Func<Action<PathIndexProgress>?, CancellationToken, PathIndexDocument> build)
+    {
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
+        Console.CancelKeyPress += handler;
+        try
+        {
+            Action<PathIndexProgress>? report = showProgress ? p => Console.Error.WriteLine(
+                $"Index {p.Phase} | directories={p.Directories} files={p.Files} issues={p.Issues} " +
+                $"loaded={p.LoadedEntries} saved={p.SavedEntries} elapsed={p.Elapsed:c}") : null;
+            PrintStatus(build(report, cancellation.Token));
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Console.Error.WriteLine("Index build canceled. The previous index was preserved.");
+            Environment.ExitCode = 130;
+        }
+        finally { Console.CancelKeyPress -= handler; }
     }
 
     private static void PrintStatus(PathIndexDocument index, long? count = null, long? stale = null)
