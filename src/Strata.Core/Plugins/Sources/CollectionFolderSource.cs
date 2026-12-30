@@ -21,44 +21,44 @@ internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.Can
     {
         RecurseSubdirectories = false, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false
     };
-    private static IReadOnlySet<string> Containers => PluginSettings.Current.Folders.Containers;
-    private static IReadOnlySet<string> Excluded => PluginSettings.Current.Folders.Excluded;
-    private static IReadOnlySet<string> Support => PluginSettings.Current.Folders.Support;
+    public IEnumerable<CandidateFolder> Enumerate(IReadOnlyList<string> roots, List<DiscoveryIssue>? issues) =>
+        Enumerate(roots, issues, PluginSettings.Current);
 
-    public IEnumerable<CandidateFolder> Enumerate(IReadOnlyList<string> roots, List<DiscoveryIssue>? issues)
+    internal static IEnumerable<CandidateFolder> Enumerate(IReadOnlyList<string> roots, List<DiscoveryIssue>? issues,
+        PluginSettings settings)
     {
         foreach (var root in roots)
-            foreach (var candidate in Children(new DirectoryInfo(root), 1, false, false, issues))
+            foreach (var candidate in Children(new DirectoryInfo(root), 1, false, false, issues, settings))
                 yield return candidate;
     }
 
     private static IEnumerable<CandidateFolder> Children(DirectoryInfo parent, int depth,
-        bool parentExecutable, bool parentAnchor, List<DiscoveryIssue>? issues)
+        bool parentExecutable, bool parentAnchor, List<DiscoveryIssue>? issues, PluginSettings settings)
     {
         var children = Read(parent, () => parent.EnumerateDirectories("*", LocalOnly), issues);
         if (children is null) yield break;
         foreach (var folder in children)
         {
-            if (Excluded.Contains(folder.Name) || DiscoverySignals.IsArchitecture(folder.Name) ||
-                folder.Name.Equals("bin", StringComparison.OrdinalIgnoreCase)) continue;
+            if (settings.Folders.Excluded.Contains(folder.Name) || DiscoverySignals.IsArchitecture(folder.Name, settings) ||
+                settings.Recognition.BinaryDirectories.Contains(folder.Name)) continue;
             var files = new List<CandidateFile>();
-            if (!ReadLocations(folder, files, null, issues, out var subfolders)) continue;
-            var container = Containers.Contains(folder.Name);
+            if (!ReadLocations(folder, files, null, issues, settings, out var subfolders)) continue;
+            var container = settings.Folders.Containers.Contains(folder.Name);
             var ownLaunch = files.Any(f => f.ReleasePath == null && f.LaunchLocation &&
-                DiscoverySignals.IsApplicationExecutable(f.Path));
-            var anchor = ownLaunch && DiscoverySignals.HasAnchor(folder.Name, files.Where(f => f.ReleasePath == null));
+                DiscoverySignals.IsApplicationExecutable(f.Path, settings));
+            var anchor = ownLaunch && DiscoverySignals.HasAnchor(folder.Name, files.Where(f => f.ReleasePath == null), settings);
             // Version-shaped children are inspected only at conventional launch locations.
             // Their files remain attached to the parent rather than becoming products.
-            foreach (var version in subfolders.Where(d => DiscoverySignals.IsVersion(d.Name)))
+            foreach (var version in subfolders.Where(d => DiscoverySignals.IsVersion(d.Name, settings)))
             {
                 var releaseFiles = new List<CandidateFile>();
-                if (!ReadLocations(version, releaseFiles, version.FullName, issues, out _)) continue;
+                if (!ReadLocations(version, releaseFiles, version.FullName, issues, settings, out _)) continue;
                 files.AddRange(releaseFiles);
             }
-            var releaseAnchor = files.Any(f => f.ReleasePath != null && f.LaunchLocation && DiscoverySignals.IsApplicationExecutable(f.Path)) &&
-                DiscoverySignals.HasAnchor(folder.Name, files.Where(f => f.ReleasePath != null));
+            var releaseAnchor = files.Any(f => f.ReleasePath != null && f.LaunchLocation && DiscoverySignals.IsApplicationExecutable(f.Path, settings)) &&
+                DiscoverySignals.HasAnchor(folder.Name, files.Where(f => f.ReleasePath != null), settings);
             if (depth == 1 || files.Any(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase)) ||
-                DiscoverySignals.HasPackage(folder.FullName, files))
+                DiscoverySignals.HasPackage(folder.FullName, files, settings))
                 yield return new(folder.FullName, files.AsReadOnly(), depth, parentExecutable, parentAnchor);
 
             // Stop at an anchored product. Only conventional containers may extend the
@@ -66,13 +66,13 @@ internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.Can
             var descend = container || (!parentAnchor && !anchor && !releaseAnchor) || (depth == 1 && anchor);
             if (descend && (depth < 3 || depth < 5 && container))
                 foreach (var nested in Children(folder, depth + 1,
-                             parentExecutable || ownLaunch, parentAnchor || anchor || releaseAnchor, issues))
+                             parentExecutable || ownLaunch, parentAnchor || anchor || releaseAnchor, issues, settings))
                     yield return nested;
         }
     }
 
     private static bool ReadLocations(DirectoryInfo folder, List<CandidateFile> files, string? release,
-        List<DiscoveryIssue>? issues, out DirectoryInfo[] subfolders)
+        List<DiscoveryIssue>? issues, PluginSettings settings, out DirectoryInfo[] subfolders)
     {
         subfolders = [];
         if (!AddFiles(folder, true, release, files, issues)) return false;
@@ -81,23 +81,23 @@ internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.Can
         subfolders = subs;
         foreach (var sub in subs)
         {
-            if (sub.Name.Equals("bin", StringComparison.OrdinalIgnoreCase))
+            if (settings.Recognition.BinaryDirectories.Contains(sub.Name))
             {
                 if (!AddFiles(sub, true, release, files, issues)) return false;
                 var arches = Read(sub, () => sub.EnumerateDirectories("*", LocalOnly), issues);
                 if (arches is null) return false;
-                foreach (var arch in arches.Where(a => DiscoverySignals.IsArchitecture(a.Name)))
+                foreach (var arch in arches.Where(a => DiscoverySignals.IsArchitecture(a.Name, settings)))
                     if (!AddFiles(arch, true, release, files, issues)) return false;
             }
-            // Surface UI alternatives alongside bin without attributing child manifests to the parent.
-            else if (sub.Name.Equals("ui", StringComparison.OrdinalIgnoreCase))
+            // Read interface evidence without treating executables as launch locations.
+            else if (settings.Recognition.InterfaceDirectories.Contains(sub.Name))
             {
                 var targets = Read(sub, () => sub.EnumerateFiles("*", LocalOnly)
-                    .Where(file => DiscoverySignals.IsNonLaunchEvidence(file.Name)), issues);
+                    .Where(file => DiscoverySignals.IsNonLaunchEvidence(file.Name, settings)), issues);
                 if (targets is null) return false;
                 foreach (var target in targets) files.Add(new(target.FullName, false, release));
             }
-            else if ((Support.Contains(sub.Name) || DiscoverySignals.IsArchitecture(sub.Name)) &&
+            else if ((settings.Folders.Support.Contains(sub.Name) || DiscoverySignals.IsArchitecture(sub.Name, settings)) &&
                 !AddFiles(sub, false, release, files, issues))
                 return false;
         }

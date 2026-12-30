@@ -134,12 +134,25 @@ never grants consent. Each launch requires separate operator confirmation
 before tracking can start. See [monitoring](IndexMonitoring.md#monitoring).
 
 The required `recognition` section in `defaults.json` contains `gameMarkers`,
-`platformApis`, `technicalDirectories`, `architectures` and `supportDirectories`.
+`platformApis`, `technicalDirectories`, `architectures`, `supportDirectories`,
+`binaryDirectories` and `interfaceDirectories`.
 Each is a nonempty list of unique names, compared without case sensitivity.
 Technical directory names and path segments are normalized by keeping letters
 and digits and converting them to uppercase. For example, `Shared Tools` matches
 `sharedtools`. Technical directory entries that normalize to an empty name or
 duplicate another entry are rejected.
+
+`binaryDirectories` and `architectures` describe conventional binary locations
+and architecture context for launch hypotheses. `interfaceDirectories` describes
+alternative interface locations. These hints cannot authorize launch or cleanup.
+The shipped values are `"binaryDirectories": ["bin"]` and
+`"interfaceDirectories": ["ui"]`. To customize them, edit the corresponding
+keys in a copy of the complete settings file, for example
+`"binaryDirectories": ["bin", "Binaries"]` and
+`"interfaceDirectories": ["ui", "Interface"]`.
+Use literal folder names without paths or wildcards. Names must be distinct
+without case sensitivity across these two lists, `supportDirectories` and
+`architectures`. Empty lists and overlapping names fail validation.
 
 The required `executablePatterns` section contains eight .NET regular expressions.
 Matching is case-insensitive and culture-invariant. These patterns supply filename
@@ -170,9 +183,10 @@ for validation and [DiscoverySignals](../../src/Strata.Core/Library/DiscoverySig
 for how matches combine with other evidence.
 
 Older deployed version 1 configurations without `recognition`,
-`executablePatterns` or `launchRanking` fail validation.
+`executablePatterns` or `launchRanking`, or without the required recognition
+directory lists, fail validation.
 When upgrading, use the new shipped file as the baseline and transfer any local
-settings after reviewing the new section. Keep a backup of the old configuration
+settings after reviewing the new sections. Keep a backup of the old configuration
 and restart the application after updating the deployed file.
 
 ## Launch ranking settings

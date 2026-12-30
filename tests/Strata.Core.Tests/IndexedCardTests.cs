@@ -31,6 +31,7 @@ public sealed class IndexedCardTests
                 "updater": "^updater$", "auxiliary": "^auxiliary$", "sourceMaintenance": "^maintenance$" },
               "recognition": { "gameMarkers": ["Game.dll"], "platformApis": ["Platform.dll"],
                 "technicalDirectories": ["Technical"], "architectures": ["arch64"],
+                "binaryDirectories": ["bin"], "interfaceDirectories": ["ui"],
                 "supportDirectories": ["PocketSupport"] },
               "scan": { "maxScanDepth": 2, "maxDataScanDepth": 1, "maxAppIndexerDepth": 4,
                 "appLazyIndexerDepth": 3, "indexerBlacklist": ["cache"] },

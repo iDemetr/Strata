@@ -1,6 +1,8 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using CORE.Indexing;
+using CORE.Plugins.Configuration;
 using Xunit;
 
 namespace Strata.Core.Tests;
@@ -24,6 +26,30 @@ public sealed class UnconventionalEvidenceTests
         new(UnconventionalSourceKind.SteamManifest, path,
             $$""" "AppState" { "appid" "{{id}}" "name" "{{name}}" "installdir" "{{folder}}" } """,
             Time, Time);
+
+    [Fact]
+    public void RegistryExecutablesUseOnlyConfiguredBinaryDirectories()
+    {
+        const string folder = @"Q:\Fiction\Portable\Ink";
+        var index = Snapshot((folder, true, false), (folder + @"\Ink.exe", false, false),
+            (folder + @"\bin\Old.exe", false, false),
+            (folder + @"\Payload Files\Ink64.exe", false, false),
+            (folder + @"\Frontend\InkUI.exe", false, false));
+        var path = Path.Combine(AppContext.BaseDirectory, "Plugins", "Configuration", "defaults.json");
+        var doc = JsonNode.Parse(File.ReadAllBytes(path))!.AsObject();
+        doc["recognition"]!["binaryDirectories"] = new JsonArray("Payload Files");
+        doc["recognition"]!["interfaceDirectories"] = new JsonArray("Frontend");
+        var settings = PluginSettings.Parse(Encoding.UTF8.GetBytes(doc.ToJsonString()));
+        var source = Registry("Ink", folder);
+        var candidate = Assert.Single(UnconventionalEvidence.Evaluate(index, [source], true,
+            null, false, settings).Candidates);
+        Assert.Equal(UnconventionalState.Observed, candidate.State);
+        Assert.Equal(new[] { folder + @"\Ink.exe", folder + @"\Payload Files\Ink64.exe" }, candidate.Executables);
+        var defaults = Assert.Single(UnconventionalEvidence.Evaluate(index, [source], true).Candidates);
+        Assert.Contains(folder + @"\bin\Old.exe", defaults.Executables);
+        Assert.DoesNotContain(folder + @"\Payload Files\Ink64.exe", defaults.Executables);
+        Assert.DoesNotContain(folder + @"\Frontend\InkUI.exe", defaults.Executables);
+    }
 
     [Fact]
     public void ManifestCopiesDoNotConflictAcrossLibrariesOrPublishers()

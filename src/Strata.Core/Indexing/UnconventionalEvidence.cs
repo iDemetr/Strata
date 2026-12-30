@@ -109,7 +109,8 @@ public static class UnconventionalEvidence
                     else if (file.LastWriteUtc != source.SourceLastWriteUtc)
                         state = UnconventionalState.Invalidated;
                 }
-                var executables = currentExecutables[dir].Concat(currentExecutables[Path.Combine(dir, "bin")])
+                var executables = currentExecutables[dir].Concat((settings ?? PluginSettings.Current).Recognition.BinaryDirectories
+                        .SelectMany(binary => currentExecutables[Path.Combine(dir, binary)]))
                     .Select(e => e.Path).Order(Paths).ToArray();
                 bool currentSourceAndDirectory = state == UnconventionalState.Observed;
                 if (state == UnconventionalState.Observed && executables.Length == 0)

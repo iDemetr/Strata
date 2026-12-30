@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using CORE.Library;
+using CORE.Indexing;
 using CORE.Plugins.Configuration;
 using Xunit;
 
@@ -190,5 +191,86 @@ public sealed class LaunchRankingSettingsTests
         var doc = Document();
         doc.Remove("launchRanking");
         Assert.Throws<InvalidDataException>(() => Parse(doc));
+    }
+
+    [Theory]
+    [InlineData("binaryDirectories")]
+    [InlineData("interfaceDirectories")]
+    public void RecognitionDirectoriesAreRequiredLiteralNames(string group)
+    {
+        var doc = Document();
+        doc["recognition"]!.AsObject().Remove(group);
+        Assert.Throws<InvalidDataException>(() => Parse(doc));
+        foreach (var invalid in new[] { "", " bin", "bin ", "../bin", "bin.", "bin*", "bin\\child" })
+        {
+            doc = Document();
+            doc["recognition"]![group] = new JsonArray(invalid);
+            Assert.Throws<InvalidDataException>(() => Parse(doc));
+        }
+        doc = Document();
+        doc["recognition"]![group] = new JsonArray("Payload", "payload");
+        Assert.Throws<InvalidDataException>(() => Parse(doc));
+    }
+
+    [Theory]
+    [InlineData("interfaceDirectories")]
+    [InlineData("architectures")]
+    [InlineData("supportDirectories")]
+    public void RecognitionDirectoryRolesCannotOverlap(string other)
+    {
+        var doc = Document();
+        doc["recognition"]!["binaryDirectories"] = new JsonArray("Payload Files");
+        doc["recognition"]![other]!.AsArray().Add("payload files");
+        Assert.Throws<InvalidDataException>(() => Parse(doc));
+    }
+
+    [Fact]
+    public void CustomLocationsReplaceDefaultsInDirectAndIndexedRecognition()
+    {
+        var doc = Document();
+        doc["recognition"]!["binaryDirectories"] = new JsonArray("Payload Files");
+        doc["recognition"]!["interfaceDirectories"] = new JsonArray("Frontend");
+        var settings = Parse(doc);
+        using var fixture = new ConfinedFixture();
+        var collection = fixture.DirectoryAt("Collection");
+        var orbit = fixture.DirectoryAt("Collection/Orbit");
+        var payload = fixture.DirectoryAt("Collection/Orbit/Payload Files");
+        fixture.DirectoryAt("Collection/Orbit/Payload Files/x64");
+        fixture.DirectoryAt("Collection/Orbit/Frontend");
+        fixture.DirectoryAt("Collection/Orbit/bin");
+        fixture.DirectoryAt("Collection/Orbit/ui");
+        fixture.Write("Collection/Orbit/Payload Files/x64/Orbit.exe", [1]);
+        fixture.Write("Collection/Orbit/Frontend/Orbit.exe", [2]);
+        fixture.Write("Collection/Orbit/bin/Old.exe", [3]);
+        fixture.Write("Collection/Orbit/ui/Old.exe", [4]);
+
+        var issues = new List<DiscoveryIssue>();
+        var candidate = Assert.Single(CollectionFolderSource.Enumerate([collection], issues, settings),
+            c => c.Path == orbit);
+        Assert.Empty(issues);
+        Assert.Contains(candidate.Files, f => f.LaunchLocation &&
+            f.Path == fixture.PathFor("Collection/Orbit/Payload Files/x64/Orbit.exe"));
+        Assert.Contains(candidate.Files, f => !f.LaunchLocation &&
+            f.Path == fixture.PathFor("Collection/Orbit/Frontend/Orbit.exe"));
+        Assert.DoesNotContain(candidate.Files, f => f.LaunchLocation &&
+            f.Path == fixture.PathFor("Collection/Orbit/bin/Old.exe"));
+        var direct = LaunchRanking.Explain(ApplicationDiscovery.Recognize(candidate, settings), settings);
+        var ui = fixture.PathFor("Collection/Orbit/Frontend/Orbit.exe");
+        Assert.Equal("UI", Assert.Single(direct.Alternatives, a => a.Path == ui).Context);
+        var index = PathIndex.Refresh(fixture.FileAt("index.json"), [collection]);
+        var indexed = IndexedRecognition.Recommend(index, orbit, settings);
+        Assert.Equal(direct.RecommendedTarget, indexed.RecommendedTarget);
+        Assert.Equal(direct.Alternatives.Select(a => (a.Path, a.Context, a.Score)),
+            indexed.Alternatives.Select(a => (a.Path, a.Context, a.Score)));
+
+        var split = index with { Roots = [collection, payload] };
+        var withoutPayload = IndexedRecognition.Recommend(split, orbit, settings);
+        Assert.DoesNotContain(withoutPayload.Alternatives,
+            a => a.Path.StartsWith(payload + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+        var arch = fixture.PathFor("Collection/Orbit/Payload Files/x64");
+        var incomplete = index with { Entries = index.Entries.Where(e => e.Path != arch).ToArray() };
+        Assert.Throws<InvalidOperationException>(() => IndexedRecognition.Recommend(incomplete, orbit, settings));
+        var missingBinary = index with { Entries = index.Entries.Where(e => e.Path != payload).ToArray() };
+        Assert.Throws<InvalidOperationException>(() => IndexedRecognition.Recommend(missingBinary, orbit, settings));
     }
 }

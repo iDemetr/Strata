@@ -175,10 +175,10 @@ internal static class DiscoverySignals
         !IsTechnicalContext(Path.GetDirectoryName(executable) ?? folder, settings) && !IsTechnicalContext(folder, settings) &&
         ManagedMatchesFolder(executable, folder) && !IsAuxiliary(executable, settings) && !IsUpdater(executable, settings) &&
         HasManagedBundle(executable, files);
-    internal static bool HasAnchor(string name, IEnumerable<CandidateFile> files)
+    internal static bool HasAnchor(string name, IEnumerable<CandidateFile> files, PluginSettings? settings = null)
     {
         var list = files.Where(f => f.LaunchLocation).ToArray();
-        return list.Any(f => IsUninstaller(f.Path) || IsGameMarker(f.Path) ||
-            IsApplicationExecutable(f.Path) && Normalize(Path.GetFileNameWithoutExtension(f.Path)) == Normalize(name));
+        return list.Any(f => IsUninstaller(f.Path, settings) || IsGameMarker(f.Path, settings) ||
+            IsApplicationExecutable(f.Path, settings) && Normalize(Path.GetFileNameWithoutExtension(f.Path)) == Normalize(name));
     }
 }

@@ -36,9 +36,11 @@ public static class IndexedRecognition
     }
 
     /// <summary>Explain one observed folder without opening any indexed path.</summary>
-    public static LaunchRecommendation Recommend(PathIndexDocument index, string folder)
+    public static LaunchRecommendation Recommend(PathIndexDocument index, string folder) =>
+        Recommend(index, folder, PluginSettings.Current);
+
+    internal static LaunchRecommendation Recommend(PathIndexDocument index, string folder, PluginSettings settings)
     {
-        var settings = PluginSettings.Current;
         var supportDirectories = settings.Recognition.SupportDirectories;
         ArgumentNullException.ThrowIfNull(index);
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
@@ -59,7 +61,6 @@ public static class IndexedRecognition
         var candidates = new List<CandidateFile>();
         var observed = new HashSet<string>(Paths);
         var required = new HashSet<string>(scope, Paths);
-        var bin = Path.Combine(folder, "bin");
         var otherRoots = index.Roots.Where(Below).ToHashSet(Paths);
         var support = scope.Any(p => !Paths.Equals(p, root) && supportDirectories.Contains(Path.GetFileName(p)));
 
@@ -70,11 +71,13 @@ public static class IndexedRecognition
             if (otherRoots.Contains(directory)) return null;
             var parent = Path.GetDirectoryName(directory);
             var name = Path.GetFileName(directory);
-            if (Paths.Equals(parent, bin) && !otherRoots.Contains(bin) && DiscoverySignals.IsArchitecture(name, settings))
+            if (parent != null && Paths.Equals(Path.GetDirectoryName(parent), folder) &&
+                settings.Recognition.BinaryDirectories.Contains(Path.GetFileName(parent)) &&
+                !otherRoots.Contains(parent) && DiscoverySignals.IsArchitecture(name, settings))
                 return true;
             if (!Paths.Equals(parent, folder)) return null;
-            if (Paths.Equals(name, "bin")) return true;
-            if (Paths.Equals(name, "ui") || DiscoverySignals.IsArchitecture(name, settings) || supportDirectories.Contains(name))
+            if (settings.Recognition.BinaryDirectories.Contains(name)) return true;
+            if (settings.Recognition.InterfaceDirectories.Contains(name) || DiscoverySignals.IsArchitecture(name, settings) || supportDirectories.Contains(name))
                 return false;
             return null;
         }
@@ -101,7 +104,9 @@ public static class IndexedRecognition
             else
             {
                 required.Add(directory);
-                if (Paths.Equals(Path.GetDirectoryName(directory), bin)) required.Add(bin);
+                var binaryParent = Path.GetDirectoryName(directory);
+                if (binaryParent != null && Paths.Equals(Path.GetDirectoryName(binaryParent), folder) &&
+                    settings.Recognition.BinaryDirectories.Contains(Path.GetFileName(binaryParent))) required.Add(binaryParent);
                 if (launch || DiscoverySignals.IsNonLaunchEvidence(entry.Path, settings))
                     candidates.Add(new(entry.Path, launch && !support));
             }
@@ -113,8 +118,8 @@ public static class IndexedRecognition
                 if (Paths.Equals(Path.GetDirectoryName(candidates[i].Path), folder) &&
                     peers.Contains(Path.GetFileName(candidates[i].Path)))
                     candidates[i] = candidates[i] with { LaunchLocation = false };
-        var observation = ApplicationDiscovery.Recognize(new(folder, candidates, Math.Max(1, scope.Count - 1)));
-        var ranking = LaunchRanking.Explain(observation);
+        var observation = ApplicationDiscovery.Recognize(new(folder, candidates, Math.Max(1, scope.Count - 1)), settings);
+        var ranking = LaunchRanking.Explain(observation, settings);
         var lookup = new IndexedFileEvidenceLookup(index);
         var metadata = new Dictionary<string, ExecutableMetadata>(Paths);
         foreach (var alternative in ranking.Alternatives)
@@ -126,7 +131,7 @@ public static class IndexedRecognition
                 Reasons = [.. a.Reasons, .. lookup.ForExecutable(a.Path, observation.Name)]
             }).ToArray()
         };
-        var peRanked = PeLaunchRanking.Apply(observation, explained, metadata);
+        var peRanked = PeLaunchRanking.Apply(observation, explained, metadata, settings);
         return ShortcutRanking.Apply(observation, ranking, peRanked, lookup);
     }
 

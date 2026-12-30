@@ -157,8 +157,8 @@ public static class LaunchRanking
             DiscoverySignals.IsAuxiliary(path, settings) && !DiscoverySignals.IsLauncher(path) && stem != product)
             return Result("Support", 0, "Supporting process name. No independent user entry point evidence.");
         if (hypothesis.Role == ExecutableRole.PossibleComponent &&
-            !(root && DiscoverySignals.IsLauncher(path)) && !Paths.Equals(parent, "ui") &&
-            !Paths.Equals(parent, "bin") && !DiscoverySignals.IsArchitecture(parent, settings))
+            !(root && DiscoverySignals.IsLauncher(path)) && !settings.Recognition.InterfaceDirectories.Contains(parent) &&
+            !settings.Recognition.BinaryDirectories.Contains(parent) && !DiscoverySignals.IsArchitecture(parent, settings))
             return Result("Component", 0, "Component location lacks launch evidence.");
 
         var suffix = stem.StartsWith(product, StringComparison.Ordinal) ? stem[product.Length..] : null;
@@ -173,7 +173,8 @@ public static class LaunchRanking
 
         // Name bands do not overlap. Root support breaks ties only within a name score.
         var context = DiscoverySignals.IsLauncher(path) ? "Launcher" :
-            suffix != null && rules.InterfaceSuffixes.Contains(suffix) || stem == client || Paths.Equals(parent, "ui") ? "UI" : "Application";
+            suffix != null && rules.InterfaceSuffixes.Contains(suffix) || stem == client ||
+            settings.Recognition.InterfaceDirectories.Contains(parent) ? "UI" : "Application";
         RankedExecutable Match(int score, string reason) => Result(context, score + (root ? 1 : 0),
             reason + (root ? " Direct product folder (+1)." : " Nested alternative."));
         if (stem == product) return Match(300, "Exact normalized product stem.");

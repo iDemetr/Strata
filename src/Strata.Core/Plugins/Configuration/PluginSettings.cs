@@ -14,7 +14,8 @@ public sealed record LegacyScanRoot(ESourceType Type, string Path);
 public sealed record FolderSettings(FrozenSet<string> Containers, FrozenSet<string> Excluded,
     FrozenSet<string> Support, FrozenSet<string> Cache, FrozenSet<string> Plugin, FrozenSet<string> Artifact);
 public sealed record RecognitionSettings(FrozenSet<string> GameMarkers, FrozenSet<string> PlatformApis,
-    FrozenSet<string> TechnicalDirectories, FrozenSet<string> Architectures, FrozenSet<string> SupportDirectories);
+    FrozenSet<string> TechnicalDirectories, FrozenSet<string> Architectures, FrozenSet<string> SupportDirectories,
+    FrozenSet<string> BinaryDirectories, FrozenSet<string> InterfaceDirectories);
 public sealed record LaunchRankingSettings(ImmutableArray<string> ArchitectureSuffixes,
     ImmutableArray<string> SupportSuffixes, ImmutableArray<string> TechnicalNames,
     ImmutableArray<string> UtilitySuffixes, ImmutableArray<string> InterfaceSuffixes, ImmutableArray<string> ShellSuffixes);
@@ -63,7 +64,7 @@ public sealed class PluginSettings
         var r = doc.Recognition!;
         ExecutablePatterns = new(doc.ExecutablePatterns!);
         Recognition = new(Set(r.GameMarkers), Set(r.PlatformApis), Set(r.TechnicalDirectories!.Select(DiscoverySignals.Normalize).ToArray()),
-            Set(r.Architectures), Set(r.SupportDirectories));
+            Set(r.Architectures), Set(r.SupportDirectories), Set(r.BinaryDirectories), Set(r.InterfaceDirectories));
         var l = doc.LaunchRanking!;
         LaunchRanking = new([.. l.ArchitectureSuffixes!.Select(DiscoverySignals.Normalize).OrderByDescending(n => n.Length)],
             [.. l.SupportSuffixes!.Select(DiscoverySignals.Normalize)], [.. l.TechnicalNames!.Select(DiscoverySignals.Normalize)],
@@ -149,8 +150,15 @@ public sealed class PluginSettings
             ValidateStrings(list);
         var recognition = doc.Recognition;
         foreach (var list in new[] { recognition.GameMarkers, recognition.PlatformApis,
-                     recognition.TechnicalDirectories, recognition.Architectures, recognition.SupportDirectories })
+                     recognition.TechnicalDirectories, recognition.Architectures, recognition.SupportDirectories,
+                     recognition.BinaryDirectories, recognition.InterfaceDirectories })
             ValidateStrings(list);
+        var directoryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in new[] { recognition.BinaryDirectories, recognition.InterfaceDirectories,
+                     recognition.SupportDirectories, recognition.Architectures })
+            foreach (var name in group!)
+                if (!LiteralFileName(name) || !directoryNames.Add(name))
+                    throw new InvalidDataException("Invalid or overlapping recognition directories.");
         var technicalNames = recognition.TechnicalDirectories!.Select(DiscoverySignals.Normalize).ToArray();
         if (technicalNames.Any(n => n.Length == 0) ||
             technicalNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != technicalNames.Length)
@@ -244,7 +252,8 @@ public sealed class PluginSettings
         string? Version, string? Shipping, string? Updater, string? Auxiliary, string? SourceMaintenance);
     private sealed record InstallerCandidateDocument(string[]? NameSubstrings, string[]? ExactNames);
     private sealed record RecognitionDocument(string[]? GameMarkers, string[]? PlatformApis,
-        string[]? TechnicalDirectories, string[]? Architectures, string[]? SupportDirectories);
+        string[]? TechnicalDirectories, string[]? Architectures, string[]? SupportDirectories,
+        string[]? BinaryDirectories, string[]? InterfaceDirectories);
     private sealed record LegacyRootDocument(string? Type, string? Path);
     private sealed record ScanDocument(short? MaxScanDepth, short? MaxDataScanDepth, short? MaxAppIndexerDepth,
         short? AppLazyIndexerDepth, string[]? IndexerBlacklist, string[]? PriorityFolders);

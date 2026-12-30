@@ -32,6 +32,7 @@ public sealed class PluginSettingsTests
                 "updater": "^updater$", "auxiliary": "^auxiliary$", "sourceMaintenance": "^maintenance$" },
               "recognition": { "gameMarkers": ["Game.dll"], "platformApis": ["Platform.dll"],
                 "technicalDirectories": ["Technical"], "architectures": ["arch64"],
+                "binaryDirectories": ["bin"], "interfaceDirectories": ["ui"],
                 "supportDirectories": ["Support"] },
               "scan": { "maxScanDepth": 2, "maxDataScanDepth": 1, "maxAppIndexerDepth": 4,
                 "appLazyIndexerDepth": 3, "indexerBlacklist": ["cache"] },
@@ -77,6 +78,8 @@ public sealed class PluginSettingsTests
         Assert.Contains("platform.dll", (IReadOnlySet<string>)recognition.PlatformApis);
         Assert.Contains("technical", (IReadOnlySet<string>)recognition.TechnicalDirectories);
         Assert.Contains("ARCH64", (IReadOnlySet<string>)recognition.Architectures);
+        Assert.Contains("BIN", (IReadOnlySet<string>)recognition.BinaryDirectories);
+        Assert.Contains("UI", (IReadOnlySet<string>)recognition.InterfaceDirectories);
         Assert.Contains("support", (IReadOnlySet<string>)recognition.SupportDirectories);
     }
 
@@ -85,6 +88,8 @@ public sealed class PluginSettingsTests
     [InlineData("platformApis")]
     [InlineData("technicalDirectories")]
     [InlineData("architectures")]
+    [InlineData("binaryDirectories")]
+    [InlineData("interfaceDirectories")]
     [InlineData("supportDirectories")]
     public void RejectsMissingEmptyDuplicateAndPathRecognitionNames(string field)
     {
