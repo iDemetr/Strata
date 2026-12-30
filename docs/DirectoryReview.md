@@ -48,6 +48,9 @@ after updating either input. A review does not refresh the index or history.
 | `ExecutableSidecarPair` | Both executable-specific sidecars were observed. Helpers can have the same pair. |
 | `VersionSiblingExecutable` | Another version-shaped directory under the same parent and selected root contains the same executable filename. This suggests a release relationship for review. |
 | `MaintenanceOnly` | The executable roles are maintenance or possible components, with at least one maintenance role. |
+| `TechnicalContext` | A directory segment suggests SDKs, modules, assets, shared tools or another technical location. Managed sidecars alone cannot promote a product here. |
+| `ManagedStemMismatch` | A managed bundle exists, but its executable stem differs from the folder name. |
+| `ManagedEntryPointSidecars` | Matching assembly and runtime configuration filenames were indexed. Their contents remain unverified. |
 | `NestedExecutable` | An executable occurs below a recorded installation directory. It may be a component or another product. |
 | `AmbiguousExecutable` | Multiple executable filenames occur in the directory. |
 | `Stale`, `StaleEvidence` | The directory or executable evidence was retained from an earlier observation. |
@@ -74,7 +77,13 @@ Use `--reason IndexedProductCandidate`, `--reason IndexedPossibleProduct` or
 Review the listed executable roles and reasons alongside coverage and freshness.
 An independent game or uninstall marker can support a product candidate when
 the other evidence is coherent. A matching managed assembly and runtime
-configuration can also corroborate an entry point. Executable-specific
+configuration can also corroborate an entry point when the executable stem
+matches the folder name exactly and the path has no technical directory
+segment. SDK, module, asset and shared directories can contain matching
+bundles for helpers or tools. Such bundles remain hypotheses. Independent
+game or installation markers retain their own evidence. A technical
+directory name alone does not suppress other native candidates. Discovery
+and indexed recognition apply the same managed promotion rule. Executable-specific
 sidecars and version-shaped siblings remain weak evidence. They never establish
 ownership or independently select a main executable. A filename match alone can still be a possible
 product, including at a depth where collection discovery stops. Indexed

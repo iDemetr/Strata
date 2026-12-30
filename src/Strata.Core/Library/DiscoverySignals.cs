@@ -59,6 +59,26 @@ internal static class DiscoverySignals
         var stem = Path.GetFileNameWithoutExtension(executable);
         return sidecars.Contains(stem + ".dll") && sidecars.Contains(stem + ".runtimeconfig.json");
     }
+
+    private static readonly HashSet<string> TechnicalDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sdk", "sdks", "sdktools", "module", "modules", "asset", "assets", "shared", "sharedtools", "nodemodules",
+        "mod", "mods", "plugin", "plugins", "extension", "extensions", "tools", "tooling",
+        "dependencies", "vendor", "packages", "runtimes", "redist", "resources"
+    };
+
+    internal static bool IsTechnicalContext(string path) =>
+        path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            .Any(segment => TechnicalDirectories.Contains(Normalize(segment)));
+
+    internal static bool ManagedMatchesFolder(string executable, string folder) =>
+        StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileNameWithoutExtension(executable), Path.GetFileName(folder));
+
+    internal static bool IsManagedProductCandidate(string executable, string folder,
+        IReadOnlyDictionary<string, CandidateFile> files) =>
+        !IsTechnicalContext(Path.GetDirectoryName(executable) ?? folder) && !IsTechnicalContext(folder) &&
+        ManagedMatchesFolder(executable, folder) && !IsAuxiliary(executable) && !IsUpdater(executable) &&
+        HasManagedBundle(executable, files);
     internal static bool HasAnchor(string name, IEnumerable<CandidateFile> files)
     {
         var list = files.Where(f => f.LaunchLocation).ToArray();

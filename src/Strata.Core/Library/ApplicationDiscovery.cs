@@ -170,7 +170,11 @@ public static class ApplicationDiscovery
             var role = h.Role == ExecutableRole.MainCandidate ? ExecutableRole.PossibleProduct : h.Role;
             var reasons = h.Evidence.ToList();
             if (DiscoverySignals.HasManagedBundle(h.Path, localFiles))
-                reasons.Add("Matching managed assembly and runtime configuration corroborate this entry point; ownership is unverified.");
+                reasons.Add(DiscoverySignals.IsManagedProductCandidate(h.Path, folder.Path, localFiles)
+                    ? "Matching managed assembly and runtime configuration corroborate this entry point; ownership is unverified."
+                    : "Matching managed assembly and runtime configuration were found, but folder identity or technical context does not support product promotion.");
+            if (DiscoverySignals.IsTechnicalContext(Path.GetDirectoryName(h.Path) ?? folder.Path))
+                reasons.Add("Technical directory context may describe a component or shared tool.");
             foreach (var sidecar in sidecars)
                 reasons.Add("Adjacent matching sidecar: " + sidecar);
             return new ProductHypothesis(h.Path, role, reasons.ToArray());
@@ -209,8 +213,11 @@ public static class ApplicationDiscovery
 
         // A nested matching filename can be an independent product or a component.
         // Names alone cannot resolve that distinction.
-        var managed = viable.Where(f => !DiscoverySignals.IsAuxiliary(f.Path) &&
-            !DiscoverySignals.IsUpdater(f.Path) && DiscoverySignals.HasManagedBundle(f.Path, localFiles)).ToArray();
+        var managed = viable.Where(f => DiscoverySignals.IsManagedProductCandidate(f.Path, folder.Path, localFiles)).ToArray();
+        if (!game && !installed && managed.Length == 0 && main != null &&
+            DiscoverySignals.HasManagedBundle(main.Path, localFiles))
+            return Unresolved(DiscoveryDisposition.Unknown,
+                "Managed sidecars lack a matching folder name or occur in a technical context. The entry point may be a component.", true);
         var independent = (game || installed || managed.Length > 0) && viable.Length > 0;
         var coherentRelease = matching.Length > 0 && matching.All(f => f.ReleasePath != null);
         if (!independent && standaloneLauncher == null && viable.Length > 0 && viable.All(f => DiscoverySignals.IsAuxiliary(f.Path)))

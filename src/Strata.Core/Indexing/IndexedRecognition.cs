@@ -110,17 +110,24 @@ public static class IndexedRecognition
             var marker = candidate.Files.Any(f => f.LaunchLocation &&
                 (DiscoverySignals.IsUninstaller(f.Path) || DiscoverySignals.IsGameMarker(f.Path)));
             var localFiles = candidate.Files.DistinctBy(f => f.Path, Paths).ToDictionary(f => f.Path, Paths);
+            var technical = DiscoverySignals.IsTechnicalContext(path);
+            var bundles = executables.Where(e => DiscoverySignals.HasManagedBundle(e.Path, localFiles)).ToArray();
             var managed = executables.Any(e => e.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct &&
-                !DiscoverySignals.IsAuxiliary(e.Path) && DiscoverySignals.HasManagedBundle(e.Path, localFiles));
+                DiscoverySignals.IsManagedProductCandidate(e.Path, path, localFiles));
             var possible = executables.Any(e => e.Role is ExecutableRole.MainCandidate or
                 ExecutableRole.PossibleProduct or ExecutableRole.ReleaseCandidate);
-            var kind = stale || incomplete || recognized.Ambiguous ? IndexedRecognitionKind.Unresolved :
+            var blockedManaged = bundles.Length > 0 && !managed && !marker &&
+                recognized.Status == DiscoveryStatus.InsufficientEvidence;
+            var kind = stale || incomplete || blockedManaged || recognized.Ambiguous ? IndexedRecognitionKind.Unresolved :
                 (marker || managed) && recognized.Status != DiscoveryStatus.InsufficientEvidence && recognized.MainExecutable != null
                     ? IndexedRecognitionKind.ProductCandidate :
                 possible ? IndexedRecognitionKind.PossibleProduct :
                 executables.Length > 0 ? IndexedRecognitionKind.Component : IndexedRecognitionKind.Unresolved;
             if (marker) reasons.Add("IndependentProductMarker");
-            if (managed) reasons.Add("ManagedEntryPointSidecars");
+            if (bundles.Length > 0) reasons.Add("ManagedEntryPointSidecars");
+            if (bundles.Any(e => !DiscoverySignals.ManagedMatchesFolder(e.Path, path)))
+                reasons.Add("ManagedStemMismatch");
+            if (technical) reasons.Add("TechnicalContext");
             if (executables.Any(e => e.Role == ExecutableRole.MainCandidate)) reasons.Add("FolderNameMatch");
             if (parentLaunch) reasons.Add("AncestorExecutable");
             if (support) reasons.Add("SupportLocation");
