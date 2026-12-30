@@ -12,7 +12,10 @@ public sealed record CoverageRoot(string Root, string Scope, CoverageTotals Tota
 public sealed record CoverageJournal(bool Configured, string[] Roots, TimeSpan? Retention, string Monitoring);
 public sealed record IndexCoverageReport(string? RequestedPath, string Scope, bool AllVolumes,
     DateTimeOffset RefreshedUtc, CoverageTotals Totals, CoverageRoot[] Roots,
-    IndexIssue[] Issues, string[] PathGaps, CoverageJournal Journal);
+    IndexIssue[] Issues, string[] PathGaps, CoverageJournal Journal)
+{
+    public VolumeTopology? Topology { get; init; }
+}
 
 public static partial class PathIndex
 {
@@ -158,7 +161,7 @@ public static partial class PathIndex
         }
         foreach (var root in intersecting)
             if ((scope == null || Within(root, scope)) && !seenRoots.Contains(root)) gaps.Add(root);
-        var coverage = scope == null ? "SelectedRoots" :
+        var coverage = scope == null ? (header.Topology != null && header.AllVolumes ? "AllVolumes" : "SelectedRoots") :
             selected.Any(r => Within(scope, r)) ? "WithinSelectedRoot" :
             intersecting.Length > 0 ? "Partial" : "OutsideSelectedRoots";
         if (scope != null && !scopeSeen) gaps.Add(scope);
@@ -166,7 +169,8 @@ public static partial class PathIndex
             scope != null && Within(scope, r) ? scope : r, accumulators[r].Snapshot())).ToArray();
         var journal = header.Journal;
         return new(scope, coverage, header.AllVolumes, header.RefreshedUtc, total.Snapshot(), roots, issues,
-            gaps.Order(Paths).ToArray(), new(journal != null, journal?.Roots ?? [], journal?.Retention, "NotAssessed"));
+            gaps.Order(Paths).ToArray(), new(journal != null, journal?.Roots ?? [], journal?.Retention, "NotAssessed"))
+        { Topology = header.Topology };
     }
 
     private static string ValidateScopedEntry(IndexEntry entry, string[] roots)

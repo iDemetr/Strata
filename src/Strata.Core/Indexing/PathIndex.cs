@@ -14,6 +14,7 @@ public sealed record PathIndexDocument(int Version, string[] Roots, IndexEntry[]
     IndexIssue[] Issues, DateTimeOffset RefreshedUtc)
 {
     public bool AllVolumes { get; init; }
+    public VolumeTopology? Topology { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IndexJournalState? Journal { get; init; }
 }
@@ -34,17 +35,51 @@ public static partial class PathIndex
     private const int Version = 1;
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
 
-    /// <summary>Retain disappeared volume roots as unavailable on subsequent all-volume builds.</summary>
+    /// <summary>Legacy root sources cannot establish volume identity across refreshes.</summary>
     public static PathIndexDocument BuildAllVolumes(IVolumeRootSource volumes, IPathIndexSource source,
         PathIndexDocument? previous = null, DateTimeOffset? now = null, string? excludedPath = null)
     {
         ArgumentNullException.ThrowIfNull(volumes);
-        ArgumentNullException.ThrowIfNull(source);
-        var current = volumes.GetRoots().Select(Full).ToHashSet(Paths);
-        var roots = current.Concat(previous is { AllVolumes: true } ? previous.Roots : [])
+        var roots = volumes.GetRoots().Select(Full).Distinct(Paths).ToArray();
+        var all = roots.Concat(previous is { AllVolumes: true } ? previous.Roots : [])
             .Distinct(Paths).ToArray();
-        var missing = roots.Where(root => !current.Contains(root)).ToHashSet(Paths);
-        return Build(roots, new VolumeSource(source, missing), previous, now, excludedPath) with { AllVolumes = true };
+        var missing = all.Where(r => !roots.Contains(r, Paths)).ToHashSet(Paths);
+        return Build(all, new VolumeSource(source, missing), previous, now, excludedPath) with { AllVolumes = true };
+    }
+
+    /// <summary>Build from independently identified volumes. Mount aliases are traversed once.</summary>
+    public static PathIndexDocument BuildAllVolumes(IVolumeTopologySource volumes, IPathIndexSource source,
+        PathIndexDocument? previous = null, DateTimeOffset? now = null, string? excludedPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(volumes);
+        ArgumentNullException.ThrowIfNull(source);
+        if (previous != null) Validate(previous);
+        var timestamp = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var topology = VolumeTopology.Reconcile(volumes.Enumerate(timestamp), previous?.Topology, timestamp);
+        if (previous is { Topology: null } && previous.Entries.Length > 0)
+            throw new InvalidOperationException("The legacy index has no volume identities. Create a separate new database.");
+        var rebased = previous?.Entries.Select(e => VolumeTopology.Rebase(e, previous.Topology, topology)).ToArray() ?? [];
+        if (rebased.Any(e => e == null))
+            throw new InvalidOperationException("A previous volume has no safe mount path. Create a separate new database to preserve this index.");
+        var roots = topology.Volumes.Where(v => v.Root != null).Select(v => v.Root!).Distinct(Paths).ToArray();
+        if (roots.Length == 0 && previous?.Journal != null)
+            throw new InvalidOperationException("Disable the journal before changing its indexed scope.");
+        if (roots.Length == 0)
+            return new(Version, [], [], [], timestamp) { AllVolumes = true, Topology = topology };
+        // Rebase aliases only for the same volume identity. Never inherit a reused drive letter.
+        if (previous?.Journal is { } journal && journal.Roots.Any(p =>
+            !roots.Any(root => Within(p, root)) || !VolumeTopology.SameVolume(p, previous.Topology, topology)))
+            throw new InvalidOperationException("Disable the journal before changing volume identity or scope.");
+        var reusable = previous == null ? null : previous with
+        {
+            Roots = roots, AllVolumes = true, Topology = topology, Issues = [],
+            Entries = rebased.OfType<IndexEntry>().DistinctBy(e => e.Path, Paths).ToArray()
+        };
+        var unavailable = topology.Volumes.Where(v => v.Root != null && !v.Available)
+            .Select(v => v.Root!).ToHashSet(Paths);
+        var availableMounts = topology.Volumes.SelectMany(v => v.Mounts).ToHashSet(Paths);
+        var result = BuildCore(roots, new VolumeSource(source, unavailable), reusable, timestamp, excludedPath, availableMounts);
+        return result with { AllVolumes = true, Topology = topology };
     }
 
     private sealed class VolumeSource(IPathIndexSource source, HashSet<string> missing) : IPathIndexSource
@@ -52,10 +87,15 @@ public static partial class PathIndex
         public IReadOnlyList<IndexNode> ReadDirectory(string path) => missing.Contains(path)
             ? throw new DriveNotFoundException() : source.ReadDirectory(path);
     }
-
     /// <summary>Build from explicitly selected roots. Previous paths are never used as traversal inputs.</summary>
     public static PathIndexDocument Build(IEnumerable<string> roots, IPathIndexSource source,
         PathIndexDocument? previous = null, DateTimeOffset? now = null, string? excludedPath = null)
+    {
+        return BuildCore(roots, source, previous, now, excludedPath, null);
+    }
+
+    private static PathIndexDocument BuildCore(IEnumerable<string> roots, IPathIndexSource source,
+        PathIndexDocument? previous, DateTimeOffset? now, string? excludedPath, HashSet<string>? mounts)
     {
         ArgumentNullException.ThrowIfNull(roots);
         ArgumentNullException.ThrowIfNull(source);
@@ -70,9 +110,16 @@ public static partial class PathIndex
         var entries = new Dictionary<string, IndexEntry>(Paths);
         var coverage = new Dictionary<string, bool>(Paths);
         var issues = new List<IndexIssue>();
-        var pending = new Queue<string>(selected);
+        var pending = new PriorityQueue<string, (int Priority, long Order)>();
+        long sequence = 0;
+        string[] priorities = mounts == null ? [] : selected.SelectMany(root =>
+            new[] { "Program Files", "Program Files (x86)", "ProgramData", "Users" }
+                .Select(name => Path.Combine(root, name))).ToArray();
+        void Enqueue(string path) => pending.Enqueue(path,
+            (selected.Contains(path, Paths) ? 0 : priorities.Any(root => Within(path, root)) ? 1 : 2, sequence++));
+        foreach (var root in selected) Enqueue(root);
 
-        while (pending.TryDequeue(out var directory))
+        while (pending.TryDequeue(out var directory, out _))
         {
             if (coverage.ContainsKey(directory) || Excluded(directory, excluded)) continue;
             IReadOnlyList<IndexNode> children;
@@ -121,6 +168,7 @@ public static partial class PathIndex
             foreach (var node in children)
             {
                 if (Excluded(node.Path, excluded)) continue;
+                if (mounts?.Contains(node.Path) == true) continue;
                 if (node.IsRedirect)
                 {
                     coverage[node.Path] = false;
@@ -128,7 +176,7 @@ public static partial class PathIndex
                     continue;
                 }
                 entries[node.Path] = new(node.Path, node.IsDirectory, node.LastWriteUtc, timestamp, false, node.SizeBytes);
-                if (node.IsDirectory) pending.Enqueue(node.Path);
+                if (node.IsDirectory) Enqueue(node.Path);
             }
         }
 

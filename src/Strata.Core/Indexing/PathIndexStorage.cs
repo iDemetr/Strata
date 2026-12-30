@@ -87,7 +87,7 @@ public static partial class PathIndex
     private static void Validate(PathIndexDocument index)
     {
         if (index.Version != Version || index.RefreshedUtc == default ||
-            index.Roots is not { Length: > 0 } || index.Roots.Any(r => !Canonical(r)) ||
+            index.Roots == null || index.Roots.Length == 0 && !(index.AllVolumes && index.Topology != null) || index.Roots.Any(r => !Canonical(r)) ||
             index.Roots.Distinct(Paths).Count() != index.Roots.Length ||
             index.Entries == null || index.Issues == null ||
             index.Entries.Any(e => e == null || !Canonical(e.Path) || e.LastSeenUtc == default ||
@@ -98,6 +98,9 @@ public static partial class PathIndex
             index.Issues.Any(i => i == null || !Canonical(i.Path) || string.IsNullOrWhiteSpace(i.Reason) ||
                 !index.Roots.Any(root => Within(i.Path, root))))
             throw new InvalidDataException("Invalid path index.");
+        if (index.Topology != null && (!index.AllVolumes || !index.Topology.Valid() ||
+            !index.Roots.ToHashSet(Paths).SetEquals(index.Topology.Volumes.Where(v => v.Root != null).Select(v => v.Root!))))
+            throw new InvalidDataException("Invalid volume topology.");
         ValidateJournal(index);
     }
 
@@ -156,14 +159,8 @@ public static partial class PathIndex
 
     /// <summary>Explicitly index all enumerated volume roots, retaining unavailable previous volumes.</summary>
     public static PathIndexDocument RefreshAllVolumes(string indexPath)
-        => RefreshCore(indexPath, null, new SystemVolumeRoots(), false);
-
-    private sealed class SystemVolumeRoots : IVolumeRootSource
-    {
-        public string[] GetRoots() => DriveInfo.GetDrives().Select(d => d.Name).ToArray();
-    }
-
-    private static PathIndexDocument RefreshCore(string indexPath, IEnumerable<string>? roots, IVolumeRootSource? volumes,
+        => RefreshCore(indexPath, null, new WindowsVolumeTopologySource(), false);
+    private static PathIndexDocument RefreshCore(string indexPath, IEnumerable<string>? roots, IVolumeTopologySource? volumes,
         bool metadata)
     {
         indexPath = Full(indexPath);
@@ -175,11 +172,47 @@ public static partial class PathIndex
         var source = new FileSystemSource();
         var index = volumes == null
             ? Build(roots!, source, previous, excludedPath: indexPath)
-            : BuildAllVolumes(volumes, source, previous, excludedPath: indexPath);
+            : BuildWindowsVolumes(volumes, source, previous, indexPath);
         if (metadata) ObserveMetadata(index);
         return SaveCore(indexPath, index, expected, true, previous);
     }
 
+    private static PathIndexDocument BuildWindowsVolumes(IVolumeTopologySource volumes, IPathIndexSource source,
+        PathIndexDocument? previous, string excludedPath)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var observation = volumes.Enumerate(now);
+        var snapshot = new FixedTopologySource(observation);
+        return BuildAllVolumes(snapshot, new VerifiedVolumeSource(observation, source), previous, now, excludedPath);
+    }
+
+    private sealed class FixedTopologySource(VolumeEnumeration observation) : IVolumeTopologySource
+    {
+        public VolumeEnumeration Enumerate(DateTimeOffset observedUtc) => observation;
+    }
+
+    private sealed class VerifiedVolumeSource(VolumeEnumeration observation, IPathIndexSource source) : IPathIndexSource
+    {
+        public IReadOnlyList<IndexNode> ReadDirectory(string path)
+        {
+            var volume = observation.Volumes.Where(v => v.Available)
+                .SelectMany(v => v.Mounts.Select(m => (Volume: v, Mount: m)))
+                .Where(x => Within(path, x.Mount)).OrderByDescending(x => x.Mount.Length).FirstOrDefault();
+            if (volume.Volume == null || !WindowsVolumeTopologySource.Matches(volume.Mount, volume.Volume.Identity))
+                throw new DriveNotFoundException();
+            // Read local volumes by their GUID. Ordinary redirects remain forbidden.
+            if (volume.Volume.Identity.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
+            {
+                var relative = Path.GetRelativePath(volume.Mount, path);
+                var physical = relative == "." ? volume.Volume.Identity : Path.Combine(volume.Volume.Identity, relative);
+                return source.ReadDirectory(physical).Select(n => n with
+                {
+                    Path = Path.Combine(path, Path.GetFileName(n.Path))
+                }).ToArray();
+            }
+            return source.ReadDirectory(path);
+        }
+    }
     /// <summary>Re-read only explicitly supplied files that still match a fresh index observation.</summary>
     public static PathIndexDocument EnrichFiles(string indexPath, IEnumerable<string> files)
     {
