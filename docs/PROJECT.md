@@ -49,7 +49,7 @@ Investigate each when a concrete task requires it.
 | Reference | Question for Strata |
 | --- | --- |
 | Everything | How can a name or path index stay fast and current? |
-| WizTree, TreeSize | Disk size maps are outside the current plan. |
+| WizTree, TreeSize | How can recursive logical sizes and candidate hotspots be summarized safely? |
 | Revo Uninstaller, BCUninstaller | How can installation history identify components and potential leftovers? |
 | GameSave Manager, Ludusavi | How can save discovery and rules travel between machines? Study Ludusavi archive layout before designing backup. |
 | Playnite, Hydra | How can a user browse a library visually, especially as in Hydra? |
