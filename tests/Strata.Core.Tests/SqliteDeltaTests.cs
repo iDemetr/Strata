@@ -7,6 +7,74 @@ namespace Strata.Core.Tests;
 
 public sealed class SqliteDeltaTests
 {
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("move-source")]
+    [InlineData("move-destination")]
+    public void JournalAncestorChangesRejectEntireBatch(string operation)
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("index.sqlite");
+        var root = fixture.PathFor("fictional");
+        var parent = Path.Combine(root, "parent");
+        var selected = Path.Combine(parent, "selected");
+        var target = Path.Combine(root, "target");
+        var source = Path.Combine(root, "source");
+        var first = Path.Combine(root, "first.txt");
+        var time = DateTimeOffset.UtcNow.AddMinutes(-5);
+        var initial = new PathIndexDocument(1, [root],
+        [
+            new(root, true, null, time, false),
+            new(parent, true, null, time, false),
+            new(selected, true, null, time, false),
+            new(source, true, null, time, false)
+        ], [], time);
+        initial = PathIndex.ConfigureJournal(initial, [selected, Path.Combine(target, "selected")],
+            TimeSpan.FromDays(2), time);
+        initial = initial with { Journal = initial.Journal! with
+        {
+            Entries = [new(time, IndexChangeKind.Modify, selected, null)]
+        } };
+        PathIndex.WriteDatabase(db, initial, null);
+        var before = PathIndex.ReadDatabase(db, out var revision);
+        IndexChange change = operation switch
+        {
+            "delete" => new(IndexChangeKind.Delete, parent),
+            "move-source" => new(IndexChangeKind.Move, parent, Destination: Path.Combine(root, "renamed")),
+            _ => new(IndexChangeKind.Move, source, Destination: target)
+        };
+        IndexChange[] batch = [new(IndexChangeKind.Create, first, new(first, false, null)), change];
+        Assert.Throws<InvalidOperationException>(() => PathIndex.Apply(initial, batch, time.AddMinutes(1)));
+        Assert.Throws<InvalidOperationException>(() => PathIndex.ApplyDatabase(db, batch, time.AddMinutes(1), revision));
+        var after = PathIndex.ReadDatabase(db, out var afterRevision);
+        Assert.Equal(revision, afterRevision);
+        Assert.Equal(before.Entries, after.Entries);
+        Assert.Equal(before.Issues, after.Issues);
+        Assert.Equal(before.Journal!.Entries, after.Journal!.Entries);
+        Assert.Equal(before.RefreshedUtc, after.RefreshedUtc);
+    }
+
+    [Fact]
+    public void JournalExactRootAndUnrelatedSiblingRemainAllowed()
+    {
+        using var fixture = new ConfinedFixture();
+        var root = fixture.PathFor("fictional");
+        var selected = Path.Combine(root, "selected");
+        var sibling = Path.Combine(root, "sibling");
+        var time = DateTimeOffset.UnixEpoch.AddDays(10);
+        var initial = new PathIndexDocument(1, [root],
+        [
+            new(root, true, null, time, false),
+            new(selected, true, null, time, false),
+            new(sibling, true, null, time, false)
+        ], [], time);
+        initial = PathIndex.ConfigureJournal(initial, [selected], TimeSpan.FromDays(2), time);
+        var result = PathIndex.Apply(initial,
+            [new(IndexChangeKind.Delete, sibling), new(IndexChangeKind.Delete, selected)], time.AddMinutes(1));
+        var entry = Assert.Single(result.Journal!.Entries);
+        Assert.Equal(selected, entry.Path);
+    }
+
     [Fact]
     public void CliApplyPersistsChangesWithoutChangingUnrelatedRows()
     {

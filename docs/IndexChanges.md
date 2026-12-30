@@ -38,7 +38,11 @@ Create and modify require matching node metadata. A directory creation without
 `emptyDirectory: true` leaves its contents unobserved and requires a refresh
 before applying changes below it. A move rebases a complete indexed subtree.
 Collisions, unknown paths, redirects, stale or incomplete subtrees and changes
-to selected roots are rejected. A rejected batch leaves the index unchanged.
+to selected roots are rejected. A move or delete cannot affect a strict ancestor
+of an active selective journal root. A move destination also cannot be such an
+ancestor. Changes at the journal root itself retain their existing semantics.
+A rejected batch leaves the index unchanged, including earlier changes in that
+batch.
 An offline event marks the subtree stale without removing its entries.
 
 After restarting, load or search the saved index normally. Missed events cannot

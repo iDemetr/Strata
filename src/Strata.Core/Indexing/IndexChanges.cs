@@ -69,6 +69,16 @@ public static partial class PathIndex
                 change.Kind is not (IndexChangeKind.Create or IndexChangeKind.Modify) && change.Node != null ||
                 change.Kind != IndexChangeKind.Create && change.EmptyDirectory != null)
                 throw new ArgumentException("Unexpected change fields.");
+            // Narrowing a journal entry cannot represent an operation on an ancestor
+            // of a selected journal root. Require an explicit refresh instead.
+            if (change.Kind is IndexChangeKind.Delete or IndexChangeKind.Move && index.Journal is { } journal)
+            {
+                bool StrictAncestor(string candidate) => journal.Roots.Any(root =>
+                    !Paths.Equals(root, candidate) && Within(root, candidate));
+                if (StrictAncestor(path) || change.Kind == IndexChangeKind.Move &&
+                    change.Destination is { } target && Canonical(target) && StrictAncestor(target))
+                    throw new InvalidOperationException("Changes to ancestors of journal roots require an explicit refresh.");
+            }
             if (change.Kind == IndexChangeKind.Offline)
             {
                 if (!Root(path) && (!entries.TryGetValue(path, out var dir) || !dir.IsDirectory))
