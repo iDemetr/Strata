@@ -12,7 +12,10 @@ public sealed record DiscoveryComponent(string Path, TypeEntity Kind, string[] E
 public enum DiscoveryDisposition { Product, Component, Release, Package, Unknown, PossibleCollection }
 public enum DiscoveryUncertainty { None, InsufficientEvidence, CompetingRoles, MultipleLaunchTargets }
 public enum ExecutableRole { MainCandidate, PossibleProduct, PossibleComponent, Maintenance, ReleaseCandidate }
-public sealed record ExecutableHypothesis(string Path, ExecutableRole Role, string Group, string[] Evidence);
+public sealed record ExecutableHypothesis(string Path, ExecutableRole Role, string Group, string[] Evidence)
+{
+    internal bool NestedArtifact { get; init; }
+}
 public sealed record ProductHypothesis(string EntryPoint, ExecutableRole Role, string[] Evidence);
 public sealed record DiscoveryEntry(string Path, string Name, TypeEntity Type, DiscoveryStatus Status,
     string? MainExecutable, DiscoveryComponent[] Components, string[] Evidence, bool Ambiguous)
@@ -23,6 +26,7 @@ public sealed record DiscoveryEntry(string Path, string Name, TypeEntity Type, D
     public string[] ReleasePaths { get; init; } = [];
     public ExecutableHypothesis[] ExecutableHypotheses { get; init; } = [];
     public ProductHypothesis[] ProductHypotheses { get; init; } = [];
+    internal bool ExtensionLaunchConflict { get; init; }
 }
 
 internal interface IDiscoverySearch
@@ -128,6 +132,12 @@ public static class ApplicationDiscovery
 
     internal static DiscoveryEntry Recognize(CandidateFolder folder, PluginSettings settings)
     {
+        var nestedArtifacts = DiscoverySignals.NestedArtifactDirectories(folder.Path, folder.Files, settings);
+        bool InNestedArtifact(CandidateFile file) => nestedArtifacts != null &&
+            nestedArtifacts.Contains(Path.GetDirectoryName(file.Path)!);
+        if (nestedArtifacts != null)
+            folder = folder with { Files = folder.Files.Select(f => InNestedArtifact(f) && f.LaunchLocation
+                ? f with { LaunchLocation = false } : f).ToArray() };
         var name = new DirectoryInfo(folder.Path).Name;
         var executables = folder.Files.Where(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -169,6 +179,7 @@ public static class ApplicationDiscovery
             var reason = role switch
             {
                 ExecutableRole.Maintenance => "Maintenance filename pattern.",
+                _ when InNestedArtifact(f) => "Executable belongs to a nested package or extension directory; host ownership is unverified.",
                 ExecutableRole.PossibleComponent => "Support location or auxiliary filename pattern; ownership is unverified.",
                 ExecutableRole.ReleaseCandidate => "Executable in a version-shaped directory.",
                 ExecutableRole.MainCandidate => "Executable stem matches the folder name.",
@@ -176,7 +187,7 @@ public static class ApplicationDiscovery
             };
             return new ExecutableHypothesis(f.Path, role, stem, DiscoverySignals.HasSetupPair(f.Path, allNames)
                 ? [reason, "Matching setup executable in the same folder supports maintenance classification."]
-                : [reason]);
+                : [reason]) { NestedArtifact = InNestedArtifact(f) };
         }).ToArray();
         var localFiles = folder.Files.Where(f => f.ReleasePath == null)
             .DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
@@ -205,7 +216,7 @@ public static class ApplicationDiscovery
                 DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)[..^"uninstall".Length]) ==
                 DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(p.Path))));
         var game = folder.Files.Any(f => f.LaunchLocation && DiscoverySignals.IsGameMarker(f.Path, settings));
-        var package = DiscoverySignals.HasPackage(folder.Files, settings);
+        var package = DiscoverySignals.HasPackage(folder.Path, folder.Files, settings);
         var releases = folder.Files.Where(f => f.ReleasePath != null).Select(f => f.ReleasePath!)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         var components = executables.Where(f => !f.LaunchLocation || DiscoverySignals.IsUpdater(f.Path, settings))
@@ -240,6 +251,11 @@ public static class ApplicationDiscovery
         // A nested matching filename can be an independent product or a component.
         // Names alone cannot resolve that distinction.
         var managed = viable.Where(f => DiscoverySignals.IsManagedProductCandidate(f.Path, folder.Path, localFiles, settings)).ToArray();
+        if (viable.Length > 0 && !game && !installed && managed.Length == 0 &&
+            DiscoverySignals.HasExtension(folder.Path, folder.Files, settings))
+            return Unresolved(DiscoveryDisposition.Unknown,
+                "Extension manifest and companion files support an extension role. Executable names alone cannot resolve a product launch target.", true)
+                with { Uncertainty = DiscoveryUncertainty.CompetingRoles, ExtensionLaunchConflict = true };
         if (!game && !installed && managed.Length == 0 && main != null &&
             DiscoverySignals.HasManagedBundle(main.Path, localFiles))
             return Unresolved(DiscoveryDisposition.Unknown,

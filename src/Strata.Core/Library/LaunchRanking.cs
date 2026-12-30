@@ -35,6 +35,8 @@ public static class LaunchRanking
             .Select(h => Rank(entry, product, h, shortName, client, competingShells, settings)));
         var leading = ranked.FirstOrDefault();
         var result = Complete(ranked, null);
+        if (entry.ExtensionLaunchConflict)
+            return result with { Reason = "Extension evidence competes with the executable name. No launch target is supported." };
         var target = result.RecommendedTarget;
 
         // A service may be the principal process even when a separate UI is recommended.
@@ -133,6 +135,10 @@ public static class LaunchRanking
 
         if (hypothesis.Role == ExecutableRole.Maintenance)
             return Result("Maintenance", 0, "Maintenance is excluded from user recommendations.");
+        if (hypothesis.NestedArtifact)
+            return Result("Unresolved", 0, "Nested package or extension evidence does not establish a host launch target.");
+        if (entry.ExtensionLaunchConflict)
+            return Result("Unresolved", 0, "Extension evidence competes with the executable name.");
         if (entry.Disposition is DiscoveryDisposition.Package or DiscoveryDisposition.Release ||
             hypothesis.Role == ExecutableRole.ReleaseCandidate)
             return Result("Unresolved", 0, "Release or package identity needs separate evidence.");

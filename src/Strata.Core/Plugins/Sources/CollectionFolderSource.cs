@@ -58,7 +58,7 @@ internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.Can
             var releaseAnchor = files.Any(f => f.ReleasePath != null && f.LaunchLocation && DiscoverySignals.IsApplicationExecutable(f.Path)) &&
                 DiscoverySignals.HasAnchor(folder.Name, files.Where(f => f.ReleasePath != null));
             if (depth == 1 || files.Any(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase)) ||
-                DiscoverySignals.HasPackage(files))
+                DiscoverySignals.HasPackage(folder.FullName, files))
                 yield return new(folder.FullName, files.AsReadOnly(), depth, parentExecutable, parentAnchor);
 
             // Stop at an anchored product. Only conventional containers may extend the

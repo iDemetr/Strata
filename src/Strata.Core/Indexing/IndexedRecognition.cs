@@ -262,7 +262,8 @@ public static class IndexedRecognition
                 ExecutableRole.PossibleProduct or ExecutableRole.ReleaseCandidate);
             var blockedManaged = bundles.Length > 0 && !managed && !marker &&
                 recognized.Status == DiscoveryStatus.InsufficientEvidence;
-            var kind = stale || incomplete || blockedManaged || recognized.Ambiguous ? IndexedRecognitionKind.Unresolved :
+            var kind = stale || incomplete || blockedManaged || recognized.Ambiguous || recognized.ExtensionLaunchConflict ||
+                recognized.Disposition == DiscoveryDisposition.Package ? IndexedRecognitionKind.Unresolved :
                 (marker || managed) && recognized.Status != DiscoveryStatus.InsufficientEvidence && recognized.MainExecutable != null
                     ? IndexedRecognitionKind.ProductCandidate :
                 possible ? IndexedRecognitionKind.PossibleProduct :
@@ -302,6 +303,8 @@ public static class IndexedRecognition
             if (marker) reasons.Add("IndependentProductMarker");
             if (!stale && !incomplete && recognized.Disposition == DiscoveryDisposition.Package)
                 reasons.Add("PackageManifestSet");
+            if (!stale && !incomplete && recognized.ExtensionLaunchConflict)
+                reasons.Add("ExtensionLaunchConflict");
             if (direct.Any(f => !f.Stale && DiscoverySignals.IsPlatformApi(f.Path, settings))) reasons.Add("PlatformApiOnlyHint");
             if (bundles.Length > 0) reasons.Add("ManagedEntryPointSidecars");
             if (bundles.Any(e => !DiscoverySignals.ManagedMatchesFolder(e.Path, path)))
@@ -320,7 +323,7 @@ public static class IndexedRecognition
                 Paths.Equals(Path.GetFileNameWithoutExtension(recognized.MainExecutable), DiscoverySignals.ProductStem(Path.GetFileName(path))) &&
                 architectureFiles[path].Any(f => Paths.Equals(Path.GetFileName(f.Path), Path.GetFileName(recognized.MainExecutable)) &&
                 Paths.Equals(Ancestors(f.Path).FirstOrDefault(roots.Contains), root));
-            var main = !stale && !incomplete && !recognized.Ambiguous && (managed || marker || architecturePair) &&
+            var main = !stale && !incomplete && !recognized.Ambiguous && !recognized.ExtensionLaunchConflict && (managed || marker || architecturePair) &&
                 recognized.MainExecutable != null && !DiscoverySignals.IsAuxiliary(recognized.MainExecutable, settings) &&
                 executables.Count(e => e.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct) == 1
                 ? recognized.MainExecutable : null;

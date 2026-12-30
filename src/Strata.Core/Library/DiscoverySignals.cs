@@ -64,11 +64,75 @@ internal static class DiscoverySignals
     internal static bool IsPackageMarker(string path, PluginSettings? settings = null) =>
         Path.GetFileName(path.AsSpan()).Equals((settings ?? PluginSettings.Current).Artifacts.PackageFiles[0].AsSpan(),
             StringComparison.OrdinalIgnoreCase);
-    internal static bool HasPackage(IEnumerable<CandidateFile> files, PluginSettings? settings = null)
+    internal static bool HasPackage(string directory, IEnumerable<CandidateFile> files, PluginSettings? settings = null)
     {
-        var names = files.Where(f => f.ReleasePath == null).Select(f => Path.GetFileName(f.Path))
+        directory = Path.TrimEndingDirectorySeparator(directory);
+        var names = files.Where(f => f.ReleasePath == null &&
+                StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(f.Path), directory))
+            .Select(f => Path.GetFileName(f.Path))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return (settings ?? PluginSettings.Current).Artifacts.PackageFiles.All(names.Contains);
+    }
+
+    internal static bool HasExtension(string directory, IEnumerable<CandidateFile> files, PluginSettings settings)
+    {
+        var artifacts = settings.Artifacts;
+        var directoryPath = Path.TrimEndingDirectorySeparator(directory.AsSpan());
+        var manifest = false;
+        var companion = false;
+        foreach (var file in files)
+        {
+            if (file.ReleasePath != null) continue;
+            var path = file.Path.AsSpan();
+            var name = Path.GetFileName(path);
+            var isManifest = name.Equals(artifacts.ExtensionManifest.AsSpan(), StringComparison.OrdinalIgnoreCase);
+            var isCompanion = !isManifest &&
+                (name.Equals(artifacts.ExtensionContentTypes.AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+                 Path.GetExtension(name).Equals(artifacts.AssemblyExtension.AsSpan(), StringComparison.OrdinalIgnoreCase));
+            if ((!isManifest && !isCompanion) ||
+                !Path.GetDirectoryName(path).Equals(directoryPath, StringComparison.OrdinalIgnoreCase)) continue;
+            manifest |= isManifest;
+            companion |= isCompanion;
+            if (manifest && companion) return true;
+        }
+        return false;
+    }
+
+    internal static HashSet<string>? NestedArtifactDirectories(string root, IReadOnlyList<CandidateFile> files, PluginSettings settings)
+    {
+        var artifacts = settings.Artifacts;
+        var rootPath = Path.TrimEndingDirectorySeparator(root.AsSpan());
+        HashSet<string>? packages = null;
+        HashSet<string>? extensions = null;
+        foreach (var file in files)
+        {
+            var path = file.Path.AsSpan();
+            var name = Path.GetFileName(path);
+            var package = name.Equals(artifacts.PackageFiles[0].AsSpan(), StringComparison.OrdinalIgnoreCase);
+            var extension = name.Equals(artifacts.ExtensionManifest.AsSpan(), StringComparison.OrdinalIgnoreCase);
+            if (!package && !extension) continue;
+            var directory = Path.GetDirectoryName(path);
+            if (directory.IsEmpty || directory.Equals(rootPath, StringComparison.OrdinalIgnoreCase)) continue;
+            if (package) (packages ??= new(StringComparer.OrdinalIgnoreCase)).Add(directory.ToString());
+            if (extension) (extensions ??= new(StringComparer.OrdinalIgnoreCase)).Add(directory.ToString());
+        }
+        if (packages == null && extensions == null) return null;
+        HashSet<string>? complete = null;
+        foreach (var file in files)
+        {
+            var path = file.Path.AsSpan();
+            var name = Path.GetFileName(path);
+            var package = packages != null && name.Equals(artifacts.PackageFiles[1].AsSpan(), StringComparison.OrdinalIgnoreCase);
+            var extension = extensions != null &&
+                !name.Equals(artifacts.ExtensionManifest.AsSpan(), StringComparison.OrdinalIgnoreCase) &&
+                (name.Equals(artifacts.ExtensionContentTypes.AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+                 Path.GetExtension(name).Equals(artifacts.AssemblyExtension.AsSpan(), StringComparison.OrdinalIgnoreCase));
+            if (!package && !extension) continue;
+            var directory = Path.GetDirectoryName(path).ToString();
+            if (package && packages!.Contains(directory) || extension && extensions!.Contains(directory))
+                (complete ??= new(StringComparer.OrdinalIgnoreCase)).Add(directory);
+        }
+        return complete;
     }
 
     // Managed application sidecars corroborate an entry point without proving product ownership.
