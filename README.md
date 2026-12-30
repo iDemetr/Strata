@@ -202,8 +202,9 @@ that index. It considers direct files and conventional nested locations such
 as `bin`, `ui` and architecture folders. Missing coverage or stale launch
 evidence can prevent a recommendation. No PE resources or shortcut targets
 are read from indexed paths. Current saved PE fields follow the same ranking
-rules. Shortcut references and conflicts are displayed as evidence only and
-never change scores.
+rules. Current, unambiguous shortcut references can add two points to eligible
+interactive candidates without resolving baseline ties or crossing a score
+boundary. Conflicts remain visible and do not boost scores.
 
 Artifact kinds include `WindowsPackage`, `PackageArchive`, `Plugin`,
 `Extension` and `NuGetPackage`. Artifact results are separate from products.
@@ -476,7 +477,10 @@ from legacy JSON, refresh and coverage diagnostics. Use
 [`--metadata` and `index evidence`](docs/Search.md#executable-and-shortcut-evidence)
 to inspect version resources and shortcut references. Search reads the saved
 index without scanning the selected roots. Installation-scoped results
-describe path containment only.
+describe path containment only. Use `index coverage` to inspect saved coverage,
+and `index role` for a path-based file role hint. Neither establishes ownership
+or permission to remove data. The [index guide](docs/Search.md) explains scope,
+stale observations and journal boundaries.
 
 Without arguments the CLI prints help.
 Do not run `legacy-scan` on the real PC. The separate `legacy-scan <new report file>` command can read the user profile and

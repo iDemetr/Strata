@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CORE.Library;
 
 namespace CORE.Indexing;
@@ -23,24 +22,6 @@ public sealed record StorageMapReport(string? Scope, bool CoveredByRoot, DateTim
 public static class StorageMap
 {
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
-    private static readonly HashSet<string> PersonalFolders = new(Paths)
-    {
-        "Documents", "My Documents", "Desktop", "Downloads", "Pictures", "Music", "Videos",
-        "Saves", "Save", "SaveGames", "Save Games", "Saved Games", "Saved", "Profiles", "UserData"
-    };
-    private static readonly HashSet<string> PersonalExtensions = new(Paths)
-    {
-        ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".odt", ".ods", ".odp",
-        ".rtf", ".txt", ".md", ".csv", ".sav", ".save", ".savegame", ".saves"
-    };
-    private static readonly HashSet<string> ProtectedExtensions = new(Paths)
-    {
-        ".exe", ".dll", ".sys", ".msi", ".com", ".bat", ".ps1", ".zip", ".7z", ".bak", ".backup",
-        ".db", ".sqlite", ".sqlite3", ".json", ".xml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".config",
-        ".mp4", ".mp3", ".wav", ".mkv", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg"
-    };
-    private static readonly Regex LogName = new(@"\.log(?:\.(?:[0-9][0-9._-]*)(?:\.gz)?|\.gz)?$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private sealed class Totals
     {
@@ -88,7 +69,7 @@ public static class StorageMap
             all.Add(entry);
             var name = Path.GetFileName(entry.Path);
             var kind = CandidateKind(entry.Path, name);
-            var extension = LogName.IsMatch(name) ? ".log" : Path.GetExtension(name).ToLowerInvariant();
+            var extension = StorageRoles.IsLog(name) ? ".log" : Path.GetExtension(name).ToLowerInvariant();
             if (extension.Length == 0) extension = "(none)";
             if (!types.TryGetValue(extension, out var type)) types.Add(extension, type = new());
             type.Add(entry);
@@ -130,14 +111,11 @@ public static class StorageMap
 
     internal static string? CandidateKind(string path, string name)
     {
-        var segments = path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (segments.Any(PersonalFolders.Contains) || name.Split('.').Skip(1)
-            .Any(p => PersonalExtensions.Contains("." + p) || ProtectedExtensions.Contains("." + p))) return null;
-        if (LogName.IsMatch(name)) return "Log";
+        if (StorageRoles.IsProtected(path, name)) return null;
+        if (StorageRoles.IsLog(name)) return "Log";
         if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
             name.EndsWith(".temp", StringComparison.OrdinalIgnoreCase)) return "Temporary";
-        if (segments.SkipLast(1).Any(s => Paths.Equals(s, "Cache") || Paths.Equals(s, "Caches") ||
-                                          Paths.Equals(s, "Temp") || Paths.Equals(s, "Tmp")))
+        if (StorageRoles.HasCacheOrTempFolder(path))
             return "CacheOrTemporary";
         return null;
     }

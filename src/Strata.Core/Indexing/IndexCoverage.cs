@@ -1,0 +1,168 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace CORE.Indexing;
+
+public sealed record CoverageCounts(long Files, long Directories, long KnownBytes, long UnknownSizeFiles,
+    long ExeFiles, long PeMetadataFiles, long ShortcutFiles, long ShortcutTargets);
+public sealed record CoverageRole(string Role, CoverageCounts Fresh, CoverageCounts Stale);
+public sealed record CoverageTotals(CoverageCounts Fresh, CoverageCounts Stale,
+    long EnumeratedDirectories, CoverageRole[] Roles);
+public sealed record CoverageRoot(string Root, string Scope, CoverageTotals Totals);
+public sealed record CoverageJournal(bool Configured, string[] Roots, TimeSpan? Retention, string Monitoring);
+public sealed record IndexCoverageReport(string? RequestedPath, string Scope, bool AllVolumes,
+    DateTimeOffset RefreshedUtc, CoverageTotals Totals, CoverageRoot[] Roots,
+    IndexIssue[] Issues, string[] PathGaps, CoverageJournal Journal);
+
+public static partial class PathIndex
+{
+    private sealed class CoverageCounter
+    {
+        private long files, directories, bytes, unknown, exe, pe, shortcuts, targets;
+        public void Add(IndexEntry entry)
+        {
+            checked
+            {
+                if (entry.IsDirectory) { directories++; return; }
+                files++;
+                if (entry.SizeBytes is { } size) bytes += size; else unknown++;
+                var extension = Path.GetExtension(entry.Path);
+                if (Paths.Equals(extension, ".exe"))
+                {
+                    exe++;
+                    if (entry.Metadata?.Pe != null) pe++;
+                }
+                if (Paths.Equals(extension, ".lnk"))
+                {
+                    shortcuts++;
+                    if (entry.Metadata?.ShortcutTarget != null) targets++;
+                }
+            }
+        }
+        public CoverageCounts Snapshot() => new(files, directories, bytes, unknown, exe, pe, shortcuts, targets);
+    }
+
+    private sealed class CoverageAccumulator
+    {
+        private readonly CoverageCounter fresh = new(), stale = new();
+        private readonly Dictionary<string, (CoverageCounter Fresh, CoverageCounter Stale)> roles = new(Paths);
+        public long Enumerated;
+        public void Add(IndexEntry entry, bool enumerated, string? role)
+        {
+            (entry.Stale ? stale : fresh).Add(entry);
+            if (enumerated) checked { Enumerated++; }
+            if (!entry.IsDirectory)
+            {
+                if (!roles.TryGetValue(role!, out var pair)) roles.Add(role!, pair = (new(), new()));
+                (entry.Stale ? pair.Stale : pair.Fresh).Add(entry);
+            }
+        }
+        public CoverageTotals Snapshot() => new(fresh.Snapshot(), stale.Snapshot(), Enumerated,
+            roles.OrderBy(p => p.Key, Paths).Select(p => new CoverageRole(p.Key, p.Value.Fresh.Snapshot(),
+                p.Value.Stale.Snapshot())).ToArray());
+    }
+
+    /// <summary>Report saved observations only. Paths in the index are never opened.</summary>
+    public static IndexCoverageReport Coverage(PathIndexDocument index, string? scope = null)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        Validate(index);
+        return MeasureCoverage(index, index.Entries, scope);
+    }
+
+    /// <summary>Stream a read-only database snapshot. Legacy JSON is decoded in memory.</summary>
+    public static IndexCoverageReport Coverage(string indexPath, string? scope = null)
+    {
+        if (scope != null && !Canonical(scope))
+            throw new ArgumentException("Select an absolute canonical scope.", nameof(scope));
+        indexPath = Full(indexPath);
+        if (!IsDatabase(indexPath))
+        {
+            var legacy = Decode(File.ReadAllBytes(indexPath));
+            return MeasureCoverage(legacy, legacy.Entries, scope);
+        }
+        try
+        {
+            using var connection = OpenIndexDatabase(indexPath, false);
+            using var transaction = connection.BeginTransaction(deferred: true);
+            CheckDatabaseSchema(connection, transaction);
+            var header = ReadHeader(connection, transaction).Document;
+            if (scope != null && !header.Roots.Any(r => Within(scope, r) || Within(r, scope)))
+            {
+                var outside = MeasureCoverage(header, [], scope);
+                transaction.Commit();
+                return outside;
+            }
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            if (scope == null) command.CommandText = $"SELECT {EntryColumns} FROM Entries ORDER BY Path";
+            else
+            {
+                var prefix = Path.EndsInDirectorySeparator(scope) ? scope : scope + Path.DirectorySeparatorChar;
+                var upper = prefix[..^1] + (char)(Path.DirectorySeparatorChar + 1);
+                command.CommandText = $"SELECT {EntryColumns} FROM Entries WHERE Path=$scope OR (Path >= $lower AND Path < $upper) ORDER BY Path";
+                command.Parameters.AddWithValue("$scope", scope);
+                command.Parameters.AddWithValue("$lower", prefix);
+                command.Parameters.AddWithValue("$upper", upper);
+            }
+            using var reader = command.ExecuteReader();
+            IEnumerable<IndexEntry> ReadEntries()
+            {
+                while (reader.Read()) yield return ReadEntry(reader);
+            }
+            var report = MeasureCoverage(header, ReadEntries(), scope);
+            reader.Close();
+            transaction.Commit();
+            return report;
+        }
+        catch (Exception ex) when (ex is SqliteException or JsonException or FormatException or InvalidCastException)
+        {
+            throw new InvalidDataException("Cannot inspect index coverage.", ex);
+        }
+    }
+
+    private static IndexCoverageReport MeasureCoverage(PathIndexDocument header, IEnumerable<IndexEntry> entries,
+        string? scope)
+    {
+        if (scope != null && !Canonical(scope))
+            throw new ArgumentException("Select an absolute canonical scope.", nameof(scope));
+        var selected = header.Roots.OrderByDescending(r => r.Length).ThenBy(r => r, Paths).ToArray();
+        var intersecting = selected.Where(r => scope == null || Within(scope, r) || Within(r, scope)).ToArray();
+        var accumulators = intersecting.ToDictionary(r => r, _ => new CoverageAccumulator(), Paths);
+        var total = new CoverageAccumulator();
+        var issues = header.Issues.Where(i => scope == null || Within(i.Path, scope) || Within(scope, i.Path))
+            .OrderBy(i => i.Path, Paths).ThenBy(i => i.Reason, StringComparer.Ordinal).ToArray();
+        var failed = header.Issues.Select(i => i.Path).ToHashSet(Paths);
+        var gaps = issues.Select(i => i.Path).ToHashSet(Paths);
+        var seenRoots = new HashSet<string>(Paths);
+        var scopeSeen = false;
+        foreach (var entry in entries)
+        {
+            if (!Canonical(entry.Path) || entry.LastSeenUtc == default || entry.SizeBytes is < 0 ||
+                entry.IsDirectory && (entry.SizeBytes != null || entry.Metadata != null) ||
+                !IndexMetadata.Valid(entry.Path, entry.Metadata))
+                throw new InvalidDataException("Invalid index entry.");
+            var owner = selected.FirstOrDefault(r => Within(entry.Path, r))
+                ?? throw new InvalidDataException("Index entry outside selected roots.");
+            if (scope != null && !Within(entry.Path, scope)) continue;
+            if (scope != null && Paths.Equals(entry.Path, scope)) scopeSeen = true;
+            if (Paths.Equals(entry.Path, owner)) seenRoots.Add(owner);
+            // A directory observed in its parent is not necessarily readable itself.
+            var enumerated = entry.IsDirectory && !entry.Stale && !failed.Contains(entry.Path);
+            var role = entry.IsDirectory ? null : StorageRoles.Classify(entry.Path);
+            total.Add(entry, enumerated, role);
+            accumulators[owner].Add(entry, enumerated, role);
+        }
+        foreach (var root in intersecting)
+            if ((scope == null || Within(root, scope)) && !seenRoots.Contains(root)) gaps.Add(root);
+        var coverage = scope == null ? "SelectedRoots" :
+            selected.Any(r => Within(scope, r)) ? "WithinSelectedRoot" :
+            intersecting.Length > 0 ? "Partial" : "OutsideSelectedRoots";
+        if (scope != null && !scopeSeen) gaps.Add(scope);
+        var roots = intersecting.OrderBy(r => r, Paths).Select(r => new CoverageRoot(r,
+            scope != null && Within(scope, r) ? scope : r, accumulators[r].Snapshot())).ToArray();
+        var journal = header.Journal;
+        return new(scope, coverage, header.AllVolumes, header.RefreshedUtc, total.Snapshot(), roots, issues,
+            gaps.Order(Paths).ToArray(), new(journal != null, journal?.Roots ?? [], journal?.Retention, "NotAssessed"));
+    }
+}

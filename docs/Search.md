@@ -41,6 +41,35 @@ unavailable, with their prior entries marked stale. Use this option only in an
 authorized isolated environment with disposable volumes. An explicit-root build
 replaces the selected root set.
 
+## Coverage and roles
+
+```powershell
+dotnet run --project src/Strata.Cli -- index coverage "index.sqlite"
+dotnet run --project src/Strata.Cli -- index coverage "index.sqlite" --path "D:\ExampleApps\InkPad"
+dotnet run --project src/Strata.Cli -- index role "D:\ExampleApps\InkPad\Cache\session.tmp"
+```
+
+Coverage reads saved observations without opening indexed paths. It reports fresh
+and stale counts, known logical bytes, unknown sizes, enumerated directories,
+EXE and shortcut metadata counts, role totals, root scopes and issues. A path
+can be within a selected root, partly intersect selected roots, or be outside
+them. A selected root does not imply every descendant was read. Check path gaps
+and issues before interpreting a zero count. Volume selection describes the
+enumerated volumes at refresh time, not guaranteed access to all disk contents.
+
+`index role` explains a path-based hint without reading the file or requiring
+an index. For example, `Saves\slot.sav` suggests `Save`, while `Cache\notes.json`
+remains `Unknown` without settings context. `Settings\options.json` suggests
+`Settings`. Roles include `Personal`, `Content`, `Executable`, `Resources`, `Log`,
+`Temporary` and `Cache` where evidence supports them. A role does not identify
+an owner or establish that a file is safe to remove. Unknown is a valid result.
+
+Coverage reports journal configuration and retention. Its monitoring field is
+`NotAssessed`. A configured journal records explicitly imported changes only,
+within its selected roots and retention window. It does not start a watcher or
+recover missed events. See [the journal](IndexJournal.md) and
+[explicit changes](IndexChanges.md) for boundaries and commands.
+
 ## Executable and shortcut evidence
 
 Use `--metadata` only with selected program roots. Include an authorized
@@ -81,8 +110,11 @@ candidates under the same rules as `browse --explain --pe`. Matching product
 and original filename fields can add four points without resolving baseline
 ties or crossing a higher score boundary. A distinctive trailing product stem
 can qualify a direct unresolved candidate at score 10. Technical and
-maintenance candidates remain excluded. Shortcut references and conflicts
-are evidence only and never change scores, catalog choices or ownership.
+maintenance candidates remain excluded. A current, unambiguous shortcut directly
+referencing an eligible interactive candidate can add two points. The combined
+bonus cannot resolve a baseline tie or cross an existing higher score boundary.
+Conflicting or stale links do not boost scores. Neither source establishes
+installation identity, changes catalog choices or establishes ownership.
 All three views work offline.
 
 Repeat `--metadata` on each enriched refresh. Plain builds omit optional

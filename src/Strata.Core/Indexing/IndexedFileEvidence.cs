@@ -41,6 +41,19 @@ internal sealed class IndexedFileEvidenceLookup
         entry.Metadata?.Pe is { IsValid: true } pe && IndexMetadata.Valid(entry.Path, entry.Metadata)
             ? pe : null;
 
+    // A conflicting, stale, unavailable or malformed link cannot corroborate a path.
+    // Link names and locations do not establish product identity.
+    internal bool HasShortcuts => links.Count != 0;
+
+    internal string[] CurrentShortcuts(string path)
+    {
+        if (!executables.TryGetValue(path, out var executable) || !Current(executable)) return [];
+        return links[path].Where(link => !link.IsDirectory && Current(link) &&
+                link.Metadata is { Conflict: null, Issue: null, Pe: null } metadata &&
+                IndexMetadata.Valid(link.Path, metadata))
+            .Select(link => link.Path).OrderBy(p => p, Paths).ThenBy(p => p, StringComparer.Ordinal).ToArray();
+    }
+
     internal IEnumerable<string> ForExecutable(string path, string folderName)
     {
         if (!executables.TryGetValue(path, out var entry)) yield break;

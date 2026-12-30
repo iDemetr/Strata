@@ -12,6 +12,8 @@ internal static class IndexCommands
       index enrich <database> <absolute-exe-or-lnk> [...]
       index search <index> <query> [--name|--path] [--installation <folder>]
       index status <index>
+      index coverage <index> [--path <absolute>]
+      index role <absolute-file-path>
       index evidence <index> <query>
       index recommend <index> <indexed-folder>
       index map <index> [--installation <folder>]
@@ -26,6 +28,15 @@ internal static class IndexCommands
         if (ReviewCommands.Run(args)) return true;
         switch (args)
         {
+            case ["index", "coverage", _] or ["index", "coverage", _, "--path", _]:
+                Console.WriteLine(JsonSerializer.Serialize(PathIndex.Coverage(args[2], args.Length == 5 ? args[4] : null),
+                    new JsonSerializerOptions { WriteIndented = true }));
+                break;
+            case ["index", "role", var file]:
+                if (!Path.IsPathFullyQualified(file)) throw new ArgumentException("Select an absolute file path.");
+                Console.WriteLine(JsonSerializer.Serialize(StorageRoles.Explain(file),
+                    new JsonSerializerOptions { WriteIndented = true }));
+                break;
             case ["index", "enrich", var file, .. var inputs]:
                 PrintStatus(PathIndex.EnrichFiles(file, inputs));
                 break;

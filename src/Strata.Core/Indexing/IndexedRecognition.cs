@@ -128,7 +128,8 @@ public static class IndexedRecognition
                 Reasons = [.. a.Reasons, .. lookup.ForExecutable(a.Path, observation.Name)]
             }).ToArray()
         };
-        return PeLaunchRanking.Apply(observation, explained, metadata);
+        var peRanked = PeLaunchRanking.Apply(observation, explained, metadata);
+        return ShortcutRanking.Apply(observation, ranking, peRanked, lookup);
     }
 
     public static IndexedRecognitionEvidence[] Build(PathIndexDocument index)

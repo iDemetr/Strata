@@ -20,8 +20,7 @@ internal static class PeLaunchRanking
         if (product.Length == 0 || entry.Disposition != DiscoveryDisposition.Product)
             return baseline;
 
-        var scores = baseline.Alternatives.Where(a => a.Score > 0)
-            .GroupBy(a => a.Score).ToDictionary(g => g.Key, g => g.Count());
+        var corroboration = new RankingCorroboration(baseline.Alternatives);
         var fields = metadata.GroupBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.First().Value, StringComparer.OrdinalIgnoreCase);
         var ranked = LaunchRanking.Order(baseline.Alternatives.Select(option =>
@@ -36,15 +35,12 @@ internal static class PeLaunchRanking
             var stem = DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(option.Path));
             if (!SameArchitectureFamily(stem, original)) return option;
 
-            var eligible = option.Context is "Application" or "UI" or "Launcher";
+            var eligible = RankingCorroboration.IsInteractive(entry, option);
             if (eligible && option.Score > 0)
             {
-                if (DiscoverySignals.IsTechnicalContext(Path.GetDirectoryName(option.Path) ?? entry.Path))
-                    return option;
                 // A tie is a statement about the baseline evidence. Missing PE fields
                 // cannot resolve it. Preserve all existing higher score boundaries too.
-                if (scores.GetValueOrDefault(option.Score) > 1 ||
-                    Enumerable.Range(1, 4).Any(delta => scores.ContainsKey(option.Score + delta)))
+                if (!corroboration.CanBoost(option, 4))
                     return option;
                 return option with { Score = option.Score + 4,
                     Reasons = [.. option.Reasons, "PE product and original filename corroborate this candidate (+4); identity remains unverified."] };
