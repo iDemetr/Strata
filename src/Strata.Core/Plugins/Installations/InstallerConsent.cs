@@ -1,3 +1,5 @@
+using System.Runtime.ExceptionServices;
+
 namespace CORE.Plugins.Installations;
 
 // A PID alone can be reused. The start time is part of every consent request.
@@ -48,14 +50,23 @@ public sealed class InstallerConsent : IDisposable
     public IReadOnlyList<InstallerPrompt> Poll()
     {
         if (disposed) return Array.Empty<InstallerPrompt>();
+        try { return PollCore(); }
+        catch
+        {
+            // A failed poll ends this session. Preserve the original failure.
+            try { Dispose(); } catch { }
+            throw;
+        }
+    }
+
+    private IReadOnlyList<InstallerPrompt> PollCore()
+    {
         foreach (var key in active.Keys.ToArray())
         {
             // A terminal evidence gap cannot recover, even while the root runs.
             if (active[key] is IInstallerTrackingLifetime { HasFailed: true })
             {
-                active[key].Dispose();
-                active.Remove(key);
-                exited.Remove(key);
+                Retire(key, complete: false);
                 continue;
             }
             var launch = new InstallerLaunch(key.Item1, key.Item2, "");
@@ -66,11 +77,10 @@ public sealed class InstallerConsent : IDisposable
                 if (!exited.TryGetValue(key, out var exitTime)) exited[key] = exitTime = now;
                 if (now - exitTime < TimeSpan.FromSeconds(2) ||
                     (now - exitTime < TimeSpan.FromMinutes(30) && !lifetime.CanStop(now))) continue;
-                if (lifetime.CanStop(now)) lifetime.Complete();
+                Retire(key, complete: lifetime.CanStop(now));
+                continue;
             }
-            active[key].Dispose();
-            active.Remove(key);
-            exited.Remove(key);
+            Retire(key, complete: false);
         }
         foreach (var id in pending.Keys.ToArray())
             if (!source.IsRunning(pending[id])) pending.Remove(id);
@@ -87,6 +97,23 @@ public sealed class InstallerConsent : IDisposable
         return prompts;
     }
 
+    private void Retire((int, DateTimeOffset) key, bool complete)
+    {
+        var tracking = active[key];
+        active.Remove(key);
+        exited.Remove(key);
+        if (complete && tracking is IInstallerTrackingLifetime lifetime)
+        {
+            try { lifetime.Complete(); }
+            catch
+            {
+                try { tracking.Dispose(); } catch { }
+                throw;
+            }
+        }
+        tracking.Dispose();
+    }
+
     public bool Respond(Guid promptId, bool consent, DateTimeOffset now)
     {
         if (disposed || !pending.Remove(promptId, out var launch)) return false;
@@ -101,8 +128,15 @@ public sealed class InstallerConsent : IDisposable
         if (disposed) return;
         disposed = true;
         pending.Clear();
-        foreach (var tracking in active.Values) tracking.Dispose();
+        var remaining = active.Values.ToArray();
         active.Clear();
         exited.Clear();
+        ExceptionDispatchInfo? failure = null;
+        foreach (var tracking in remaining)
+        {
+            try { tracking.Dispose(); }
+            catch (Exception ex) { failure ??= ExceptionDispatchInfo.Capture(ex); }
+        }
+        failure?.Throw();
     }
 }

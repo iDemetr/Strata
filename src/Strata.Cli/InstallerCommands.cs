@@ -55,11 +55,11 @@ internal static class InstallerCommands
 
         private static async Task RunAsync(IInstallerTrackingBackend backend, DateTimeOffset start, CancellationToken token)
         {
-            var source = new WindowsInstallerLaunchSource();
-            using var consent = new InstallerConsent(source, backend, start);
-            var line = new System.Text.StringBuilder();
             try
             {
+                var source = new WindowsInstallerLaunchSource();
+                using var consent = new InstallerConsent(source, backend, start);
+                var line = new System.Text.StringBuilder();
                 while (!token.IsCancellationRequested)
                 {
                     foreach (var prompt in consent.Poll())
@@ -67,9 +67,10 @@ internal static class InstallerCommands
                         Console.Error.WriteLine($"Installer candidate {prompt.Launch.Name}, PID {prompt.Launch.ProcessId}, started {prompt.Launch.StartedUtc:O}. " +
                             $"Type yes {prompt.Id} to enable extended tracking for this launch only, or no {prompt.Id} to decline.");
                     }
-                    while (Console.KeyAvailable)
+                    while (!token.IsCancellationRequested && Console.KeyAvailable)
                     {
                         var key = Console.ReadKey(intercept: true);
+                        if (token.IsCancellationRequested) break;
                         if (key.Key == ConsoleKey.Enter)
                         {
                             Console.Error.WriteLine();
@@ -77,7 +78,7 @@ internal static class InstallerCommands
                             line.Clear();
                             if (TryParseResponse(response, out var id, out var accepted))
                             {
-                                if (consent.Respond(id, accepted, DateTimeOffset.UtcNow))
+                                if (!token.IsCancellationRequested && consent.Respond(id, accepted, DateTimeOffset.UtcNow))
                                     Console.Error.WriteLine("Consent recorded for this launch.");
                             }
                         }
@@ -104,9 +105,12 @@ internal static class InstallerCommands
 
         public void Dispose()
         {
-            stop.Cancel();
-            worker?.GetAwaiter().GetResult();
-            stop.Dispose();
+            try
+            {
+                stop.Cancel();
+                worker?.GetAwaiter().GetResult();
+            }
+            finally { stop.Dispose(); }
         }
     }
 }
