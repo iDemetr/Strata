@@ -30,6 +30,20 @@ public static class IndexedRecognition
         var directories = index.Entries.Where(e => e.IsDirectory).ToDictionary(e => e.Path, Paths);
         var files = index.Entries.Where(e => !e.IsDirectory && Path.GetDirectoryName(e.Path) != null)
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
+        var filesByPath = index.Entries.Where(e => !e.IsDirectory &&
+                (e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                 e.Path.EndsWith(".exe.config", StringComparison.OrdinalIgnoreCase) ||
+                 e.Path.EndsWith(".exe.manifest", StringComparison.OrdinalIgnoreCase)))
+            .ToDictionary(e => e.Path, Paths);
+        // A matching filename in version-shaped sibling directories is release evidence only.
+        var versions = index.Entries.Where(e => !e.IsDirectory && !e.Stale &&
+                Path.GetExtension(e.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            .Select(e => (Entry: e, Directory: Path.GetDirectoryName(e.Path)))
+            .Where(x => x.Directory != null && DiscoverySignals.IsVersion(Path.GetFileName(x.Directory)) &&
+                Path.GetDirectoryName(x.Directory) != null)
+            .GroupBy(x => (Parent: Path.GetDirectoryName(x.Directory!)!.ToUpperInvariant(),
+                Name: Path.GetFileName(x.Entry.Path).ToUpperInvariant()))
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Entry).OrderBy(e => e.Path, Paths).ToArray());
         var issuePaths = index.Issues.Select(i => i.Path).ToHashSet(Paths);
         var issueAncestors = index.Issues.SelectMany(i => Ancestors(i.Path)).ToHashSet(Paths);
         var launchFolders = files.Where(g => g.Any(f => DiscoverySignals.IsApplicationExecutable(f.Path)))
@@ -58,8 +72,41 @@ public static class IndexedRecognition
                 boundedAncestry.Skip(1).Any(p => files[p].Any(f => f.Stale && DiscoverySignals.IsApplicationExecutable(f.Path)));
             var incomplete = !directories.ContainsKey(path) || issueAncestors.Contains(path) || boundedAncestry.Any(issuePaths.Contains);
             var hypotheses = recognized.ProductHypotheses.ToDictionary(h => h.EntryPoint, Paths);
+            var reasons = new List<string>();
             var executables = recognized.ExecutableHypotheses.Select(e =>
-                new IndexedExecutableEvidence(e.Path, e.Role, hypotheses[e.Path].Evidence)).ToArray();
+            {
+                var evidence = hypotheses[e.Path].Evidence.ToList();
+                var role = e.Role;
+                if (filesByPath.TryGetValue(e.Path + ".manifest", out var manifest) && !manifest.Stale &&
+                    filesByPath.TryGetValue(e.Path + ".config", out var config) && !config.Stale)
+                    reasons.Add("ExecutableSidecarPair");
+                foreach (var (suffix, label, reason) in new[]
+                {
+                    (".manifest", "Adjacent executable manifest: ", "ExecutableManifestSidecar"),
+                    (".config", "Adjacent executable configuration: ", "ExecutableConfigSidecar")
+                })
+                {
+                    if (!filesByPath.TryGetValue(e.Path + suffix, out var sidecar)) continue;
+                    evidence.Add(label + sidecar.Path + (sidecar.Stale ? " (stale)" : ""));
+                    if (!sidecar.Stale) reasons.Add(reason);
+                }
+                var parent = Path.GetDirectoryName(path);
+                if (filesByPath.TryGetValue(e.Path, out var executable) && !executable.Stale && parent != null &&
+                    DiscoverySignals.IsVersion(Path.GetFileName(path)) &&
+                    versions.TryGetValue((parent.ToUpperInvariant(), Path.GetFileName(e.Path).ToUpperInvariant()), out var siblings))
+                {
+                    var sibling = siblings.FirstOrDefault(s => !Paths.Equals(Path.GetDirectoryName(s.Path), path) &&
+                        Paths.Equals(Ancestors(s.Path).FirstOrDefault(roots.Contains), root));
+                    if (sibling != null)
+                    {
+                        evidence.Add("Matching version-shaped sibling executable: " + sibling.Path);
+                        reasons.Add("VersionSiblingExecutable");
+                        if (role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct)
+                            role = ExecutableRole.ReleaseCandidate;
+                    }
+                }
+                return new IndexedExecutableEvidence(e.Path, role, evidence.ToArray());
+            }).ToArray();
             var marker = candidate.Files.Any(f => f.LaunchLocation &&
                 (DiscoverySignals.IsUninstaller(f.Path) || DiscoverySignals.IsGameMarker(f.Path)));
             var localFiles = candidate.Files.DistinctBy(f => f.Path, Paths).ToDictionary(f => f.Path, Paths);
@@ -72,16 +119,22 @@ public static class IndexedRecognition
                     ? IndexedRecognitionKind.ProductCandidate :
                 possible ? IndexedRecognitionKind.PossibleProduct :
                 executables.Length > 0 ? IndexedRecognitionKind.Component : IndexedRecognitionKind.Unresolved;
-            var reasons = new List<string>();
             if (marker) reasons.Add("IndependentProductMarker");
             if (managed) reasons.Add("ManagedEntryPointSidecars");
             if (executables.Any(e => e.Role == ExecutableRole.MainCandidate)) reasons.Add("FolderNameMatch");
             if (parentLaunch) reasons.Add("AncestorExecutable");
             if (support) reasons.Add("SupportLocation");
+            if (executables.Any(e => e.Role == ExecutableRole.Maintenance) &&
+                executables.All(e => e.Role is ExecutableRole.Maintenance or ExecutableRole.PossibleComponent))
+                reasons.Add("MaintenanceOnly");
             if (stale) reasons.Add("StaleEvidence");
             if (incomplete) reasons.Add("CoverageIssue");
+            var main = !stale && !incomplete && !recognized.Ambiguous && (managed || marker) &&
+                recognized.MainExecutable != null && !DiscoverySignals.IsAuxiliary(recognized.MainExecutable) &&
+                executables.Count(e => e.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct) == 1
+                ? recognized.MainExecutable : null;
             results.Add(new(path, kind, recognized.Status.ToString(), recognized.Uncertainty.ToString(),
-                recognized.Disposition.ToString(), recognized.MainExecutable, executables, reasons.ToArray(), stale, incomplete));
+                recognized.Disposition.ToString(), main, executables, reasons.Distinct().ToArray(), stale, incomplete));
         }
         return results.OrderBy(r => r.Path, Paths).ToArray();
     }

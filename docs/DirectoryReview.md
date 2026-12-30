@@ -44,6 +44,10 @@ after updating either input. A review does not refresh the index or history.
 | `IndexedComponent` | The indexed executable evidence suggests a component or maintenance role. |
 | `IndexedRecognitionUnresolved` | The indexed evidence cannot resolve a product role. |
 | `IndexedRecognitionIncomplete`, `IndexedRecognitionStale` | Coverage or freshness limits interpretation of the indexed evidence. |
+| `ExecutableManifestSidecar`, `ExecutableConfigSidecar` | An indexed `.exe.manifest` or `.exe.config` sits beside the executable with the exact same path prefix. |
+| `ExecutableSidecarPair` | Both executable-specific sidecars were observed. Helpers can have the same pair. |
+| `VersionSiblingExecutable` | Another version-shaped directory under the same parent and selected root contains the same executable filename. This suggests a release relationship for review. |
+| `MaintenanceOnly` | The executable roles are maintenance or possible components, with at least one maintenance role. |
 | `NestedExecutable` | An executable occurs below a recorded installation directory. It may be a component or another product. |
 | `AmbiguousExecutable` | Multiple executable filenames occur in the directory. |
 | `Stale`, `StaleEvidence` | The directory or executable evidence was retained from an earlier observation. |
@@ -69,7 +73,10 @@ Use `--reason IndexedProductCandidate`, `--reason IndexedPossibleProduct` or
 `IndexedRecognitionUnresolved` identifies cases without a resolved role.
 Review the listed executable roles and reasons alongside coverage and freshness.
 An independent game or uninstall marker can support a product candidate when
-the other evidence is coherent. A filename match alone can still be a possible
+the other evidence is coherent. A matching managed assembly and runtime
+configuration can also corroborate an entry point. Executable-specific
+sidecars and version-shaped siblings remain weak evidence. They never establish
+ownership or independently select a main executable. A filename match alone can still be a possible
 product, including at a depth where collection discovery stops. Indexed
 recognition examines directories within the saved index coverage, so omitted,
 inaccessible or stale subtrees remain uncertain. Discovery also limits descent
