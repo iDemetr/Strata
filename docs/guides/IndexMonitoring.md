@@ -66,6 +66,7 @@ remain evidence for review and do not overwrite user choices.
 ```powershell
 dotnet run --project src/Strata.Cli -- index watch "index.sqlite"
 dotnet run --project src/Strata.Cli -- index watch "index.sqlite" --installers
+dotnet run --project src/Strata.Cli -- index watch "index.sqlite" --metadata
 ```
 
 Watch explicitly starts monitoring the saved roots. Stop with Ctrl+C.
@@ -74,6 +75,13 @@ unavailable sources and periodic reconciliation can cause fresh listings.
 Intervals without events remain gaps even after a successful listing. Offline
 observations remain stale. All-volume indexes also check volume topology;
 mount reuse must not transfer old evidence to a different volume.
+
+With `--metadata`, monitoring refreshes eligible EXE and LNK files within the saved
+roots at startup, after event loss and on reconnect. Verified live changes refresh
+the individual file. Temporary read failures are retried at the next reconciliation.
+Stale or inaccessible entries remain uncertain.
+This option is independent of `--installers` consent and does not request manifest,
+registry or package inventory refresh.
 
 The optional installer mode asks separately for each newly detected candidate.
 Enter `yes <prompt-id>` or `no <prompt-id>` at the interactive console.

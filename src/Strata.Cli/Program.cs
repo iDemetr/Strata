@@ -12,7 +12,7 @@ const string usage = """
       snapshot <collection> <history> [--root <collection> ...] [--catalog <json>]
       trace <папка данных> <файл истории.json>
       legacy-scan <новый файл отчёта>  (архивный обход системы)
-      index watch <index> [--installers]
+      index watch <index> [--metadata] [--installers]
     """;
 try
 {

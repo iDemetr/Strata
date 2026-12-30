@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Strata.Cli/InstallerCommands.cs" Link="Cli/InstallerCommands.cs" />
+    <Compile Include="../../src/Strata.Cli/MonitorCommands.cs" Link="Cli/MonitorCommands.cs" />
     <Compile Include="../../src/Strata.Cli/InventoryCommands.cs" Link="Cli/InventoryCommands.cs" />
     <Compile Include="../../src/Strata.Cli/CatalogCommands.cs" Link="Cli/CatalogCommands.cs" />
     <Compile Include="../../src/Strata.Cli/BrowseCommands.cs" Link="Cli/BrowseCommands.cs" />
