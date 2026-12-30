@@ -135,10 +135,23 @@ public static class IndexedRecognition
     public static IndexedRecognitionEvidence[] Build(PathIndexDocument index)
     {
         ArgumentNullException.ThrowIfNull(index);
+        return Build(index, new IndexedFileEvidenceLookup(index));
+    }
+
+    internal static IndexedRecognitionEvidence[] Build(PathIndexDocument index, IndexedFileEvidenceLookup metadata)
+    {
+        ArgumentNullException.ThrowIfNull(index);
         var roots = index.Roots.ToHashSet(Paths);
-        var metadata = new IndexedFileEvidenceLookup(index);
         var directories = index.Entries.Where(e => e.IsDirectory).ToDictionary(e => e.Path, Paths);
-        var files = index.Entries.Where(e => !e.IsDirectory && Path.GetDirectoryName(e.Path) != null)
+        // Only folders with a recognition signal are inspected. Keep every direct
+        // file in those folders: sidecars, package names and stale files matter.
+        var signalFolders = index.Entries.Where(e => !e.IsDirectory &&
+                (e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                 DiscoverySignals.IsGameMarker(e.Path) || DiscoverySignals.IsPlatformApi(e.Path) ||
+                 Path.GetFileName(e.Path).Equals("AppxManifest.xml", StringComparison.OrdinalIgnoreCase)))
+            .Select(e => Path.GetDirectoryName(e.Path)).OfType<string>().ToHashSet(Paths);
+        var files = index.Entries.Where(e => !e.IsDirectory &&
+                Path.GetDirectoryName(e.Path) is string directory && signalFolders.Contains(directory))
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
         var architectureFiles = index.Entries.Where(e => !e.IsDirectory && !e.Stale &&
                 Path.GetExtension(e.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&

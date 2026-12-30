@@ -42,10 +42,21 @@ public static class IndexedCards
         settings ??= PluginSettings.Current;
         var epoch = index.RefreshedUtc;
         var entries = index.Entries.ToDictionary(e => e.Path, Paths);
-        var files = index.Entries.Where(e => !e.IsDirectory && Path.GetDirectoryName(e.Path) != null)
+        var lookup = new IndexedFileEvidenceLookup(index);
+        var recognition = IndexedRecognition.Build(index, lookup);
+        var applicationFolders = settings.ApplicationRules.Select(r => r.Folder).ToHashSet(Paths);
+        var inspectedFolders = recognition.Select(r => r.Path).ToHashSet(Paths);
+        foreach (var directory in index.Entries.Where(e => e.IsDirectory &&
+                     applicationFolders.Contains(Path.GetFileName(e.Path))))
+            inspectedFolders.Add(directory.Path);
+        // Folder inspection needs all direct filenames, but unrelated file trees
+        // do not need a second per-file index.
+        var files = index.Entries.Where(e => !e.IsDirectory &&
+                Path.GetDirectoryName(e.Path) is string directory && inspectedFolders.Contains(directory))
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
-        var recognition = IndexedRecognition.Build(index);
-        var external = UnconventionalEvidence.Evaluate(index, sources ?? [], includeRegistry: includeRegistry);
+        var external = sources is { Count: > 0 }
+            ? UnconventionalEvidence.Evaluate(index, sources, includeRegistry, entries, false)
+            : new UnconventionalReport(index.Roots, index.Issues, [], [], []);
         // A current source can identify a directory even when no executable is indexed.
         // Keep that claim separate from launch evidence.
         var sourceRecords = (sources ?? []).Where(s => s != null)
@@ -65,7 +76,6 @@ public static class IndexedCards
             path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
                 StringComparison.OrdinalIgnoreCase);
         var claims = external.Candidates.ToLookup(c => c.Directory, Paths);
-        var lookup = new IndexedFileEvidenceLookup(index);
         var cards = new List<IndexedLibraryCard>();
         var rejected = external.Rejected.ToList();
         var blocked = index.Issues.Select(i => i.Path)
@@ -175,7 +185,6 @@ public static class IndexedCards
         }
 
         // Configured application rules are hints even when a folder has no executable.
-        var applicationFolders = settings.ApplicationRules.Select(r => r.Folder).ToHashSet(Paths);
         foreach (var directory in index.Entries.Where(e => e.IsDirectory &&
                      applicationFolders.Contains(Path.GetFileName(e.Path))))
         {

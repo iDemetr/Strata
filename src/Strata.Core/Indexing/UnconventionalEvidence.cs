@@ -37,11 +37,16 @@ public static class UnconventionalEvidence
 
     public static UnconventionalReport Evaluate(PathIndexDocument index,
         IReadOnlyList<UnconventionalSource> sources, bool includeRegistry = false)
+        => Evaluate(index, sources, includeRegistry, null, true);
+
+    internal static UnconventionalReport Evaluate(PathIndexDocument index,
+        IReadOnlyList<UnconventionalSource> sources, bool includeRegistry,
+        Dictionary<string, IndexEntry>? indexedEntries, bool includeExecutableObservations)
     {
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(sources);
         if (sources.Count > MaxSources) throw new ArgumentException("Too many sources.");
-        var entries = index.Entries.ToDictionary(e => e.Path, Paths);
+        var entries = indexedEntries ?? index.Entries.ToDictionary(e => e.Path, Paths);
         var issues = index.Issues.Select(i => i.Path).ToHashSet(Paths);
         bool Within(string p, string root) => Paths.Equals(p, root) ||
             p.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
@@ -122,7 +127,7 @@ public static class UnconventionalEvidence
                 .Select(other => other.ProductId + " @ " + other.Directory + " (" + other.Name + ")")
                 .Distinct(Paths).Take(9).Order(Paths))
         }).OrderBy(c => c.Directory, Paths).ThenBy(c => c.SourcePath, Paths).ToArray();
-        var executableObservations = executableFiles.Where(e => index.Roots.Any(root => Within(e.Path, root)))
+        var executableObservations = !includeExecutableObservations ? [] : executableFiles.Where(e => index.Roots.Any(root => Within(e.Path, root)))
             .Select(e => new IndexedExecutableObservation(e.Path, e.Stale ? UnconventionalState.Stale :
                 Blocked(e.Path) ? UnconventionalState.Incomplete : UnconventionalState.Observed))
             .OrderBy(e => e.Path, Paths).ToArray();
