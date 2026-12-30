@@ -12,6 +12,7 @@ namespace Strata.Core.Tests;
 public sealed class IsolatedHistoryTests
 {
     [Fact]
+    [Trait("Requirement", "COV-6")]
     public void OfflineSecondRootDoesNotReplaceTheSnapshotAndCanReconnect()
     {
         using var fixture = new ConfinedFixture();
@@ -79,6 +80,7 @@ public sealed class IsolatedHistoryTests
     }
 
     [Fact]
+    [Trait("Requirement", "COV-6")]
     public void FailedAndInterruptedObservationsLeaveTheLastSnapshotIntact()
     {
         using var fixture = new ConfinedFixture();

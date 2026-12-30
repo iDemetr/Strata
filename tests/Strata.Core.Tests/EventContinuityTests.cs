@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Strata.Core.Tests;
 
+[Trait("Requirement", "COV-6")]
 public sealed class EventContinuityTests
 {
     private static readonly DateTimeOffset Start = DateTimeOffset.UnixEpoch.AddDays(10);
@@ -47,15 +48,15 @@ public sealed class EventContinuityTests
     {
         var root = Path.GetFullPath("fictional-continuity");
         var index = Example(root);
+        var expected = index.Entries.Select(e => e with { Stale = true }).ToArray();
         var report = PathIndex.ReplayContinuity(index, root,
             [new(root, "fictional-volume", At(2), ContinuityKind.Unavailable)], At(5));
-        Assert.All(report.Projection.Entries, e => Assert.True(e.Stale));
-        Assert.All(report.Projection.Entries, e => Assert.Equal(Start, e.LastSeenUtc));
+        Assert.Equal(expected, report.Projection.Entries);
         Assert.Equal("SourceUnavailable", report.Gaps.Last().Reason);
         Assert.Equal(At(5), report.Gaps.Last().UntilUtc);
         var silent = PathIndex.ReplayContinuity(index, root, [], At(3));
         Assert.Equal("ContinuityUnassessed", Assert.Single(silent.Gaps).Reason);
-        Assert.All(silent.Projection.Entries, e => Assert.True(e.Stale));
+        Assert.Equal(expected, silent.Projection.Entries);
     }
 
     [Fact]
