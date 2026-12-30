@@ -1,4 +1,14 @@
+---
+name: recognitionreport
+description: Recognition report.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Recognition report
+
+See the [recognition report guide](../../docs/guides/RecognitionReports.md) and the [safety invariant](../../AGENTS.md#mandatory-safety-invariant).
 
 Run this tool explicitly from the repository root with .NET 10 on Windows.
 

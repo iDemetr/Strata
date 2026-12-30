@@ -23,6 +23,7 @@ During traversal it skips reports, `docs/archive`, and reparse entries.
 It checks local inline links, personal profile paths, skill headers, line limits and duplicate
 D/P headings across checked files.
 The limits are 120 lines for AGENTS.md, 150 for skills, and 200 for skill references.
-Use `## D<number>` in DECISIONS.md and `## P<number>` in PITFALLS.md.
+Use `## D<number>` in each `docs/decisions/D<number>.md` and
+`## P<number>` in `.agents/memory/PITFALLS.md`.
 Keep IDs stable and link a superseded decision to its successor.
 Check anchors, reference-style links and editorial accuracy manually.

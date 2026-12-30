@@ -1,3 +1,11 @@
+---
+name: folderlinks
+description: Folder links.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Folder links
 
 Use `links inspect` to examine a selected folder and `links data` to find
@@ -22,7 +30,7 @@ provide navigation evidence and never authorize cleanup.
 
 ## Explicit links for a catalog copy
 
-The [catalog](../README.md#browse-and-edit-the-library) stores folder choices
+The [catalog](Library.md#browse-and-edit-the-library) stores folder choices
 for one selected copy. Use the ID printed by `catalog add` or `catalog list`.
 The following paths refer to an isolated fictional collection.
 
@@ -38,7 +46,7 @@ can retain their own links. These choices do not establish ownership or
 authorize cleanup. Catalog links are separate from `links correct` navigation
 corrections. To retain an ID after a confirmed move, use
 `catalog relink <json> <id> <new-folder> --confirm` as described in the
-[catalog guide](../README.md#browse-and-edit-the-library).
+[catalog guide](Library.md#browse-and-edit-the-library).
 
 An exact product name in a path or containment within a discovered installation
 can suggest an owner. Multiple products with the same name remain ambiguous.

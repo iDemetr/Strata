@@ -1,6 +1,14 @@
+---
+name: recognition-topology
+description: Topology study methods, observations and limitations.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Recognition topology
 
-The [recognition decision specification](RecognitionSpecification.md) records
+The [recognition decision specification](../specifications/RecognitionSpecification.md) records
 the agreed behavior and acceptance cases for future implementation.
 
 ## Scope and evidence
@@ -12,7 +20,7 @@ to remove data. The study uses one selected machine and a bounded census of
 authorized software and game roots. Its results cannot establish population
 accuracy.
 
-The [archived topology notes](archive/notes/TopologyTemplates.md) offer hypotheses.
+The [archived topology notes](../archive/notes/TopologyTemplates.md) offer hypotheses.
 The archived path and installation notes contain environment examples and partial
 listings, including omissions. The archived reports contain classifications from
 older code, without the complete original file observations or independent labels.
@@ -20,72 +28,7 @@ They are useful for generating hypotheses, not for estimating precision or recal
 
 ## Method
 
-The [recognition report tool](../tools/RecognitionReport/Program.cs) selects explicit
-or standard software roots. Its topology collector records directories at depths
-one through three, relative to each selected root. It skips personal directories
-and reparse points, and records access failures. It observes names and file
-extensions without opening executable contents or launching programs. Review the
-root selection before running it.
-
-The report contains separate discovery entries and topology rows. Discovery
-can use a different traversal boundary, so a product may have no corresponding
-topology row. Count products by their directory keys in the discovered library.
-Count rows by unique path, and report exclusions separately. A root can overlap
-another root and duplicate rows must be checked before interpreting totals.
-A selected root is not necessarily a vendor directory.
-
-The [study aggregator](../tools/TopologyStudy/Program.cs) reads the private census
-and emits only aggregate counts. It does not scan the filesystem. Use the report
-and topology files from the same run. Retain the completeness flag and access issues when interpreting a partial run.
-
-```powershell
-dotnet run --project tools/TopologyStudy -c Release -- <report.json> <topology.jsonl>
-```
-
-To generate the aggregate JSON, summary and manual-review queue for the
-published latest run, use this command from the repository root.
-
-```powershell
-dotnet run --project tools/TopologyStudy -c Release -- --latest
-```
-
-The command follows the `docs/reports/latest.html` publication marker and
-checks the matching report ID. It accepts a partial run and preserves its
-limitations. It writes `<run-id>.json`, `<run-id>.md` and
-`<run-id>-review.md` under `docs/reports/study/`. Git must confirm each
-target is ignored and untracked. Directory redirects are rejected.
-Existing files are preserved, including manual review notes. A new run gets
-a new queue; annotations are not transferred automatically. Exit code 0
-means the study completed or existing outputs were preserved. Exit code 1
-means the input or output could not be processed. The command does not
-scan program roots again.
-
-For an aggregate-only view, the two-argument command above prints counts
-without writing files.
-The two arguments are local files from the private report run. Keep both outside
-Git. See the [README](../README.md#recognition-topology-report) for the authorized
-report workflow. Routine tests do not require a real scan.
-
-### Observable features
-
-| Feature | Operational definition | Limit |
-| --- | --- | --- |
-| Depth | Number of directory segments below the selected root | Changes when the selected root changes |
-| Direct executable | An EXE name in the directory | May be a helper or maintenance tool |
-| Utility | EXE name ending in a recognized setup, update, uninstall or similar pattern | A legitimate product name can end in the same suffix |
-| Name match | Folder and non-utility EXE stem agree after removing non-alphanumeric characters and folding case | Renamed executables and suites can fail this check |
-| Bin / architecture | Immediate bin or architecture directory exists | Presence alone says nothing about a launchable product |
-| Version-like | A numeric segment with separators, optionally prefixed by v | A number can be a product name; suffixes can be missed |
-| GUID-like | Segment parses as a GUID after trimming braces | Can describe a package, cache or temporary directory |
-| System-like | Segment belongs to a small list of common system or shared names | A name is not proof of shared ownership |
-| Maintenance-like | Segment contains an install, update, cache, log, temp or repair term | Substrings can collide with product names |
-| Game marker | A recognized runtime DLL or shipping executable name is present | Not proof of a game installation |
-| Uninstaller | An EXE name begins with an uninstall marker | Suggests installation, but may be copied or stale |
-
-The aggregator's executable-location classes are direct, bin, bin/architecture,
-other and unresolved. It reports nonexclusive structural proxies separately.
-The census is not a labeled evaluation set. No ratio of recognized directories to
-all directories measures precision or recall.
+See the [study method](RecognitionMethod.md) for collection boundaries, commands and observable features.
 
 ## Hypotheses from the archive
 
@@ -187,8 +130,8 @@ Use independent fictional labels before running discovery. Include flat products
 executables in bin and architecture directories, several products under a
 publisher, multiple competing EXEs, maintenance-only directories, archives,
 extensions and disconnected roots. The
-[challenge tests](../tests/Strata.Core.Tests/DiscoveryChallengeTests.cs) and
-[comparison tests](../tests/Strata.Core.Tests/DiscoveryComparisonTests.cs)
+[challenge tests](../../tests/Strata.Core.Tests/DiscoveryChallengeTests.cs) and
+[comparison tests](../../tests/Strata.Core.Tests/DiscoveryComparisonTests.cs)
 exercise these cases. Run them in Release.
 
 ```powershell
@@ -214,58 +157,5 @@ synthetic cases. It does not establish real-world accuracy.
 5. Keep shared or uncertain ownership unresolved. Never use a topology match to
    authorize cleanup.
 
-## Structural hypotheses in CORE
 
-The collection source examines a bounded number of levels and conventional
-launch locations. It probes immediate children of an anchored top-level
-folder because a suite can contain independent products. It does not recursively
-promote arbitrary descendants of an anchored product. Known collection containers
-may extend the bounded traversal. Reparse points and personal or maintenance
-subtrees are excluded. Strict discovery still fails on unreadable locations,
-while browsing records access issues.
-
-An executable name matching its folder is one signal. It cannot distinguish an
-independent application from a component by itself. A nested candidate without
-independent game, uninstaller or managed sidecar evidence remains unresolved.
-An executable-bearing ancestor adds a competing component hypothesis. A matching
-nested executable with independent evidence can be a product candidate. These are inferences,
-and an uninstaller does not prove installation.
-
-Each executable retains a path, a proposed role, a stem-based group and reasons.
-A matching stem does not suppress other possible launch targets. Multiple
-targets leave the main executable unselected. Discovery distinguishes
-insufficient evidence, competing roles and multiple launch targets.
-For nested directories with distinct executable stems, a possible collection
-retains the individual hypotheses without becoming one product. The group is
-a hint, not a persistent identity or permission to launch. Version-shaped directories are
-associated as possible releases of their parent and their targets remain
-separate. Package manifests identify a package candidate without establishing
-its contained product or module identities. Filename and directory evidence
-cannot establish ownership. CORE does not inspect PE metadata or the registry
-for these decisions.
-
-The discovery library keeps directory keys for compatibility. Product
-hypotheses retain distinct executable entry points within that directory.
-Matching managed sidecar filenames can corroborate an entry point, while
-maintenance and support names remain separate hypotheses. Sidecars do not
-establish product ownership or prove that two entry points belong together.
-
-Catalog IDs can represent separate copies in the same folder when their
-registered executable targets differ. An explicitly added alternate stays
-with its selected ID. History records the selected target for each confirmed
-catalog copy. A replacement at the same path does not inherit the previous
-copy's settings. Ambiguous discovery alone does not establish an installation
-signature or authorize actions.
-
-## Contextual maintenance recognition
-
-Recognition compares executable names with nearby candidates in the same folder.
-Bare uninstall spellings remain maintenance. A named uninstall entry requires
-a matching peer to be classified as maintenance. A product whose own name
-contains the word is retained as a candidate. An unmatched named uninstall
-entry remains uncertain.
-
-Portable folder suffixes and version segments can support a root stem match.
-An architecture copy with the same executable name is retained as a component
-hypothesis when the root copy is present. Neither the name nor the pair
-establishes ownership. Explicit catalog choices remain separate.
+See [Recognition in CORE](../architecture/Recognition.md) for implementation behavior.

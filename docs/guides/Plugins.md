@@ -1,0 +1,79 @@
+---
+name: plugins
+description: Plugins.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
+# Plugins
+
+Run commands from the repository root. Read the [safety invariant](../../AGENTS.md#mandatory-safety-invariant) before verification.
+
+Use disposable fictional data in isolation for commands that write catalogs or packs.
+Launch examples require an isolated VM and a fictional dummy executable.
+
+## Bundled plugins
+
+List the bundled modules and their enabled state, or analyze a folder with evidence
+from each matching detector. An optional collection supplies possible owners.
+
+```powershell
+dotnet run --project src/Strata.Cli -- plugins
+dotnet run --project src/Strata.Cli -- analyze "D:\Data\InkPad\Cache" --apps "D:\Apps"
+dotnet run --project src/Strata.Cli -- suggest "D:\Data\InkPad\Cache"
+dotnet run --project src/Strata.Cli -- monitor-sources
+```
+
+Use the module IDs printed by `plugins` to disable a module for one invocation.
+Repeat --disable for each module to disable multiple modules. Unknown IDs produce an error.
+
+```powershell
+dotnet run --project src/Strata.Cli -- analyze "D:\Data\InkPad\Cache" --disable cache-suggestion
+dotnet run --project src/Strata.Cli -- suggest "D:\Data\InkPad\Cache" --disable cache-suggestion
+```
+
+Disabling cache-suggestion suppresses its suggestions while leaving folder detection enabled. Analysis and suggestions read folder
+metadata and do not modify files. Suggestions do not authorize cleanup.
+`monitor-sources` lists registered enabled monitoring sources; it does not start
+a watcher. Bundled modules are compiled C# components.
+
+## Local recognition packs
+
+Load an explicitly selected JSON pack with `--pack` on `plugins` or `analyze`.
+Repeat `--pack` for multiple files. Use the pack ID with `--disable` to disable
+it for one invocation, in either option order.
+
+For example, save this fictional pack as `example-pack.json` in an isolated
+workspace.
+
+```json
+{
+  "id": "example-orbit",
+  "apiVersion": 1,
+  "rules": [
+    {
+      "id": "profiles",
+      "folder": "Profiles",
+      "file": "*.profile",
+      "role": "UserData",
+      "owner": "Example Orbit"
+    }
+  ]
+}
+```
+
+The `folder` value is a literal folder name. The `file` pattern supports
+`*` and `?` wildcards. Each rule requires an ID and a role. `owner` is optional.
+Use a fictional folder with matching metadata for the following commands.
+
+```powershell
+dotnet run --project src/Strata.Cli -- plugins --pack example-pack.json
+dotnet run --project src/Strata.Cli -- analyze "ExampleData/Orbit/Profiles" --pack example-pack.json
+dotnet run --project src/Strata.Cli -- analyze "ExampleData/Orbit/Profiles" --disable example-orbit --pack example-pack.json
+```
+
+The report identifies the pack and rule, proposed role and owner, supporting
+evidence and conflicts. A pack provides hints only and cannot authorize changes
+to files. Unsupported API versions and invalid packs are rejected. Packs are read
+only when explicitly supplied. The bundled outcome remains separate from pack hints.

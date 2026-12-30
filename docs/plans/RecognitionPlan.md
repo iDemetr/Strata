@@ -1,8 +1,18 @@
+---
+name: recognition-plan
+description: Recognition work dependencies and issue links.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Recognition engineering plan
 
-The [specification](RecognitionSpecification.md) defines the acceptance cases.
-This plan describes proposed work in CORE and the CLI. Platform plugins for
-.NET, Qt and Electron remain deferred. No recognition result authorizes an action.
+This plan records the work breakdown and dependencies for CORE and the CLI.
+The [specification](../specifications/RecognitionSpecification.md) owns the
+acceptance contract. Check each linked issue for current progress and the
+specification's evidence sources for test coverage. Platform plugins for .NET,
+Qt and Electron remain deferred in this plan. No recognition result authorizes an action.
 
 ## [A · Contextual maintenance and portable roots](https://github.com/iDemetr/Strata/issues/47)
 

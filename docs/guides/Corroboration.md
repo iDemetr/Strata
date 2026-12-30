@@ -1,3 +1,11 @@
+---
+name: corroboration
+description: Offline corroboration.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Offline corroboration
 
 `index corroborate <index> <sources-json> [--registry]` compares explicitly supplied
@@ -61,4 +69,4 @@ without a corroborated candidate.
 
 An observed candidate is evidence for review. It does not establish installation
 identity, ownership or permission to act. See [local search](Search.md) and the
-[coverage contract](CoverageSpecification.md).
+[coverage contract](../specifications/CoverageSpecification.md).

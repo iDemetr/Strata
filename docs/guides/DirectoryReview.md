@@ -1,3 +1,11 @@
+---
+name: directoryreview
+description: Directory review.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Directory review
 
 The directory review groups saved index entries for inspection. It never opens

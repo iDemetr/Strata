@@ -1,3 +1,11 @@
+---
+name: indexjournal
+description: Selective index journal.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Selective index journal
 
 The journal is disabled by default. It records only changes explicitly imported

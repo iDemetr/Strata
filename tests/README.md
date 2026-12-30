@@ -40,6 +40,20 @@ dotnet test tests/Strata.Core.Tests --filter "FullyQualifiedName~Strata.Core.Tes
 ```
 
 Expect all selected tests to pass and exit 0.
+
+For [COV-6](../docs/specifications/CoverageSpecification.md#cov-6-history-and-reconciliation),
+inspect [EventContinuityTests](Strata.Core.Tests/EventContinuityTests.cs) and
+[IsolatedHistoryTests](Strata.Core.Tests/IsolatedHistoryTests.cs).
+The former uses in-memory observations. The latter uses file fixtures through
+`ConfinedFixture`, which rejects reparse points and checks paths before and after operations.
+Inspect its implementation and the called code before running. File fixtures require disposable
+isolation with fictional data and verified real path boundaries.
+
+```powershell
+dotnet test tests/Strata.Core.Tests --no-restore --filter "Requirement=COV-6"
+```
+
+The filter selects tagged cases only. A passing run supplies evidence for those cases.
 `CatalogLaunchTests` launches a dummy executable.
 `HistoryTests.JunctionIsAnAliasForOneObservedInstallation` and
 `FolderLinksTests.DoesNotFollowDirectoryRedirects` create junctions with `cmd /c mklink /J`.
@@ -70,5 +84,5 @@ dotnet test tests/Strata.Core.Tests -c Release --filter "FullyQualifiedName~Disc
 
 Expect hits, extras and misses against independently defined fixture paths.
 Timing and thread allocations describe only the measured fixture. Avoid fixed timing thresholds.
-For authorized read-only discovery, see the [topology report](../README.md#recognition-topology-report).
+For authorized read-only discovery, see the [topology report](../docs/guides/RecognitionReports.md#recognition-topology-report).
 Keep private reports under `docs/reports/` outside Git.

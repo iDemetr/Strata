@@ -1,52 +1,55 @@
+---
+name: pitfalls
+description: Recurring Strata failure modes and fixes
+genre: trap
+mode: DocumentMode
+status: live
+---
+
 # Pitfalls
 
 ## P1 A null detection can hide a conflict
 
-Two rules may pass their thresholds even though `Evaluate` returns null.
-[DetectionEngine](../../src/Strata.Core/Logic/Detectors/DetectionEngine.cs) only exposes a unique winner through that API.
+`Evaluate` returns null for a tie as well as for no match.
 Inspect `Explain` for `Outcome` and `Candidates`.
-[DetectionTests](../../tests/Strata.Core.Tests/DetectionTests.cs) distinguishes `NoMatch` from `Ambiguous`.
+[DetectionEngine](../../src/Strata.Core/Logic/Detectors/DetectionEngine.cs) and
+[DetectionTests](../../tests/Strata.Core.Tests/DetectionTests.cs) show the distinction.
 
 ## P2 An explicit owner appears in inspect but is absent from discovery
 
-The earlier immediate-child-only behavior has been replaced by [D7](DECISIONS.md#d7-observe-selected-roots-and-preserve-identity-uncertainty).
-[FromApplicationFolders](../../src/Strata.Core/Library/AppLibrary.cs) accepts explicitly
-selected folders. Discovery instead uses the enabled candidate source and requires
-sufficient executable evidence in supported locations. A folder may appear in
-`Entries` with insufficient evidence and be absent from `Library.Products`.
-Check status, ambiguity, source configuration and Browse issues before changing
-owner matching. A partial browse cannot establish that an installation is absent.
-See [DiscoveryTests](../../tests/Strata.Core.Tests/DiscoveryTests.cs).
+[FromApplicationFolders](../../src/Strata.Core/Library/AppLibrary.cs) accepts explicit folders.
+Discovery requires sufficient executable evidence from enabled sources in supported locations.
+Check status, ambiguity, source configuration and Browse issues before changing matching.
+A partial browse cannot establish absence. See [D7](../../docs/decisions/D7.md) and
+[DiscoveryTests](../../tests/Strata.Core.Tests/DiscoveryTests.cs).
+
 ## P3 A returning program still appears only in history
 
-[Trace](../../src/Strata.Core/History/CollectionHistory.cs) reads the specified data folder and history.
-It uses stored product paths as names, without visiting those paths.
-Compare results before and after the next successful snapshot on a disposable collection.
-See `TraceKeepsFormerOwnerWithoutTouchingOrRescanningCollection` in [HistoryTests](../../tests/Strata.Core.Tests/HistoryTests.cs).
+[Trace](../../src/Strata.Core/History/CollectionHistory.cs) reads stored product paths as names
+without visiting them. Compare results after the next successful snapshot on a disposable
+collection. See `TraceKeepsFormerOwnerWithoutTouchingOrRescanningCollection` in
+[HistoryTests](../../tests/Strata.Core.Tests/HistoryTests.cs).
 
 ## P4 An existing report does not prevent a full system scan
 
-[RunLegacyScan](../../src/Strata.Cli/Program.cs) calls `Refresh` before opening the report with `CreateNew`.
-The command can scan the profile before reporting a file conflict.
-Use [DiscoveryComparisonTests](../../tests/Strata.Core.Tests/DiscoveryComparisonTests.cs) to compare scanners on synthetic inputs.
+[RunLegacyScan](../../src/Strata.Cli/Program.cs) calls `Refresh` before opening the report with
+`CreateNew`. A file conflict can therefore be reported after scanning the profile.
+Do not use a live scan to reproduce this. Compare synthetic inputs only in a disposable VM
+as described in the [test guide](../../tests/README.md).
 
 ## P5 A green comparison can include legacy false positives
 
-The [comparison](../../tests/Strata.Core.Tests/DiscoveryComparisonTests.cs) checks repeatability for both scanners.
-Only `Discover` must equal the expected set. Inspect the legacy extras and misses in detailed output.
+[DiscoveryComparisonTests](../../tests/Strata.Core.Tests/DiscoveryComparisonTests.cs) checks
+repeatability for both scanners, but only `Discover` must equal the expected set.
+Inspect legacy extras and misses in detailed output. Run the comparison only in a disposable
+VM without host data, as required by the [test guide](../../tests/README.md).
 A faster run with changed classification needs a separate accuracy review.
 
 ## P6 A quiet index can look complete
 
-A consumer can mistake zero matches within selected roots for absence across the
-disk. It can also mistake a journal with no events for continuous monitoring.
-Neither result establishes coverage outside observed roots or during a gap.
-[D7](DECISIONS.md#d7-observe-selected-roots-and-preserve-identity-uncertainty)
-describes bounded discovery. Consult the [coverage specification](../../docs/CoverageSpecification.md)
-for coverage and freshness separately.
-
-In a fictional collection, place a product outside the priority roots and omit a
-journal interval. A zero count must remain unknown for the unobserved location
-and interval. Compare with a successful observation of the same location and
-interval before reporting absence. No live scan is needed to reproduce the
-interpretation error.
+Zero matches within selected roots cannot establish disk-wide absence. A quiet journal cannot
+establish continuity across a gap. Consult [coverage](../../docs/specifications/CoverageSpecification.md)
+and [D7](../../docs/decisions/D7.md) before reporting absence.
+In a fictional collection, check a product outside priority roots and an omitted journal interval.
+Keep both unknown until the same location and interval have been observed successfully.
+Compare with that successful observation before reporting absence.

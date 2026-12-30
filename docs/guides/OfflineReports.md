@@ -1,3 +1,11 @@
+---
+name: offlinereports
+description: Offline product data and continuity.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Offline product data and continuity
 
 These reports read a saved index and explicitly supplied JSON. They do not open
@@ -81,8 +89,8 @@ The report compares installation binding with saved executable metadata. A
 matching path and metadata cannot establish that the live installation is the
 same copy. Unverified or conflicting evidence remains uncertain.
 
-See [storage semantics](StorageSemantics.md) for the distinction between these
-relationships and [coverage](CoverageSpecification.md) for the limits of a listing.
+See [storage semantics](../specifications/StorageSemantics.md) for the distinction between these
+relationships and [coverage](../specifications/CoverageSpecification.md) for the limits of a listing.
 
 ## Continuity
 
@@ -95,6 +103,8 @@ It does not write the projection back. An observed listing can update the
 current view while a previous event gap remains unobserved. Failed access
 preserves prior observations as stale. A configured journal does not establish
 continuous monitoring.
+See [COV-6](../specifications/CoverageSpecification.md#cov-6-history-and-reconciliation) for the
+reconciliation contract.
 
 The observations file supplies a time bound and an ordered array. For example
 

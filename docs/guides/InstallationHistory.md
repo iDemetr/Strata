@@ -1,9 +1,19 @@
+---
+name: installationhistory
+description: Installation history and passports.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Installation history and passports
 
 Collection history records successful observations of a fixed set of collection
 roots. A missing path does not prove an uninstall. An unavailable or failed root
 does not replace the last successful snapshot. Keep the history and catalog
 private because they contain local paths and user choices.
+See [COV-6](../specifications/CoverageSpecification.md#cov-6-history-and-reconciliation) for the
+reconciliation contract.
 
 ## Capture and inspect
 
@@ -110,3 +120,40 @@ rescan. A tentative identity can change when continuity cannot be established.
 The marker does not suppress a different confirmed catalog identity. Deletion
 does not remove snapshots, catalog entries, application files, sibling passports
 or backups. Old snapshots are never replayed to rebuild deleted passports.
+
+## Compare snapshots and trace possible owners
+
+Use these fictional paths only in an isolated environment with disposable data.
+
+```powershell
+dotnet run --project src/Strata.Cli -- snapshot "D:\Apps" "artifacts\apps.json"
+dotnet run --project src/Strata.Cli -- trace "D:\Data\InkPad\Settings" "artifacts\apps.json"
+```
+
+For a fixed set of collections, specify additional roots explicitly.
+
+```powershell
+dotnet run --project src/Strata.Cli -- snapshot "D:\Apps" "artifacts\multi.json" --root "E:\Apps"
+```
+
+All roots must be available for a successful snapshot. Keep the same root set
+for subsequent snapshots. Identity hints compare recorded evidence across
+snapshots and may suggest a move, rename, replacement or ambiguity. They do
+not prove installation identity or authorize actions.
+
+Repeat `snapshot` after changing the collection.
+One JSON file holds capture times, product paths and installation observations for the fixed set of roots. Observations include product type and executable names, lengths and modification times.
+Data files are not copied. Catalog checks read executable contents to verify
+their hashes. Keep this history private.
+A missing product could have moved, changed names or acquired a different directory layout.
+`trace` shows name matches in the latest and earlier snapshots and the last observation time.
+It neither rescans the collection nor updates the history file.
+
+For past explicit folder links, including after a confirmed external uninstall,
+use `history owners <folder> <history>`. It reads the saved history and does
+not require the folder to exist. Links appear when snapshots include the
+catalog. See [recording external evidence](#record-external-evidence),
+[relationships between copies](#relationships-between-copies) and
+[passport deletion](#delete-a-passport).
+Deletion retains a marker that suppresses automatic recreation for the same
+identity on rescan. A tentative identity may change and produce a new passport.

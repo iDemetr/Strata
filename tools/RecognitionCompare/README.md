@@ -1,4 +1,14 @@
+---
+name: recognitioncompare
+description: Recognition comparison.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Recognition comparison
+
+See the [recognition report guide](../../docs/guides/RecognitionReports.md) and the [safety invariant](../../AGENTS.md#mandatory-safety-invariant).
 
 Run from the repository root after a new recognition report has been published.
 The baseline must have a private assessment at

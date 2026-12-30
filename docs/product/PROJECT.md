@@ -1,8 +1,21 @@
+---
+name: strata-product-brief
+description: Product direction, scope and research leads for Strata.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Strata product brief
 
 Strata helps Windows users understand what is on their disks, which applications own it
-and what changed. The [current product](../README.md) works on a selected collection.
-See [technical decisions](../.agents/memory/DECISIONS.md) for design trade-offs.
+and what changed. The [current product](../../README.md) works on a selected collection.
+See [technical decisions](../decisions/README.md) for design trade-offs and the
+[glossary](Glossary.md) for product terms.
+The [recognition specification](../specifications/RecognitionSpecification.md),
+[storage semantics](../specifications/StorageSemantics.md) and
+[coverage specification](../specifications/CoverageSpecification.md) define the
+corresponding acceptance targets.
 
 ## Agreed direction
 
@@ -24,17 +37,15 @@ Users can edit the library and launch a specific copy. Keep their choices across
 rescans without transferring them to another installation at the same path.
 
 Keep application and folder history by default. Detailed file journaling is selective
-and time-limited. Each installation passport persists until the user deletes it.
-Extended tracking requires consent for each installer launch. Across accessible
-locations, attribute only actions of that installer and demonstrably related processes.
+and time-limited. Installation passports persist until deleted by the user.
+Extended installer tracking requires per-launch consent.
 
-Backup is optional. A single action can save selected application data, personal
-folders and supported Windows settings. Users reinstall applications themselves
-and restore their chosen data. Disk images and operating system recovery are outside scope.
-
-Support normal uninstall and a separate, explicit forced removal of components
-owned solely by the selected installation. Protect shared, uncertain and personal
-data even when backup is disabled. Removal of services and scheduled tasks follows M6.
+Backup is optional and user-directed. Users reinstall applications themselves and
+restore their chosen data. Disk images and operating system recovery are outside scope.
+Support normal uninstall and explicit forced removal of exclusively owned components.
+Protect shared, uncertain and personal data even when backup is disabled.
+Removal of services and scheduled tasks follows M6.
+The [lifecycle requirements](../specifications/Lifecycle.md) define the acceptance targets.
 
 ## Target scenario
 

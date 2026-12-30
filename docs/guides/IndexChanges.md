@@ -1,3 +1,11 @@
+---
+name: indexchanges
+description: Apply simulated index changes.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Apply simulated index changes
 
 The index accepts an explicit batch of observations through `index apply`.

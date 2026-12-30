@@ -1,9 +1,17 @@
+---
+name: storage-semantics
+description: Storage roles and evidence requirements.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Storage semantics specification
 
 ## Status
 
-This document defines target semantics and acceptance criteria. The current
-index and recognition code do not yet guarantee this model. See
+This document defines target semantics and acceptance criteria independently of
+implementation progress. See [D12](../decisions/D12.md) for the decision and
 [CoverageSpecification](CoverageSpecification.md) for physical coverage and
 observation time. [RecognitionSpecification](RecognitionSpecification.md)
 defines product and installation recognition.
@@ -108,3 +116,11 @@ All names and measurements below are fictional.
 | An application opens a personal document | Record usage if supported. Preserve personal protection and unresolved ownership. |
 | Two installations contain equal file hashes | Keep distinct copies. Equal hashes establish neither common ownership nor cleanup permission. |
 | A directory has a redirect outside the root | Do not traverse or count its target as part of this query. |
+
+## Evidence
+
+[UnknownStorageTests](../../tests/Strata.Core.Tests/UnknownStorageTests.cs) targets
+SEM-05 and the bucket, size, scope and ordering examples in SEM-06.
+[InstallationRelationshipTests](../../tests/Strata.Core.Tests/InstallationRelationshipTests.cs)
+targets distinct copies, conflicting evidence and replacement boundaries in SEM-02 and SEM-03.
+These sources identify checks, and do not establish a passing run.

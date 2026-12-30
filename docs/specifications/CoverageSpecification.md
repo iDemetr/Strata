@@ -1,7 +1,15 @@
+---
+name: coverage-specification
+description: Disk coverage and freshness requirements.
+genre: reference
+mode: DocumentMode
+status: live
+---
+
 # Coverage specification
 
 This is the target contract for interpreting index coverage. The current
-[search documentation](Search.md) describes the implemented commands and their
+[search documentation](../guides/Search.md) describes the implemented commands and their
 limits. The selected-collection work in
 [#54](https://github.com/iDemetr/Strata/issues/54) is an incremental step toward
 this contract. It does not establish whole-namespace coverage or continuous monitoring.
@@ -91,13 +99,38 @@ separate from stored journal configuration. Extended installer tracking requires
 consent for each launch and attribution only to the installer and demonstrably
 related processes. Do not start a watcher as a side effect of search or coverage.
 
-After an event gap, reconcile the affected scope with a fresh listing and retain
-the gap in history. Successful reconciliation establishes current observations,
-not the missing event sequence. Failed reconciliation preserves the last
-successful snapshot as stale. Only a successful relevant listing can support
-absence within that scope, and absence alone cannot prove uninstall.
+**Selected collection.** A failed root read must preserve the last successful
+snapshot. Compare a resumed collection with that snapshot. Do not mark an
+installation as uninstalled because its root is offline.
+See [IsolatedHistoryTests](../../tests/Strata.Core.Tests/IsolatedHistoryTests.cs)
+for the confined file cases.
 
-For example, if a volume disconnects and reconnects after events were missed,
-the next successful listing updates the current view while the interval remains
-unobserved. A configured journal with no monitoring must report continuity as
-unassessed.
+**Index.** After an event gap, reconcile the affected scope with a fresh listing.
+The listing updates the current view while the interval remains unobserved.
+Retain the gap in history without reconstructing missing events.
+Failed reconciliation preserves the last successful snapshot as stale.
+A configured journal with no monitoring must report continuity as unassessed.
+See [EventContinuityTests](../../tests/Strata.Core.Tests/EventContinuityTests.cs).
+
+Only a successful relevant listing can support absence within that scope,
+and absence alone cannot prove uninstall.
+The [history guide](../guides/InstallationHistory.md) describes collection snapshots.
+The [offline report guide](../guides/OfflineReports.md#continuity) describes supplied index observations
+replayed in memory without updating the saved index.
+The xUnit trait `Requirement=COV-6` selects in-memory replay tests and two history
+cases using sandboxed fictional files. Follow [test selection and safety](../../tests/README.md#test-selection).
+
+See [D7](../decisions/D7.md),
+[D11](../decisions/D11.md)
+and [D13](../decisions/D13.md)
+for the selected-root, coverage and tracking decisions.
+
+## Evidence
+
+[VolumeCoverageTests](../../tests/Strata.Core.Tests/VolumeCoverageTests.cs) targets
+mount aliases, unavailable volumes and explicit selection in COV-1.
+[IndexCoverageTests](../../tests/Strata.Core.Tests/IndexCoverageTests.cs) targets
+scope reporting and SQLite parity in COV-2 through COV-4.
+[NamespaceAcceptanceTests](../../tests/Strata.Core.Tests/NamespaceAcceptanceTests.cs)
+combines two-volume updates with interrupted continuity. These links identify
+test sources, and do not establish a passing run.
