@@ -128,18 +128,18 @@ public static class UnconventionalEvidence
             bool sameDirectory = Paths.Equals(a.Directory, b.Directory);
             bool sameSource = a.Kind == b.Kind && Paths.Equals(a.SourcePath, b.SourcePath);
             bool sameProduct = Paths.Equals(a.ProductId, b.ProductId);
-            if (a.State == UnconventionalState.Observed && b.State == UnconventionalState.Observed &&
-                (sameDirectory || sameSource) &&
-                (!sameDirectory || !sameProduct || !Paths.Equals(a.Name, b.Name)))
-                return true;
             if (!a.CurrentSourceAndDirectory || !b.CurrentSourceAndDirectory ||
-                !sameDirectory || !sameSource || !sameProduct || a.ObservedUtc != b.ObservedUtc)
+                (!sameDirectory && !sameSource) || a.ObservedUtc != b.ObservedUtc)
                 return false;
+            if (!sameDirectory || !sameProduct || !Paths.Equals(a.Name, b.Name)) return true;
             return a.Version != null && b.Version != null && !StringComparer.Ordinal.Equals(a.Version, b.Version);
         }
+        var byDirectory = result.ToLookup(c => c.Directory, Paths);
+        var bySource = result.ToLookup(c => c.Kind + ":" + c.SourcePath, Paths);
         var candidates = result.Select(c => c with
         {
-            Conflicts = LimitConflicts(result.Where(other => IsConflict(c, other))
+            Conflicts = LimitConflicts(byDirectory[c.Directory].Concat(bySource[c.Kind + ":" + c.SourcePath])
+                .Distinct().Where(other => IsConflict(c, other))
                 .Select(other => other.ProductId + " @ " + other.Directory + " (" + other.Name + "; version: " + (other.Version ?? "unknown") + ")")
                 .Distinct(Paths).Take(9).Order(Paths))
         }).OrderBy(c => c.Directory, Paths).ThenBy(c => c.SourcePath, Paths).ToArray();

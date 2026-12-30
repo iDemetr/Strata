@@ -109,6 +109,65 @@ public sealed class InventorySnapshotTests
     }
 
     [Fact]
+    public void ConflictingPublisherInExportDoesNotResolveDirectoryIdentity()
+    {
+        using var fixture = new ConfinedFixture();
+        var root = fixture.DirectoryAt("apps");
+        var folder = fixture.DirectoryAt("apps/Orbit");
+        var manifest = fixture.PathFor("apps/Orbit/AppxManifest.xml");
+        fixture.Write("apps/Orbit/AppxManifest.xml", "<Package><Identity Name='Orbit' Publisher='FictionA' Version='1.0'/></Package>"u8.ToArray());
+        var db = fixture.FileAt("index.sqlite");
+        var exported = fixture.FileAt("observations.json");
+        var modules = ModuleRegistry.CreateBundled();
+        using var cancellation = new CancellationTokenSource();
+        Assert.True(InventoryCommands.Run(["index", "inventory", db, "--root", root,
+            "--save-observations", "--observations", exported], modules, TextWriter.Null, cancellation.Token));
+
+        var observations = JsonNode.Parse(File.ReadAllText(fixture.PathFor("observations.json")))!;
+        var sources = observations["sources"]!.AsArray();
+        var conflicting = sources[0]!.DeepClone();
+        conflicting["content"] = "<Package><Identity Name='Orbit' Publisher='FictionB' Version='1.0'/></Package>";
+        sources.Add(conflicting);
+        fixture.Write("conflict.json", Encoding.UTF8.GetBytes(observations.ToJsonString()));
+
+        static JsonElement Card(JsonDocument report, string path) => report.RootElement.GetProperty("report")
+            .GetProperty("cards").EnumerateArray().Single(c => c.GetProperty("instances").EnumerateArray()
+                .Any(i => i.GetProperty("path").GetString() == path));
+
+        using var replayOutput = new StringWriter();
+        Assert.True(InventoryCommands.Run(["index", "inventory-report", db, fixture.PathFor("conflict.json")], modules, replayOutput));
+        using var replay = JsonDocument.Parse(replayOutput.ToString());
+        var card = Card(replay, folder);
+        Assert.Equal("Unresolved", card.GetProperty("kind").GetString());
+        var instance = Assert.Single(card.GetProperty("instances").EnumerateArray());
+        Assert.Equal("Unresolved", instance.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, instance.GetProperty("mainExecutable").ValueKind);
+        Assert.Empty(instance.GetProperty("executables").EnumerateArray());
+        var evidence = instance.GetProperty("evidence").EnumerateArray().ToArray();
+        Assert.Contains(evidence, e => e.GetProperty("source").GetString() == manifest &&
+            e.GetProperty("detail").GetString()!.StartsWith("Conflict:", StringComparison.Ordinal));
+        Assert.Contains(evidence, e => e.GetProperty("detail").GetString()!.Contains("FictionA", StringComparison.Ordinal));
+        Assert.Contains(evidence, e => e.GetProperty("detail").GetString()!.Contains("FictionB", StringComparison.Ordinal));
+
+        using var embeddedOutput = new StringWriter();
+        Assert.True(InventoryCommands.Run(["index", "inventory-report", db], modules, embeddedOutput));
+        using var embedded = JsonDocument.Parse(embeddedOutput.ToString());
+        var original = Card(embedded, folder);
+        Assert.Equal("Unresolved", original.GetProperty("kind").GetString());
+        var originalInstance = Assert.Single(original.GetProperty("instances").EnumerateArray());
+        Assert.Equal("Unresolved", originalInstance.GetProperty("state").GetString());
+        Assert.Null(originalInstance.GetProperty("mainExecutable").GetString());
+        Assert.Empty(originalInstance.GetProperty("executables").EnumerateArray());
+        var originalEvidence = originalInstance.GetProperty("evidence").EnumerateArray().ToArray();
+        Assert.Contains(originalEvidence, e => e.GetProperty("source").GetString() == manifest &&
+            e.GetProperty("detail").GetString()!.Contains("FictionA", StringComparison.Ordinal));
+        Assert.DoesNotContain(originalEvidence, e => e.GetProperty("detail").GetString()!.Contains("Conflict:", StringComparison.Ordinal) ||
+            e.GetProperty("detail").GetString()!.Contains("FictionB", StringComparison.Ordinal));
+        Assert.Equal("1.0", Assert.Single(originalInstance.GetProperty("sourceVersions").EnumerateArray())
+            .GetProperty("version").GetString());
+    }
+
+    [Fact]
     public void ReplayRequiresMatchingRevisionAndRefreshWithoutSavingClearsSnapshot()
     {
         using var fixture = new ConfinedFixture();

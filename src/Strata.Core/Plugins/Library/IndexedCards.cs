@@ -126,7 +126,8 @@ public static class IndexedCards
             && !string.IsNullOrWhiteSpace(p.InstallDirectory)
             && p.ObservedUtc == epoch && Current(p.InstallDirectory!) && entries[p.InstallDirectory!].IsDirectory)
             .ToLookup(p => p.InstallDirectory!, Paths);
-        var conflictingPackagePaths = new HashSet<string>(Paths);
+        var conflictingPaths = external.Candidates.Where(c => c.CurrentSourceAndDirectory && c.Conflicts.Length != 0)
+            .Select(c => c.Directory).ToHashSet(Paths);
         CardVersionEvidence[] PackageVersions(string path) => packageClaims[path]
             .Where(p => UnconventionalEvidence.VersionEvidence(p.Version) != null)
             .Select(p => new CardVersionEvidence(p.Source, p.Identity, p.Version!, p.ObservedUtc)).Distinct().ToArray();
@@ -177,25 +178,27 @@ public static class IndexedCards
                     new(p.Source, p.ObservedUtc, $"Package identity claim: {p.Identity} / {p.Name} / version: {p.Version ?? "unknown"}"))).ToList();
             var identities = matching.Select(p => p.Identity).Distinct(Paths).ToArray();
             var names = matching.Select(p => p.Name).Distinct(Paths).ToArray();
-            var versions = matching.Select(p => p.Version ?? "").Distinct(Paths).ToArray();
+            var versions = matching.Select(p => p.Version ?? "").Distinct(StringComparer.Ordinal).ToArray();
             var sources = matching.Select(p => p.Source).Distinct(Paths).Order(Paths).ToArray();
             bool conflict = sources.Length != 1 || identities.Length != 1 || names.Length != 1 || versions.Length != 1;
             if (conflict) evidence.Add(new("Package", epoch,
                 "Conflicting package identities, names, versions or sources: " + string.Join(", ", sources)));
             var manifestConflicts = ManifestPackageConflicts(instance.Path).Distinct().ToArray();
             evidence.AddRange(manifestConflicts);
-            if (conflict || manifestConflicts.Length != 0) conflictingPackagePaths.Add(instance.Path);
+            if (conflict || manifestConflicts.Length != 0) conflictingPaths.Add(instance.Path);
             foreach (var p in matching) attachedPackages.Add(p);
             return instance with { Evidence = [.. instance.Evidence, .. evidence],
                 SourceVersions = [.. instance.SourceVersions, .. PackageVersions(instance.Path)],
-                Version = !conflict && manifestConflicts.Length == 0 &&
+                Version = !conflictingPaths.Contains(instance.Path) &&
                     UnconventionalEvidence.VersionEvidence(versions[0]) != null ? versions[0] : null };
         }
         for (int i = 0; i < cards.Count; i++)
         {
             var card = cards[i];
-            if (!packageClaims.Contains(card.Instances[0].Path)) continue;
-            cards[i] = card with { Instances = [AttachPackages(card.Instances[0])] };
+            var path = card.Instances[0].Path;
+            if (packageClaims.Contains(path)) card = card with { Instances = [AttachPackages(card.Instances[0])] };
+            if (conflictingPaths.Contains(path)) card = card with { Kind = "Unresolved" };
+            cards[i] = card;
         }
 
         // Source claims can group presentation only when a current, nonconflicting source
@@ -205,7 +208,7 @@ public static class IndexedCards
         foreach (var group in external.Candidates.Where(c => c.State == UnconventionalState.Observed)
                      .GroupBy(c => c.Directory, Paths))
         {
-            if (conflictingPackagePaths.Contains(group.Key) || group.Any(c => c.Conflicts.Length != 0)) continue;
+            if (conflictingPaths.Contains(group.Key)) continue;
             var distinct = group.Select(c => (c.Kind, c.ProductId, c.Name)).Distinct().ToArray();
             if (distinct.Length != 1 || !byPath.TryGetValue(group.Key, out var card)) continue;
             var claim = distinct[0];
@@ -232,8 +235,10 @@ public static class IndexedCards
             var instance = new IndexedCardInstance("observation:" + group.Key, group.Key,
                 "DirectoryClaim", null, [], evidence) { SourceVersions = Versions(group) };
             var names = group.Select(c => c.Name).Distinct(Paths).ToArray();
+            instance = AttachPackages(instance);
+            bool conflict = conflictingPaths.Contains(group.Key) || names.Length != 1;
             cards.Add(new(instance.Key, names.Length == 1 ? names[0] : Path.GetFileName(group.Key),
-                names.Length == 1 ? "ApplicationCandidate" : "Unresolved", [AttachPackages(instance)], []));
+                conflict ? "Unresolved" : "ApplicationCandidate", [instance], []));
         }
 
         // Rules and packs are hints. Index paths once so matching common folder names
