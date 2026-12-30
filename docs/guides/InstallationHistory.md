@@ -100,18 +100,20 @@ nonempty session IDs, at most 4096 reports and at most 16 Mi characters per repo
 For a single report, including a legacy report without a session ID, use
 `passport installer <history> <passport-id> --confirm` with the report on standard
 input. Association applies only to the selected report. The command rejects incomplete reports
-with gaps, invalid timestamps or unsupported file operations, and prevents reuse
-of the same session. The report is operator supplied and its origin is not
+with gaps, invalid timestamps or unsupported file operations and rejects duplicate
+session IDs. A root launch is
+identified by its process ID and start time and can be associated only once per
+history, even with a different consent time, session ID or passport.
+The report is operator supplied and its origin is not
 authenticated. Association records the saved catalog executable and hash
 without opening any recorded path. It does not establish ownership or authorize
 cleanup. Keep reports and history private.
 
 Reports record the consented root process and observed descendants with their
 start and stop times. A child can outlive its parent. File events must match a
-recorded process lifetime. Older reports without a tree can still be attached
-when all events belong to the root. Previously attached legacy reports without
-a process tree remain readable, but new attachments cannot contain child events
-without tree evidence.
+recorded process lifetime. New attachments with a session ID require a process
+tree. Legacy imports without a session ID may omit the tree only when all events
+belong to the root. Previously stored evidence remains readable.
 
 A rename affecting a known tracked file object makes the trace incomplete.
 A rename through another handle with the same nonzero `FileKey` invalidates the

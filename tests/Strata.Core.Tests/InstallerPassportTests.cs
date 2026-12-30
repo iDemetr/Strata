@@ -125,4 +125,39 @@ public sealed class InstallerPassportTests
         CollectionHistory.AddPassportInstallerEvidence(history, app.Id, report, true);
         Assert.Null(Assert.Single(CollectionHistory.ShowPassport(history, app.Id).InstallerEvidence).Report.Processes);
     }
+
+    [Fact]
+    public void SameLaunchCannotBeAssociatedWithAnotherPassportUsingNewSessionAndConsent()
+    {
+        using var fixture = new ConfinedFixture();
+        fixture.DirectoryAt("apps");
+        fixture.DirectoryAt("apps/One");
+        fixture.DirectoryAt("apps/Two");
+        fixture.Write("apps/One/One.exe", Encoding.UTF8.GetBytes("fictional one"));
+        fixture.Write("apps/Two/Two.exe", Encoding.UTF8.GetBytes("fictional two"));
+        var catalog = fixture.FileAt("catalog.json");
+        var history = fixture.FileAt("history.json");
+        CatalogStore.Initialize(catalog);
+        var first = CatalogStore.Add(catalog, fixture.PathFor("apps/One"), "One.exe");
+        var second = CatalogStore.Add(catalog, fixture.PathFor("apps/Two"), "Two.exe");
+        CollectionHistory.Update(fixture.PathFor("apps"), history, catalog);
+        var start = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var trace = new InstallerTraceEvidence(new(123, start, "fictional setup"), start.AddSeconds(1));
+        trace.FileBegin(1, 123, start.AddSeconds(2), @"D:\Fictional\data", true);
+        trace.FileEnd(1, start.AddSeconds(3), 0, 2);
+        trace.ProcessStop(123, start.AddSeconds(4));
+        var report = trace.Snapshot("Stopped");
+        CollectionHistory.AddPassportInstallerEvidence(history, first.Id, report, true);
+        var before = File.ReadAllText(history);
+        var repeated = report with
+        {
+            SessionId = Guid.NewGuid(),
+            ConsentUtc = start.AddSeconds(2),
+            TraceStartedUtc = start.AddSeconds(2)
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            CollectionHistory.AddPassportInstallerEvidence(history, second.Id, repeated, true));
+        Assert.Equal(before, File.ReadAllText(history));
+        Assert.Empty(CollectionHistory.ShowPassport(history, second.Id).InstallerEvidence);
+    }
 }

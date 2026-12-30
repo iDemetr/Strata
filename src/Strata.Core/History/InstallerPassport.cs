@@ -19,6 +19,8 @@ public static partial class CollectionHistory
             report.Gaps.Count != 0 || report.Files == null || report.Files.Count is < 1 or > 100000)
             return false;
         var processes = new Dictionary<int, InstallerTraceProcess>();
+        if (!allowLegacyChildren && report.SessionId != null && report.Processes == null)
+            return false;
         if (report.Processes is { } tree)
         {
             if (tree.Count is < 1 or > 4096) return false;
@@ -96,7 +98,7 @@ public static partial class CollectionHistory
             if (history.Passports.SelectMany(p => p.InstallerEvidence).Any(e =>
                 (report.SessionId is { } sessionId && e.Report.SessionId == sessionId) ||
                 (e.Report.Launch.ProcessId == report.Launch.ProcessId &&
-                 e.Report.Launch.StartedUtc == report.Launch.StartedUtc && e.Report.ConsentUtc == report.ConsentUtc)))
+                 e.Report.Launch.StartedUtc == report.Launch.StartedUtc)))
                 throw new InvalidOperationException("Installer session is already associated with a passport.");
             history.Passports[index] = passport with
             {

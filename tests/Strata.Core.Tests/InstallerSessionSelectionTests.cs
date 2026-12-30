@@ -155,4 +155,48 @@ public sealed class InstallerSessionSelectionTests
         Assert.Throws<InvalidOperationException>(() => Import(history, passport, Lines(changed), chosen.SessionId));
         Assert.Equal(before, File.ReadAllText(history));
     }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ModernReportWithoutProcessesIsRejected(bool selectSession, bool afterStop)
+    {
+        using var fixture = new ConfinedFixture();
+        var (history, passport) = CreatePassport(fixture);
+        var report = Report(123);
+        if (afterStop)
+            report = report with { Files = [report.Files[0] with { Time = Start.AddSeconds(5) }] };
+        var json = JsonNode.Parse(Lines(report))!;
+        Assert.True(json.AsObject().Remove("Processes"));
+        var before = File.ReadAllText(history);
+        Assert.Throws<ArgumentException>(() => Import(history, passport, json.ToJsonString(),
+            selectSession ? report.SessionId : null));
+        Assert.Equal(before, File.ReadAllText(history));
+    }
+
+    [Fact]
+    public void ReusedProcessIdWithNewStartCanBeImported()
+    {
+        using var fixture = new ConfinedFixture();
+        var (history, passport) = CreatePassport(fixture);
+        var first = Report(123);
+        Assert.True(Import(history, passport, Lines(first), first.SessionId));
+        var second = first with
+        {
+            SessionId = Guid.NewGuid(),
+            Launch = first.Launch with { StartedUtc = Start.AddSeconds(10) },
+            ConsentUtc = first.ConsentUtc.AddSeconds(10),
+            TraceStartedUtc = first.TraceStartedUtc!.Value.AddSeconds(10),
+            Processes = [first.Processes![0] with
+            {
+                StartedUtc = Start.AddSeconds(10),
+                StoppedUtc = first.Processes[0].StoppedUtc!.Value.AddSeconds(10)
+            }],
+            Files = [first.Files[0] with { Time = first.Files[0].Time.AddSeconds(10) }]
+        };
+        Assert.True(Import(history, passport, Lines(second), second.SessionId));
+        Assert.Equal(2, CollectionHistory.ShowPassport(history, passport).InstallerEvidence.Length);
+    }
 }
