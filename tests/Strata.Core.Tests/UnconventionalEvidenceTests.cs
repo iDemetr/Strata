@@ -26,6 +26,64 @@ public sealed class UnconventionalEvidenceTests
             Time, Time);
 
     [Fact]
+    public void ManifestCopiesDoNotConflictAcrossLibrariesOrPublishers()
+    {
+        const string first = @"Q:\Fiction\Apps\Sketch";
+        const string second = @"R:\Fiction\Apps\Sketch";
+        const string third = @"R:\Fiction\Apps\OtherSketch";
+        const string game1 = @"Q:\Fiction\steamapps\common\Star";
+        const string game2 = @"R:\Fiction\steamapps\common\Star";
+        const string steam1 = @"Q:\Fiction\steamapps\appmanifest_42.acf";
+        const string steam2 = @"R:\Fiction\steamapps\appmanifest_42.acf";
+        var index = Snapshot((first, true, false), (first + @"\Sketch.exe", false, false),
+            (second, true, false), (second + @"\Sketch.exe", false, false),
+            (third, true, false), (third + @"\Sketch.exe", false, false),
+            (game1, true, false), (game1 + @"\Star.exe", false, false),
+            (game2, true, false), (game2 + @"\Star.exe", false, false),
+            (steam1, false, false), (steam2, false, false),
+            (first + @"\AppxManifest.xml", false, false),
+            (second + @"\AppxManifest.xml", false, false),
+            (third + @"\AppxManifest.xml", false, false));
+        UnconventionalSource Appx(string dir, string publisher) =>
+            new(UnconventionalSourceKind.ApplicationManifest, dir + @"\AppxManifest.xml",
+                $"<Package><Identity Name='Sketch' Publisher='{publisher}'/></Package>", Time, Time);
+        var candidates = UnconventionalEvidence.Evaluate(index, [
+            Appx(first, "Publisher A"), Appx(second, "Publisher A"), Appx(third, "Publisher B"),
+            Steam(steam1, "42", "Star", "Star"), Steam(steam2, "42", "Star", "Star")
+        ]).Candidates;
+        Assert.Equal(5, candidates.Length);
+        Assert.All(candidates, c =>
+        {
+            Assert.Equal(UnconventionalState.Observed, c.State);
+            Assert.Empty(c.Conflicts);
+        });
+        Assert.Equal(candidates.Single(c => c.Directory == first).ProductId,
+            candidates.Single(c => c.Directory == second).ProductId);
+        Assert.NotEqual(candidates.Single(c => c.Directory == first).ProductId,
+            candidates.Single(c => c.Directory == third).ProductId);
+    }
+
+    [Fact]
+    public void SameSteamManifestWithContradictoryTargetsConflicts()
+    {
+        const string manifest = @"Q:\Fiction\steamapps\appmanifest_42.acf";
+        const string first = @"Q:\Fiction\steamapps\common\Star";
+        const string second = @"Q:\Fiction\steamapps\common\Other";
+        var index = Snapshot((manifest, false, false), (first, true, false),
+            (first + @"\Star.exe", false, false), (second, true, false),
+            (second + @"\Other.exe", false, false));
+        var candidates = UnconventionalEvidence.Evaluate(index, [
+            Steam(manifest, "42", "Star", "Star"), Steam(manifest, "42", "Star", "Other")
+        ]).Candidates;
+        Assert.Equal(2, candidates.Length);
+        Assert.All(candidates, c =>
+        {
+            Assert.Equal(UnconventionalState.Observed, c.State);
+            Assert.Single(c.Conflicts);
+        });
+    }
+
+    [Fact]
     public void MultiVolumeLabelsMeasurePrecisionAmbiguityAndMisses()
     {
         const string editor = @"Q:\Fiction\Portable\Ink";

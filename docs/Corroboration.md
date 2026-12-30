@@ -36,7 +36,9 @@ field. Unknown or duplicate JSON properties are rejected.
   is a JSON object with `DisplayName`, `InstallLocation` and optional
   `DisplayVersion` using those exact names.
 - `ApplicationManifest` accepts `AppxManifest.xml` XML with one direct
-  `Package/Identity` element carrying a `Name` attribute. DTDs are prohibited.
+  `Package/Identity` element carrying a `Name` attribute and an optional
+  `Publisher` attribute. Publisher distinguishes products with the same name when
+  supplied. DTDs are prohibited.
   The manifest's directory is the candidate directory.
 - `SteamManifest` accepts a `steamapps/appmanifest_<id>.acf` source. The
   quoted KeyValues `AppState` must provide matching `appid`, `name` and a
@@ -49,7 +51,10 @@ roots and observed, with a current non-maintenance executable directly in the
 directory or its `bin` child. Observation timestamps different from the index refresh or
 in the future invalidate evidence, subject to the source checks. The report
 retains separate source claims and flags conflicting observed product or
-directory claims. Up to eight conflicts are listed, followed by
+directory claims. Independent Appx or Steam copies at distinct manifest paths
+do not conflict solely because they describe the same product. Competing claims
+from the same source, or different products claiming the same directory, still
+conflict. Up to eight conflicts are listed, followed by
 `Additional conflicts omitted` when more exist.
 Executable observations and coverage remain visible even
 without a corroborated candidate.

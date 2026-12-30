@@ -115,9 +115,10 @@ public static class UnconventionalEvidence
         {
             Conflicts = c.State != UnconventionalState.Observed ? [] : LimitConflicts(result.Where(other =>
                     other.State == UnconventionalState.Observed &&
-                    (Paths.Equals(other.Directory, c.Directory) && !Paths.Equals(other.ProductId, c.ProductId) ||
-                    Paths.Equals(other.ProductId, c.ProductId) &&
-                    (!Paths.Equals(other.Directory, c.Directory) || !Paths.Equals(other.Name, c.Name))))
+                    ((Paths.Equals(other.Directory, c.Directory) ||
+                      other.Kind == c.Kind && Paths.Equals(other.SourcePath, c.SourcePath)) &&
+                     (!Paths.Equals(other.Directory, c.Directory) ||
+                      !Paths.Equals(other.ProductId, c.ProductId) || !Paths.Equals(other.Name, c.Name))))
                 .Select(other => other.ProductId + " @ " + other.Directory + " (" + other.Name + ")")
                 .Distinct(Paths).Take(9).Order(Paths))
         }).OrderBy(c => c.Directory, Paths).ThenBy(c => c.SourcePath, Paths).ToArray();
@@ -175,7 +176,10 @@ public static class UnconventionalEvidence
         if (identities.Length != 1) throw new FormatException();
         var name = (string?)identities[0].Attribute("Name");
         if (string.IsNullOrWhiteSpace(name)) throw new FormatException();
-        return new("appx:" + name, name, Path.GetDirectoryName(source.SourcePath) ?? throw new FormatException());
+        var publisher = (string?)identities[0].Attribute("Publisher");
+        var id = string.IsNullOrWhiteSpace(publisher) ? "appx:" + name :
+            "appx-publisher:" + name.Length + ":" + name + ":" + publisher;
+        return new(id, name, Path.GetDirectoryName(source.SourcePath) ?? throw new FormatException());
     }
 
     private static Parsed ParseSteam(UnconventionalSource source)
