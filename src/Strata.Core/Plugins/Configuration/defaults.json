@@ -1,5 +1,15 @@
 {
   "version": 1,
+  "executablePatterns": {
+    "utility": "(?:setup|unins(?:tall(?:er)?)?\\d*|uninstall\\d*|install(?:er)?|updat(?:e|er)|patcher|crashreporter|crashhandler)(?:[._ 0-9-]*(?:x86|x64|arm64)?\\.exe)$",
+    "uninstaller": "^unins(?:tall(?:er)?)?\\d*\\.exe$",
+    "bareUninstall": "^uninst(?:all)?\\d*$",
+    "version": "^v?\\d+(?:[._-]\\d+){1,4}$",
+    "shipping": "-Win(?:32|64)-Shipping\\.exe$",
+    "updater": "(?:updat(?:e|er)|patcher)(?:[._ 0-9-]*(?:x86|x64|arm64)?\\.exe)$",
+    "auxiliary": "(?:helper|service|runtime|launcher|plugin|driver|.+host)(?:[._ 0-9-]*\\.exe)$",
+    "sourceMaintenance": "^(?:unins|setup|updater)"
+  },
   "installerCandidates": {
     "nameSubstrings": ["setup", "install"],
     "exactNames": ["msiexec"]

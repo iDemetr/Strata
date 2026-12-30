@@ -126,7 +126,36 @@ and digits and converting them to uppercase. For example, `Shared Tools` matches
 `sharedtools`. Technical directory entries that normalize to an empty name or
 duplicate another entry are rejected.
 
-Older deployed version 1 configurations without `recognition` fail validation.
+The required `executablePatterns` section contains eight .NET regular expressions.
+Matching is case-insensitive and culture-invariant. These patterns supply filename
+evidence and cannot authorize launching or cleanup.
+
+| Key | Input |
+| --- | --- |
+| `utility` | Executable filename, including extension |
+| `uninstaller` | Executable filename, including extension |
+| `bareUninstall` | Filename without extension |
+| `version` | Directory name |
+| `shipping` | Executable filename, including extension |
+| `updater` | Executable filename, including extension |
+| `auxiliary` | Executable filename, including extension |
+| `sourceMaintenance` | Filename without extension |
+
+Each pattern must be nonblank, at most 256 characters, contain no control
+characters and not match the empty string. Patterns use the .NET non-backtracking
+engine with a 100 ms timeout. Unsupported constructs such as lookarounds and
+backreferences are rejected.
+
+To customize one rule, copy the shipped file, keep the other keys and edit only
+the desired expression. Escape backslashes in JSON, for example
+`"version": "^v?\\d+(?:[._-]\\d+){1,4}$"` in the JSON file.
+Use anchors when the whole name must match. See
+[ExecutablePatternSettings](../../src/Strata.Core/Plugins/Configuration/ExecutablePatternSettings.cs)
+for validation and [DiscoverySignals](../../src/Strata.Core/Library/DiscoverySignals.cs)
+for how matches combine with other evidence.
+
+Older deployed version 1 configurations without `recognition` or
+`executablePatterns` fail validation.
 When upgrading, use the new shipped file as the baseline and transfer any local
 settings after reviewing the new section. Keep a backup of the old configuration
 and restart the application after updating the deployed file.

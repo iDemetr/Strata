@@ -5,44 +5,31 @@ namespace CORE.Library;
 
 internal static class DiscoverySignals
 {
-    private static readonly Regex Utility = new(
-        @"(?:setup|unins(?:tall(?:er)?)?\d*|uninstall\d*|install(?:er)?|updat(?:e|er)|patcher|crashreporter|crashhandler)(?:[._ 0-9-]*(?:x86|x64|arm64)?\.exe)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly Regex Uninstaller = new(@"^unins(?:tall(?:er)?)?\d*\.exe$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly Regex BareUninstall = new(@"^uninst(?:all)?\d*$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly Regex Version = new(@"^v?\d+(?:[._-]\d+){1,4}$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly Regex Shipping = new(@"-Win(?:32|64)-Shipping\.exe$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-
-    private static readonly Regex Updater = new(@"(?:updat(?:e|er)|patcher)(?:[._ 0-9-]*(?:x86|x64|arm64)?\.exe)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-    private static readonly Regex Auxiliary = new(@"(?:helper|service|runtime|launcher|plugin|driver|.+host)(?:[._ 0-9-]*\.exe)$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     internal static bool IsLauncher(string path) => Path.GetFileName(path).EndsWith("launcher.exe", StringComparison.OrdinalIgnoreCase);
-    internal static bool IsUpdater(string path) => Updater.IsMatch(Path.GetFileName(path));
-    internal static bool IsAuxiliary(string path) => Auxiliary.IsMatch(Path.GetFileName(path));
+    internal static bool IsUpdater(string path, PluginSettings? settings = null) => (settings ?? PluginSettings.Current).ExecutablePatterns.Updater.IsMatch(Path.GetFileName(path));
+    internal static bool IsAuxiliary(string path, PluginSettings? settings = null) => (settings ?? PluginSettings.Current).ExecutablePatterns.Auxiliary.IsMatch(Path.GetFileName(path));
     internal static string Normalize(string value) =>
         new(value.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
     internal static bool IsArchitecture(string name, PluginSettings? settings = null) =>
         (settings ?? PluginSettings.Current).Recognition.Architectures.Contains(name);
-    internal static bool IsVersion(string name) => Version.IsMatch(name);
-    internal static bool IsApplicationExecutable(string path) =>
-        Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
-        !BareUninstall.IsMatch(Path.GetFileNameWithoutExtension(path)) &&
-        (!Utility.IsMatch(Path.GetFileName(path)) ||
-         Path.GetFileNameWithoutExtension(path).Contains("uninstall", StringComparison.OrdinalIgnoreCase) &&
-         !Uninstaller.IsMatch(Path.GetFileName(path)) &&
-         !Regex.IsMatch(Path.GetFileNameWithoutExtension(path), @"[._ -]uninstall(?:[._ -]|$)",
-             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
+    internal static bool IsVersion(string name, PluginSettings? settings = null) => (settings ?? PluginSettings.Current).ExecutablePatterns.Version.IsMatch(name);
+    internal static bool IsApplicationExecutable(string path, PluginSettings? settings = null)
+    {
+        var patterns = (settings ?? PluginSettings.Current).ExecutablePatterns;
+        return Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
+            !patterns.BareUninstall.IsMatch(Path.GetFileNameWithoutExtension(path)) &&
+            (!patterns.Utility.IsMatch(Path.GetFileName(path)) ||
+             Path.GetFileNameWithoutExtension(path).Contains("uninstall", StringComparison.OrdinalIgnoreCase) &&
+             !patterns.Uninstaller.IsMatch(Path.GetFileName(path)) &&
+             !Regex.IsMatch(Path.GetFileNameWithoutExtension(path), @"[._ -]uninstall(?:[._ -]|$)",
+                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
+    }
     internal static string ProductStem(string folderName)
     {
         var product = Regex.Replace(folderName, @"[._ -]+portable$", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
         return Regex.Replace(product, @"[._ -]+v?\d+(?:[._-]\d+)+$", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     }
-    internal static bool IsUninstaller(string path) => Uninstaller.IsMatch(Path.GetFileName(path));
+    internal static bool IsUninstaller(string path, PluginSettings? settings = null) => (settings ?? PluginSettings.Current).ExecutablePatterns.Uninstaller.IsMatch(Path.GetFileName(path));
     internal static bool HasSetupPair(string path, IReadOnlySet<string> allNames)
     {
         var stem = Path.GetFileNameWithoutExtension(path);
@@ -51,12 +38,12 @@ internal static class DiscoverySignals
         var prefix = stem[..^suffix.Length];
         return allNames.Contains(Path.Combine(Path.GetDirectoryName(path)!, Normalize(prefix + "setup")));
     }
-    internal static bool IsMaintenance(string path, IReadOnlySet<string> peers, IReadOnlySet<string> allNames)
+    internal static bool IsMaintenance(string path, IReadOnlySet<string> peers, IReadOnlySet<string> allNames, PluginSettings? settings = null)
     {
         var stem = Path.GetFileNameWithoutExtension(path);
-        if (IsUninstaller(path)) return true;
+        if (IsUninstaller(path, settings)) return true;
         if (HasSetupPair(path, allNames)) return true;
-        if (BareUninstall.IsMatch(stem)) return true;
+        if ((settings ?? PluginSettings.Current).ExecutablePatterns.BareUninstall.IsMatch(stem)) return true;
         if (stem.StartsWith("uninstall ", StringComparison.OrdinalIgnoreCase))
         {
             var peer = Normalize(stem["uninstall ".Length..]);
@@ -64,7 +51,7 @@ internal static class DiscoverySignals
         }
         if (stem.Contains("uninstall", StringComparison.OrdinalIgnoreCase) &&
             !Regex.IsMatch(stem, @"[._ -]uninstall(?:[._ -]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))) return false;
-        return Utility.IsMatch(Path.GetFileName(path));
+        return (settings ?? PluginSettings.Current).ExecutablePatterns.Utility.IsMatch(Path.GetFileName(path));
     }
     internal static bool IsUnresolvedMaintenanceName(string path, string folderName) =>
         Path.GetFileNameWithoutExtension(path).StartsWith("uninstall ", StringComparison.OrdinalIgnoreCase) &&
@@ -73,7 +60,7 @@ internal static class DiscoverySignals
         (settings ?? PluginSettings.Current).Recognition.PlatformApis.Contains(Path.GetFileName(path));
     internal static bool IsGameMarker(string path, PluginSettings? settings = null) =>
         (settings ?? PluginSettings.Current).Recognition.GameMarkers.Contains(Path.GetFileName(path)) ||
-        Shipping.IsMatch(Path.GetFileName(path));
+        (settings ?? PluginSettings.Current).ExecutablePatterns.Shipping.IsMatch(Path.GetFileName(path));
     internal static bool IsPackageMarker(string path, PluginSettings? settings = null) =>
         Path.GetFileName(path.AsSpan()).Equals((settings ?? PluginSettings.Current).Artifacts.PackageFiles[0].AsSpan(),
             StringComparison.OrdinalIgnoreCase);
@@ -110,7 +97,7 @@ internal static class DiscoverySignals
     internal static bool IsManagedProductCandidate(string executable, string folder,
         IReadOnlyDictionary<string, CandidateFile> files, PluginSettings? settings = null) =>
         !IsTechnicalContext(Path.GetDirectoryName(executable) ?? folder, settings) && !IsTechnicalContext(folder, settings) &&
-        ManagedMatchesFolder(executable, folder) && !IsAuxiliary(executable) && !IsUpdater(executable) &&
+        ManagedMatchesFolder(executable, folder) && !IsAuxiliary(executable, settings) && !IsUpdater(executable, settings) &&
         HasManagedBundle(executable, files);
     internal static bool HasAnchor(string name, IEnumerable<CandidateFile> files)
     {

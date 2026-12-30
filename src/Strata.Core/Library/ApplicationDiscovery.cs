@@ -131,18 +131,18 @@ public static class ApplicationDiscovery
         var name = new DirectoryInfo(folder.Path).Name;
         var executables = folder.Files.Where(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToArray();
-        var peerNames = executables.Where(e => e.LaunchLocation && DiscoverySignals.IsApplicationExecutable(e.Path) &&
-                !DiscoverySignals.IsAuxiliary(e.Path) &&
+        var peerNames = executables.Where(e => e.LaunchLocation && DiscoverySignals.IsApplicationExecutable(e.Path, settings) &&
+                !DiscoverySignals.IsAuxiliary(e.Path, settings) &&
                 !Path.GetFileNameWithoutExtension(e.Path).StartsWith("uninst", StringComparison.OrdinalIgnoreCase))
             .Select(e => Path.Combine(Path.GetDirectoryName(e.Path)!, DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(e.Path))))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var allNames = executables.Where(e => e.LaunchLocation)
             .Select(e => Path.Combine(Path.GetDirectoryName(e.Path)!, DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(e.Path))))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        bool Maintenance(CandidateFile f) => DiscoverySignals.IsMaintenance(f.Path, peerNames, allNames);
+        bool Maintenance(CandidateFile f) => DiscoverySignals.IsMaintenance(f.Path, peerNames, allNames, settings);
         bool UnresolvedName(CandidateFile f) => DiscoverySignals.IsUnresolvedMaintenanceName(f.Path, name);
         var launch = executables.Where(f => f.LaunchLocation && !Maintenance(f) &&
-            !UnresolvedName(f) && DiscoverySignals.IsApplicationExecutable(f.Path)).ToArray();
+            !UnresolvedName(f) && DiscoverySignals.IsApplicationExecutable(f.Path, settings)).ToArray();
         var matching = launch.Where(f => DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)) ==
             DiscoverySignals.Normalize(DiscoverySignals.ProductStem(name))).ToArray();
         // A matching stem does not erase other possible applications in the same folder.
@@ -152,8 +152,8 @@ public static class ApplicationDiscovery
             StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(f.Path), folder.Path)).ToArray();
         var standaloneLauncher = folder.Depth == 1 && !folder.ParentHasExecutable &&
             directLaunchers.Length == 1 && !launch.Any(f => !directLaunchers.Contains(f) &&
-                !DiscoverySignals.IsAuxiliary(f.Path)) ? directLaunchers[0] : null;
-        var viable = launch.Where(f => matching.Contains(f) || !DiscoverySignals.IsAuxiliary(f.Path) ||
+                !DiscoverySignals.IsAuxiliary(f.Path, settings)) ? directLaunchers[0] : null;
+        var viable = launch.Where(f => matching.Contains(f) || !DiscoverySignals.IsAuxiliary(f.Path, settings) ||
             f == standaloneLauncher).ToArray();
         var main = viable.Length == 1 ? viable[0] : null;
         var ambiguous = viable.Length > 1;
@@ -162,8 +162,8 @@ public static class ApplicationDiscovery
             var stem = DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path));
             var isMatch = matching.Contains(f);
             var role = Maintenance(f) ? ExecutableRole.Maintenance :
-                !f.LaunchLocation || UnresolvedName(f) || !DiscoverySignals.IsApplicationExecutable(f.Path) ||
-                DiscoverySignals.IsAuxiliary(f.Path) && !isMatch && f != standaloneLauncher ? ExecutableRole.PossibleComponent :
+                !f.LaunchLocation || UnresolvedName(f) || !DiscoverySignals.IsApplicationExecutable(f.Path, settings) ||
+                DiscoverySignals.IsAuxiliary(f.Path, settings) && !isMatch && f != standaloneLauncher ? ExecutableRole.PossibleComponent :
                 f.ReleasePath != null ? ExecutableRole.ReleaseCandidate :
                 isMatch ? ExecutableRole.MainCandidate : ExecutableRole.PossibleProduct;
             var reason = role switch
@@ -199,7 +199,7 @@ public static class ApplicationDiscovery
             return new ProductHypothesis(h.Path, role, reasons.ToArray());
         }).ToArray();
         var installed = executables.Any(f => f.LaunchLocation && Maintenance(f) &&
-            (DiscoverySignals.IsUninstaller(f.Path) || Path.GetFileNameWithoutExtension(f.Path).StartsWith("uninst", StringComparison.OrdinalIgnoreCase)));
+            (DiscoverySignals.IsUninstaller(f.Path, settings) || Path.GetFileNameWithoutExtension(f.Path).StartsWith("uninst", StringComparison.OrdinalIgnoreCase)));
         installed |= executables.Any(f => f.LaunchLocation && DiscoverySignals.HasSetupPair(f.Path, allNames) &&
             launch.Any(p => StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(p.Path), Path.GetDirectoryName(f.Path)) &&
                 DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)[..^"uninstall".Length]) ==
@@ -208,9 +208,9 @@ public static class ApplicationDiscovery
         var package = DiscoverySignals.HasPackage(folder.Files, settings);
         var releases = folder.Files.Where(f => f.ReleasePath != null).Select(f => f.ReleasePath!)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        var components = executables.Where(f => !f.LaunchLocation || DiscoverySignals.IsUpdater(f.Path))
+        var components = executables.Where(f => !f.LaunchLocation || DiscoverySignals.IsUpdater(f.Path, settings))
             .Select(f => new DiscoveryComponent(f.Path,
-                DiscoverySignals.IsUpdater(f.Path) ? TypeEntity.Updater : TypeEntity.Component,
+                DiscoverySignals.IsUpdater(f.Path, settings) ? TypeEntity.Updater : TypeEntity.Component,
                 ["Possible support component within the product folder; ownership is unverified."])).ToArray();
         var evidence = new List<string>();
         foreach (var api in folder.Files.Where(f => f.LaunchLocation && DiscoverySignals.IsPlatformApi(f.Path, settings)))
@@ -234,7 +234,7 @@ public static class ApplicationDiscovery
         if (package)
             return Unresolved(DiscoveryDisposition.Package,
                 "Package manifests are present. Package identity and its application or modules require separate evidence.", true);
-        if (DiscoverySignals.IsVersion(name))
+        if (DiscoverySignals.IsVersion(name, settings))
             return Unresolved(DiscoveryDisposition.Release, "Version-shaped directory may be a release, not a separate product.", true);
 
         // A nested matching filename can be an independent product or a component.
@@ -246,7 +246,7 @@ public static class ApplicationDiscovery
                 "Managed sidecars lack a matching folder name or occur in a technical context. The entry point may be a component.", true);
         var independent = (game || installed || managed.Length > 0) && viable.Length > 0;
         var coherentRelease = matching.Length > 0 && matching.All(f => f.ReleasePath != null);
-        if (!independent && standaloneLauncher == null && viable.Length > 0 && viable.All(f => DiscoverySignals.IsAuxiliary(f.Path)))
+        if (!independent && standaloneLauncher == null && viable.Length > 0 && viable.All(f => DiscoverySignals.IsAuxiliary(f.Path, settings)))
             return Unresolved(DiscoveryDisposition.Component,
                 "Only auxiliary executable names were found. A standalone product is unconfirmed.", true);
         var distinctTargets = viable.Select(f => DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)))

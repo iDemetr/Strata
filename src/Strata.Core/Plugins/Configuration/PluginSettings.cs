@@ -38,6 +38,7 @@ public sealed class PluginSettings
     public FrozenDictionary<string, ImmutableArray<string>> Environment { get; }
     public FolderSettings Folders { get; }
     public RecognitionSettings Recognition { get; }
+    public ExecutablePatternSettings ExecutablePatterns { get; }
     public InstallerCandidateSettings InstallerCandidates { get; }
     public ArtifactSettings Artifacts { get; }
     public ImmutableArray<FolderProfileSettings> Profiles { get; }
@@ -56,6 +57,7 @@ public sealed class PluginSettings
         var f = doc.Folders!;
         Folders = new(Set(f.Containers), Set(f.Excluded), Set(f.Support), Set(f.Cache), Set(f.Plugin), Set(f.Artifact));
         var r = doc.Recognition!;
+        ExecutablePatterns = new(doc.ExecutablePatterns!);
         Recognition = new(Set(r.GameMarkers), Set(r.PlatformApis), Set(r.TechnicalDirectories!.Select(DiscoverySignals.Normalize).ToArray()),
             Set(r.Architectures), Set(r.SupportDirectories));
         InstallerCandidates = new([.. (doc.InstallerCandidates?.NameSubstrings ?? [])],
@@ -108,7 +110,8 @@ public sealed class PluginSettings
         catch (JsonException ex) { throw new InvalidDataException("Invalid plugin settings JSON.", ex); }
         if (doc is null || doc.Version != 1 || doc.Scan is null || doc.Environment is null ||
             doc.Folders is null || doc.Artifacts is null || doc.Profiles is null || doc.LegacyDetectors is null ||
-            doc.ApplicationRules is null || doc.ArtifactRules is null || doc.Recognition is null)
+            doc.ApplicationRules is null || doc.ArtifactRules is null || doc.Recognition is null ||
+            doc.ExecutablePatterns is null)
             throw new InvalidDataException("Incomplete or unsupported plugin settings.");
         var s = doc.Scan;
         if (s.MaxScanDepth is null or < 0 or > 16 || s.MaxDataScanDepth is null or < 0 or > 16 ||
@@ -208,7 +211,9 @@ public sealed class PluginSettings
         FolderDocument? Folders, ArtifactDocument? Artifacts, ProfileDocument[]? Profiles,
         Dictionary<string, JsonElement>? LegacyDetectors, ApplicationDocument[]? ApplicationRules,
         ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots, RecognitionDocument? Recognition,
-        InstallerCandidateDocument? InstallerCandidates);
+        InstallerCandidateDocument? InstallerCandidates, ExecutablePatternDocument? ExecutablePatterns);
+    internal sealed record ExecutablePatternDocument(string? Utility, string? Uninstaller, string? BareUninstall,
+        string? Version, string? Shipping, string? Updater, string? Auxiliary, string? SourceMaintenance);
     private sealed record InstallerCandidateDocument(string[]? NameSubstrings, string[]? ExactNames);
     private sealed record RecognitionDocument(string[]? GameMarkers, string[]? PlatformApis,
         string[]? TechnicalDirectories, string[]? Architectures, string[]? SupportDirectories);

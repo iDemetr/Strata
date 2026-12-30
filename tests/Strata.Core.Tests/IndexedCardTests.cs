@@ -23,6 +23,9 @@ public sealed class IndexedCardTests
         var doc = JsonNode.Parse("""
             {
               "version": 1,
+              "executablePatterns": { "utility": "^utility$", "uninstaller": "^uninstaller$",
+                "bareUninstall": "^bare$", "version": "^version$", "shipping": "^shipping$",
+                "updater": "^updater$", "auxiliary": "^auxiliary$", "sourceMaintenance": "^maintenance$" },
               "recognition": { "gameMarkers": ["Game.dll"], "platformApis": ["Platform.dll"],
                 "technicalDirectories": ["Technical"], "architectures": ["arch64"],
                 "supportDirectories": ["PocketSupport"] },

@@ -171,14 +171,14 @@ public static class IndexedRecognition
         var versions = index.Entries.Where(e => !e.IsDirectory && !e.Stale &&
                 Path.GetExtension(e.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             .Select(e => (Entry: e, Directory: Path.GetDirectoryName(e.Path)))
-            .Where(x => x.Directory != null && DiscoverySignals.IsVersion(Path.GetFileName(x.Directory)) &&
+            .Where(x => x.Directory != null && DiscoverySignals.IsVersion(Path.GetFileName(x.Directory), settings) &&
                 Path.GetDirectoryName(x.Directory) != null)
             .GroupBy(x => (Parent: Path.GetDirectoryName(x.Directory!)!.ToUpperInvariant(),
                 Name: Path.GetFileName(x.Entry.Path).ToUpperInvariant()))
             .ToDictionary(g => g.Key, g => g.Select(x => x.Entry).OrderBy(e => e.Path, Paths).ToArray());
         var issuePaths = index.Issues.Select(i => i.Path).ToHashSet(Paths);
         var issueAncestors = index.Issues.SelectMany(i => Ancestors(i.Path)).ToHashSet(Paths);
-        var launchFolders = files.Where(g => g.Any(f => DiscoverySignals.IsApplicationExecutable(f.Path)))
+        var launchFolders = files.Where(g => g.Any(f => DiscoverySignals.IsApplicationExecutable(f.Path, settings)))
             .Select(g => g.Key).ToHashSet(Paths);
         var results = new List<IndexedRecognitionEvidence>();
         foreach (var group in files)
@@ -209,7 +209,7 @@ public static class IndexedRecognition
                 depth, parentLaunch);
             var recognized = ApplicationDiscovery.Recognize(candidate, settings);
             var stale = direct.Any(f => f.Stale) || boundedAncestry.Any(p => directories.TryGetValue(p, out var d) && d.Stale) ||
-                boundedAncestry.Skip(1).Any(p => files[p].Any(f => f.Stale && DiscoverySignals.IsApplicationExecutable(f.Path)));
+                boundedAncestry.Skip(1).Any(p => files[p].Any(f => f.Stale && DiscoverySignals.IsApplicationExecutable(f.Path, settings)));
             var incomplete = !directories.ContainsKey(path) || issueAncestors.Contains(path) || boundedAncestry.Any(issuePaths.Contains);
             var hypotheses = recognized.ProductHypotheses.ToDictionary(h => h.EntryPoint, Paths);
             var reasons = new List<string>();
@@ -236,7 +236,7 @@ public static class IndexedRecognition
                 }
                 var parent = Path.GetDirectoryName(path);
                 if (filesByPath.TryGetValue(e.Path, out var executable) && !executable.Stale && parent != null &&
-                    DiscoverySignals.IsVersion(Path.GetFileName(path)) &&
+                    DiscoverySignals.IsVersion(Path.GetFileName(path), settings) &&
                     versions.TryGetValue((parent.ToUpperInvariant(), Path.GetFileName(e.Path).ToUpperInvariant()), out var siblings))
                 {
                     var sibling = siblings.FirstOrDefault(s => !Paths.Equals(Path.GetDirectoryName(s.Path), path) &&
@@ -252,7 +252,7 @@ public static class IndexedRecognition
                 return new IndexedExecutableEvidence(e.Path, role, evidence.ToArray());
             }).ToArray();
             var marker = recognized.Status == DiscoveryStatus.Installed || candidate.Files.Any(f => f.LaunchLocation &&
-                (DiscoverySignals.IsUninstaller(f.Path) || DiscoverySignals.IsGameMarker(f.Path, settings)));
+                (DiscoverySignals.IsUninstaller(f.Path, settings) || DiscoverySignals.IsGameMarker(f.Path, settings)));
             var localFiles = candidate.Files.DistinctBy(f => f.Path, Paths).ToDictionary(f => f.Path, Paths);
             var technical = DiscoverySignals.IsTechnicalContext(path, settings);
             var bundles = executables.Where(e => DiscoverySignals.HasManagedBundle(e.Path, localFiles)).ToArray();
@@ -270,7 +270,7 @@ public static class IndexedRecognition
             // These independent observations explain a possible product only. They
             // cannot establish installation identity or authorize a launch.
             if (kind == IndexedRecognitionKind.PossibleProduct && !technical && !support &&
-                !DiscoverySignals.IsVersion(Path.GetFileName(path)))
+                !DiscoverySignals.IsVersion(Path.GetFileName(path), settings))
             {
                 var plausible = executables.Where(e => e.Role is ExecutableRole.MainCandidate or
                     ExecutableRole.PossibleProduct or ExecutableRole.ReleaseCandidate).ToArray();
@@ -280,8 +280,8 @@ public static class IndexedRecognition
                     var pe = metadata.CurrentPe(exe);
                     var product = DiscoverySignals.Normalize(DiscoverySignals.ProductStem(Path.GetFileName(path)));
                     if (Paths.Equals(Path.GetDirectoryName(exe), path) &&
-                        DiscoverySignals.IsApplicationExecutable(exe) && !DiscoverySignals.IsAuxiliary(exe) &&
-                        !DiscoverySignals.IsUpdater(exe) &&
+                        DiscoverySignals.IsApplicationExecutable(exe, settings) && !DiscoverySignals.IsAuxiliary(exe, settings) &&
+                        !DiscoverySignals.IsUpdater(exe, settings) &&
                         !DiscoverySignals.IsUnresolvedMaintenanceName(exe, Path.GetFileName(path)) &&
                         product.Length > 0 && pe?.Product is { } name &&
                         DiscoverySignals.Normalize(name) == product &&
@@ -321,7 +321,7 @@ public static class IndexedRecognition
                 architectureFiles[path].Any(f => Paths.Equals(Path.GetFileName(f.Path), Path.GetFileName(recognized.MainExecutable)) &&
                 Paths.Equals(Ancestors(f.Path).FirstOrDefault(roots.Contains), root));
             var main = !stale && !incomplete && !recognized.Ambiguous && (managed || marker || architecturePair) &&
-                recognized.MainExecutable != null && !DiscoverySignals.IsAuxiliary(recognized.MainExecutable) &&
+                recognized.MainExecutable != null && !DiscoverySignals.IsAuxiliary(recognized.MainExecutable, settings) &&
                 executables.Count(e => e.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct) == 1
                 ? recognized.MainExecutable : null;
             results.Add(new(path, kind, recognized.Status.ToString(), recognized.Uncertainty.ToString(),

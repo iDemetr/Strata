@@ -1,3 +1,4 @@
+using CORE.Plugins.Configuration;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml;
@@ -45,7 +46,7 @@ public static class UnconventionalEvidence
 
     internal static UnconventionalReport Evaluate(PathIndexDocument index,
         IReadOnlyList<UnconventionalSource> sources, bool includeRegistry,
-        Dictionary<string, IndexEntry>? indexedEntries, bool includeExecutableObservations)
+        Dictionary<string, IndexEntry>? indexedEntries, bool includeExecutableObservations, PluginSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(sources);
@@ -64,7 +65,7 @@ public static class UnconventionalEvidence
         var executableFiles = entries.Values.Where(e => !e.IsDirectory &&
             e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)).ToArray();
         var currentExecutables = executableFiles.Where(e => !e.Stale && !Blocked(e.Path) &&
-            !Maintenance(e.Path) &&
+            !Maintenance(e.Path, settings) &&
             Path.GetDirectoryName(e.Path) != null)
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
         var result = new List<UnconventionalCandidate>();
@@ -162,14 +163,8 @@ public static class UnconventionalEvidence
         return first.Length > 8 ? [.. first.Take(8), "Additional conflicts omitted"] : first;
     }
 
-    private static bool Maintenance(string path)
-    {
-        var name = Path.GetFileNameWithoutExtension(path);
-        return name.StartsWith("unins", StringComparison.OrdinalIgnoreCase) ||
-            name.StartsWith("uninstall", StringComparison.OrdinalIgnoreCase) ||
-            name.StartsWith("setup", StringComparison.OrdinalIgnoreCase) ||
-            name.StartsWith("updater", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool Maintenance(string path, PluginSettings? settings) =>
+        (settings ?? PluginSettings.Current).ExecutablePatterns.SourceMaintenance.IsMatch(Path.GetFileNameWithoutExtension(path));
 
     private static Parsed ParseRegistry(UnconventionalSource source)
     {
