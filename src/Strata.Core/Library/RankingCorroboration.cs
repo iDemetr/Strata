@@ -1,3 +1,5 @@
+using CORE.Plugins.Configuration;
+
 namespace CORE.Library;
 
 internal sealed class RankingCorroboration
@@ -15,9 +17,9 @@ internal sealed class RankingCorroboration
             !Enumerable.Range(1, totalBonus).Any(delta => counts.ContainsKey(original.Score + delta));
     }
 
-    internal static bool IsInteractive(DiscoveryEntry entry, RankedExecutable option) =>
+    internal static bool IsInteractive(DiscoveryEntry entry, RankedExecutable option, PluginSettings? settings = null) =>
         entry.Disposition == DiscoveryDisposition.Product &&
         option.Role is not (ExecutableRole.Maintenance or ExecutableRole.ReleaseCandidate) &&
         option.Context is "Application" or "UI" or "Launcher" &&
-        !DiscoverySignals.IsTechnicalContext(Path.GetDirectoryName(option.Path) ?? entry.Path);
+        !DiscoverySignals.IsTechnicalContext(Path.GetDirectoryName(option.Path) ?? entry.Path, settings);
 }

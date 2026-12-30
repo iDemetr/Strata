@@ -1,3 +1,5 @@
+using CORE.Plugins.Configuration;
+
 namespace CORE.Library;
 
 public sealed record RankedExecutable(string Path, ExecutableRole Role, string Context, int Score, string[] Reasons);
@@ -8,14 +10,9 @@ public sealed record LaunchRecommendation(string? RecommendedTarget, string? Pri
 public static class LaunchRanking
 {
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
-    private static readonly string[] Architectures = ["ARM64", "WIN64", "WIN32", "X64", "X86", "64", "86"];
-    private static readonly string[] SupportSuffixes =
-    [
-        "HELPER", "BROKER", "GUARDIAN", "TRAY", "RENDERER", "CRASHHANDLER", "CRASHREPORTER",
-        "BOOTSTRAP", "BOOTSTRAPPER", "DIAGNOSTICS", "RESTART", "PACKAGER", "MODTEST", "MODTOOL"
-    ];
+    public static LaunchRecommendation Explain(DiscoveryEntry entry) => Explain(entry, PluginSettings.Current);
 
-    public static LaunchRecommendation Explain(DiscoveryEntry entry)
+    internal static LaunchRecommendation Explain(DiscoveryEntry entry, PluginSettings settings)
     {
         ArgumentNullException.ThrowIfNull(entry);
         var name = DiscoverySignals.ProductStem(entry.Name);
@@ -26,14 +23,16 @@ public static class LaunchRanking
             .Where(h => h.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct &&
                 Paths.Equals(Path.GetDirectoryName(h.Path), entry.Path))
             .Select(h => Stem(h.Path)).ToHashSet(StringComparer.Ordinal);
+        var rules = settings.LaunchRanking;
         var shortName = words.Length > 1 && words[0].Length >= 4 &&
-            Architectures.Any(a => stems.Contains(words[0] + a)) ? words[0] : null;
-        var client = words.Length > 1 && words[^1].Length >= 4 ? words[^1] + "CLIENT" : null;
-        var competingShells = stems.Contains(product + "BASH") && stems.Contains(product + "CMD");
+            HasArchitectureVariant(stems, words[0], settings) ? words[0] : null;
+        var client = words.Length > 1 && words[^1].Length >= 4 && rules.InterfaceSuffixes.Contains("CLIENT")
+            ? words[^1] + "CLIENT" : null;
+        var competingShells = HasCompetingShells(stems, product, settings);
         var evidence = entry.ProductHypotheses.ToDictionary(h => h.EntryPoint, h => h.Evidence, Paths);
         var ranked = Order(entry.ExecutableHypotheses
             .Select(h => h with { Evidence = evidence.GetValueOrDefault(h.Path, h.Evidence) })
-            .Select(h => Rank(entry, product, h, shortName, client, competingShells)));
+            .Select(h => Rank(entry, product, h, shortName, client, competingShells, settings)));
         var leading = ranked.FirstOrDefault();
         var result = Complete(ranked, null);
         var target = result.RecommendedTarget;
@@ -61,24 +60,68 @@ public static class LaunchRanking
             "Unique leading candidate. An explicit selection is still required.", ranked);
     }
 
-    internal static string WithoutArchitecture(string stem)
+    internal static string WithoutArchitecture(string stem, PluginSettings? settings = null)
     {
-        var suffix = Architectures.FirstOrDefault(a => stem.EndsWith(a, StringComparison.Ordinal));
+        var suffix = MatchingSuffix(stem, (settings ?? PluginSettings.Current).LaunchRanking.ArchitectureSuffixes);
         return suffix == null ? stem : stem[..^suffix.Length];
     }
 
-    internal static bool IsSupportStem(string stem) => IsSupportRoleStem(WithoutArchitecture(stem));
+    private static string? MatchingSuffix(string stem, System.Collections.Immutable.ImmutableArray<string> suffixes)
+    {
+        foreach (var suffix in suffixes)
+            if (stem.EndsWith(suffix, StringComparison.Ordinal)) return suffix;
+        return null;
+    }
 
-    internal static bool IsSupportRoleStem(string roleStem) =>
-        SupportSuffixes.Any(s => roleStem.EndsWith(s, StringComparison.Ordinal));
+    private static bool HasArchitectureVariant(HashSet<string> stems, string name, PluginSettings settings)
+    {
+        foreach (var stem in stems)
+            if (stem.StartsWith(name, StringComparison.Ordinal) &&
+                HasSuffixAt(stem, name.Length, settings.LaunchRanking.ArchitectureSuffixes)) return true;
+        return false;
+    }
 
-    internal static bool StartsWithSupportName(string stem) =>
-        SupportSuffixes.Any(s => stem.StartsWith(s, StringComparison.Ordinal));
+    private static bool HasSuffixAt(string stem, int offset, System.Collections.Immutable.ImmutableArray<string> suffixes)
+    {
+        foreach (var suffix in suffixes)
+            if (stem.AsSpan(offset).SequenceEqual(suffix.AsSpan())) return true;
+        return false;
+    }
+
+    private static bool HasCompetingShells(HashSet<string> stems, string product, PluginSettings settings)
+    {
+        var count = 0;
+        foreach (var suffix in settings.LaunchRanking.ShellSuffixes)
+        {
+            foreach (var stem in stems)
+            {
+                if (stem.Length != product.Length + suffix.Length ||
+                    !stem.StartsWith(product, StringComparison.Ordinal) ||
+                    !stem.EndsWith(suffix, StringComparison.Ordinal)) continue;
+                if (++count == 2) return true;
+                break;
+            }
+        }
+        return false;
+    }
+
+    internal static bool IsSupportStem(string stem, PluginSettings? settings = null) =>
+        IsSupportRoleStem(WithoutArchitecture(stem, settings), settings);
+
+    internal static bool IsSupportRoleStem(string roleStem, PluginSettings? settings = null) =>
+        MatchingSuffix(roleStem, (settings ?? PluginSettings.Current).LaunchRanking.SupportSuffixes) != null;
+
+    internal static bool StartsWithSupportName(string stem, PluginSettings? settings = null)
+    {
+        foreach (var suffix in (settings ?? PluginSettings.Current).LaunchRanking.SupportSuffixes)
+            if (stem.StartsWith(suffix, StringComparison.Ordinal)) return true;
+        return false;
+    }
 
     private static string Stem(string path) => DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(path));
 
     private static RankedExecutable Rank(DiscoveryEntry entry, string product, ExecutableHypothesis hypothesis,
-        string? shortName, string? client, bool competingShells)
+        string? shortName, string? client, bool competingShells, PluginSettings settings)
     {
         var path = hypothesis.Path;
         var directory = Path.GetDirectoryName(path);
@@ -93,48 +136,50 @@ public static class LaunchRanking
         if (entry.Disposition is DiscoveryDisposition.Package or DiscoveryDisposition.Release ||
             hypothesis.Role == ExecutableRole.ReleaseCandidate)
             return Result("Unresolved", 0, "Release or package identity needs separate evidence.");
-        if (product.Length == 0 || !DiscoverySignals.IsApplicationExecutable(path) ||
+        if (product.Length == 0 || !DiscoverySignals.IsApplicationExecutable(path, settings) ||
             DiscoverySignals.IsUnresolvedMaintenanceName(path, entry.Name))
             return Result("Unresolved", 0, "No supported product stem or executable.");
         var serviceProduct = product.StartsWith("SERVICE", StringComparison.Ordinal) ||
             product.EndsWith("SERVICE", StringComparison.Ordinal);
-        var architecture = Architectures.FirstOrDefault(a => stem.EndsWith(a, StringComparison.Ordinal));
+        var rules = settings.LaunchRanking;
+        var architecture = MatchingSuffix(stem, rules.ArchitectureSuffixes);
         var roleStem = architecture == null ? stem : stem[..^architecture.Length];
         if (roleStem.EndsWith("SERVICE", StringComparison.Ordinal) || (serviceProduct && stem == product) ||
             Paths.Equals(parent, "service"))
             return Result("Service", 0, "Possible service process. No evidence of an interactive entry point.");
-        if (IsSupportRoleStem(roleStem) ||
-            DiscoverySignals.IsAuxiliary(path) && !DiscoverySignals.IsLauncher(path) && stem != product)
+        if (IsSupportRoleStem(roleStem, settings) ||
+            DiscoverySignals.IsAuxiliary(path, settings) && !DiscoverySignals.IsLauncher(path) && stem != product)
             return Result("Support", 0, "Supporting process name. No independent user entry point evidence.");
         if (hypothesis.Role == ExecutableRole.PossibleComponent &&
             !(root && DiscoverySignals.IsLauncher(path)) && !Paths.Equals(parent, "ui") &&
-            !Paths.Equals(parent, "bin") && !DiscoverySignals.IsArchitecture(parent))
+            !Paths.Equals(parent, "bin") && !DiscoverySignals.IsArchitecture(parent, settings))
             return Result("Component", 0, "Component location lacks launch evidence.");
 
         var suffix = stem.StartsWith(product, StringComparison.Ordinal) ? stem[product.Length..] : null;
         var roleSuffix = roleStem.StartsWith(product, StringComparison.Ordinal) ? roleStem[product.Length..] : suffix;
-        if (roleSuffix is "CLI" or "CONSOLE" or "SERVER" or "EDITOR" or "TOOLS" or "TOOL" or "SERVICEEXT")
+        if (roleSuffix != null && rules.UtilitySuffixes.Contains(roleSuffix))
             return Result("Utility", 0, "Separate tool or server hypothesis. Explicit selection is possible.");
-        if (serviceProduct && suffix is not ("UI" or "GUI" or "CLIENT"))
+        if (serviceProduct && (suffix == null || !rules.InterfaceSuffixes.Contains(suffix)))
             return Result("Component", 0, "Service product without explicit UI evidence.");
-        if (suffix is "BASH" or "CMD")
+        if (suffix != null && rules.ShellSuffixes.Contains(suffix))
             return competingShells ? Result("Shell", 300, "Competing shell entry points require explicit selection.") :
                 Result("Utility", 0, "Shell utility without independent UI evidence.");
 
         // Name bands do not overlap. Root support breaks ties only within a name score.
         var context = DiscoverySignals.IsLauncher(path) ? "Launcher" :
-            suffix is "UI" or "GUI" or "CLIENT" || stem == client || Paths.Equals(parent, "ui") ? "UI" : "Application";
+            suffix != null && rules.InterfaceSuffixes.Contains(suffix) || stem == client || Paths.Equals(parent, "ui") ? "UI" : "Application";
         RankedExecutable Match(int score, string reason) => Result(context, score + (root ? 1 : 0),
             reason + (root ? " Direct product folder (+1)." : " Nested alternative."));
         if (stem == product) return Match(300, "Exact normalized product stem.");
         if (suffix == "LAUNCHER") return Match(200, "Product stem with launcher suffix.");
-        if (suffix != null && Architectures.Contains(suffix))
+        if (suffix != null && rules.ArchitectureSuffixes.Contains(suffix))
             return Match(200, "Product stem with architecture suffix.");
-        if (suffix is "UI" or "GUI" or "CLIENT")
+        if (suffix != null && rules.InterfaceSuffixes.Contains(suffix))
             return Match(200, "Product stem with user interface suffix.");
         if (stem == client) return Match(190, "Client matches the final product word.");
         if (stem == shortName) return Match(190, "First product word corroborated by architecture variant.");
-        if (shortName != null && Architectures.Any(a => stem == shortName + a))
+        if (shortName != null && stem.StartsWith(shortName, StringComparison.Ordinal) &&
+            HasSuffixAt(stem, shortName.Length, rules.ArchitectureSuffixes))
             return Match(180, "First product word with architecture suffix.");
 
         // Compare edition-bearing names in either direction without an edition dictionary.

@@ -1,5 +1,15 @@
 {
   "version": 1,
+  "launchRanking": {
+    "architectureSuffixes": ["ARM64", "WIN64", "WIN32", "X64", "X86", "64", "86"],
+    "supportSuffixes": ["HELPER", "BROKER", "GUARDIAN", "TRAY", "RENDERER", "CRASHHANDLER", "CRASHREPORTER",
+      "BOOTSTRAP", "BOOTSTRAPPER", "DIAGNOSTICS", "RESTART", "PACKAGER", "MODTEST", "MODTOOL"],
+    "technicalNames": ["SERVICE", "LAUNCHER", "PLUGIN", "DRIVER", "RUNTIME", "INSTALLER", "UNINSTALL", "SETUP", "UPDATE",
+      "UPDATER", "CLI", "CMD", "BASH", "SHELL", "CONSOLE", "SERVER", "EDITOR", "TOOLS", "TOOL", "HOST"],
+    "utilitySuffixes": ["CLI", "CONSOLE", "SERVER", "EDITOR", "TOOLS", "TOOL", "SERVICEEXT"],
+    "interfaceSuffixes": ["UI", "GUI", "CLIENT"],
+    "shellSuffixes": ["BASH", "CMD"]
+  },
   "executablePatterns": {
     "utility": "(?:setup|unins(?:tall(?:er)?)?\\d*|uninstall\\d*|install(?:er)?|updat(?:e|er)|patcher|crashreporter|crashhandler)(?:[._ 0-9-]*(?:x86|x64|arm64)?\\.exe)$",
     "uninstaller": "^unins(?:tall(?:er)?)?\\d*\\.exe$",

@@ -15,6 +15,9 @@ public sealed record FolderSettings(FrozenSet<string> Containers, FrozenSet<stri
     FrozenSet<string> Support, FrozenSet<string> Cache, FrozenSet<string> Plugin, FrozenSet<string> Artifact);
 public sealed record RecognitionSettings(FrozenSet<string> GameMarkers, FrozenSet<string> PlatformApis,
     FrozenSet<string> TechnicalDirectories, FrozenSet<string> Architectures, FrozenSet<string> SupportDirectories);
+public sealed record LaunchRankingSettings(ImmutableArray<string> ArchitectureSuffixes,
+    ImmutableArray<string> SupportSuffixes, ImmutableArray<string> TechnicalNames,
+    ImmutableArray<string> UtilitySuffixes, ImmutableArray<string> InterfaceSuffixes, ImmutableArray<string> ShellSuffixes);
 public sealed record InstallerCandidateSettings(ImmutableArray<string> NameSubstrings, FrozenSet<string> ExactNames)
 {
     public bool Matches(string name) => ExactNames.Contains(name) ||
@@ -38,6 +41,7 @@ public sealed class PluginSettings
     public FrozenDictionary<string, ImmutableArray<string>> Environment { get; }
     public FolderSettings Folders { get; }
     public RecognitionSettings Recognition { get; }
+    public LaunchRankingSettings LaunchRanking { get; }
     public ExecutablePatternSettings ExecutablePatterns { get; }
     public InstallerCandidateSettings InstallerCandidates { get; }
     public ArtifactSettings Artifacts { get; }
@@ -60,6 +64,11 @@ public sealed class PluginSettings
         ExecutablePatterns = new(doc.ExecutablePatterns!);
         Recognition = new(Set(r.GameMarkers), Set(r.PlatformApis), Set(r.TechnicalDirectories!.Select(DiscoverySignals.Normalize).ToArray()),
             Set(r.Architectures), Set(r.SupportDirectories));
+        var l = doc.LaunchRanking!;
+        LaunchRanking = new([.. l.ArchitectureSuffixes!.Select(DiscoverySignals.Normalize).OrderByDescending(n => n.Length)],
+            [.. l.SupportSuffixes!.Select(DiscoverySignals.Normalize)], [.. l.TechnicalNames!.Select(DiscoverySignals.Normalize)],
+            [.. l.UtilitySuffixes!.Select(DiscoverySignals.Normalize)], [.. l.InterfaceSuffixes!.Select(DiscoverySignals.Normalize)],
+            [.. l.ShellSuffixes!.Select(DiscoverySignals.Normalize)]);
         InstallerCandidates = new([.. (doc.InstallerCandidates?.NameSubstrings ?? [])],
             Set(doc.InstallerCandidates?.ExactNames));
         var a = doc.Artifacts!;
@@ -111,7 +120,7 @@ public sealed class PluginSettings
         if (doc is null || doc.Version != 1 || doc.Scan is null || doc.Environment is null ||
             doc.Folders is null || doc.Artifacts is null || doc.Profiles is null || doc.LegacyDetectors is null ||
             doc.ApplicationRules is null || doc.ArtifactRules is null || doc.Recognition is null ||
-            doc.ExecutablePatterns is null)
+            doc.ExecutablePatterns is null || doc.LaunchRanking is null)
             throw new InvalidDataException("Incomplete or unsupported plugin settings.");
         var s = doc.Scan;
         if (s.MaxScanDepth is null or < 0 or > 16 || s.MaxDataScanDepth is null or < 0 or > 16 ||
@@ -146,6 +155,21 @@ public sealed class PluginSettings
         if (technicalNames.Any(n => n.Length == 0) ||
             technicalNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != technicalNames.Length)
             throw new InvalidDataException("Invalid normalized technical directories.");
+        var ranking = doc.LaunchRanking;
+        var rankingGroups = new[] { ranking.ArchitectureSuffixes, ranking.SupportSuffixes, ranking.TechnicalNames,
+            ranking.UtilitySuffixes, ranking.InterfaceSuffixes, ranking.ShellSuffixes };
+        foreach (var group in rankingGroups)
+        {
+            ValidateStrings(group);
+            var normalized = group!.Select(DiscoverySignals.Normalize).ToArray();
+            if (normalized.Any(n => n.Length == 0) || normalized.Distinct(StringComparer.OrdinalIgnoreCase).Count() != normalized.Length)
+                throw new InvalidDataException("Invalid normalized launch ranking names.");
+        }
+        var distinctRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in new[] { ranking.ArchitectureSuffixes, ranking.UtilitySuffixes, ranking.InterfaceSuffixes, ranking.ShellSuffixes })
+            foreach (var name in group!)
+                if (!distinctRoles.Add(DiscoverySignals.Normalize(name)))
+                    throw new InvalidDataException("Overlapping launch ranking suffix groups.");
         if (doc.InstallerCandidates is { } candidates)
         {
             ValidateCandidateNames(candidates.NameSubstrings);
@@ -213,7 +237,9 @@ public sealed class PluginSettings
         FolderDocument? Folders, ArtifactDocument? Artifacts, ProfileDocument[]? Profiles,
         Dictionary<string, JsonElement>? LegacyDetectors, ApplicationDocument[]? ApplicationRules,
         ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots, RecognitionDocument? Recognition,
-        InstallerCandidateDocument? InstallerCandidates, ExecutablePatternDocument? ExecutablePatterns);
+        InstallerCandidateDocument? InstallerCandidates, ExecutablePatternDocument? ExecutablePatterns, LaunchRankingDocument? LaunchRanking);
+    private sealed record LaunchRankingDocument(string[]? ArchitectureSuffixes, string[]? SupportSuffixes,
+        string[]? TechnicalNames, string[]? UtilitySuffixes, string[]? InterfaceSuffixes, string[]? ShellSuffixes);
     internal sealed record ExecutablePatternDocument(string? Utility, string? Uninstaller, string? BareUninstall,
         string? Version, string? Shipping, string? Updater, string? Auxiliary, string? SourceMaintenance);
     private sealed record InstallerCandidateDocument(string[]? NameSubstrings, string[]? ExactNames);

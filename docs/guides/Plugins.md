@@ -169,8 +169,39 @@ Use anchors when the whole name must match. See
 for validation and [DiscoverySignals](../../src/Strata.Core/Library/DiscoverySignals.cs)
 for how matches combine with other evidence.
 
-Older deployed version 1 configurations without `recognition` or
-`executablePatterns` fail validation.
+Older deployed version 1 configurations without `recognition`,
+`executablePatterns` or `launchRanking` fail validation.
 When upgrading, use the new shipped file as the baseline and transfer any local
 settings after reviewing the new section. Keep a backup of the old configuration
 and restart the application after updating the deployed file.
+
+## Launch ranking settings
+
+The required `launchRanking` section supplies names used to rank executable
+hypotheses. The shipped values are in [defaults.json](../../src/Strata.Core/Plugins/Configuration/defaults.json).
+
+| Key | Purpose |
+| --- | --- |
+| `architectureSuffixes` | Filename endings such as `x64` and `arm64` |
+| `supportSuffixes` | Supporting process endings such as `helper` |
+| `technicalNames` | Names that indicate technical context during PE corroboration |
+| `utilitySuffixes` | Tool endings such as `console` |
+| `interfaceSuffixes` | Interface endings such as `gui` |
+| `shellSuffixes` | Shell endings such as `bash` and `cmd` |
+
+Filename suffixes are matched against normalized executable stems. Directory
+architecture names come from `recognition.architectures` and describe location
+context. Keep both lists in mind when changing naming conventions.
+Competing product shells can remain tied for explicit selection.
+
+PE (Portable Executable) product and original filename fields can corroborate
+an existing hypothesis. They are self-reported metadata and do not establish
+installation identity or authorize launching.
+See [LaunchRanking](../../src/Strata.Core/Library/LaunchRanking.cs) and
+[PeLaunchRanking](../../src/Strata.Core/Library/PeLaunchRanking.cs) for the ranking rules.
+
+[PluginSettings](../../src/Strata.Core/Plugins/Configuration/PluginSettings.cs)
+requires six nonempty lists of at most 256 names each. Names must pass validation
+and be unique within each list, including after normalization.
+Architecture, utility, interface and shell suffix groups cannot overlap after
+normalization.

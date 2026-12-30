@@ -24,6 +24,9 @@ public sealed class PluginSettingsTests
         var doc = JsonNode.Parse("""
             {
               "version": 1,
+              "launchRanking": { "architectureSuffixes": ["X64"], "supportSuffixes": ["HELPER"],
+                "technicalNames": ["SERVICE"], "utilitySuffixes": ["CLI"],
+                "interfaceSuffixes": ["UI"], "shellSuffixes": ["CMD"] },
               "executablePatterns": { "utility": "^utility$", "uninstaller": "^uninstaller$",
                 "bareUninstall": "^bare$", "version": "^version$", "shipping": "^shipping$",
                 "updater": "^updater$", "auxiliary": "^auxiliary$", "sourceMaintenance": "^maintenance$" },

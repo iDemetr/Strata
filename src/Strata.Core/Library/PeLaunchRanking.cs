@@ -1,17 +1,15 @@
+using CORE.Plugins.Configuration;
+
 namespace CORE.Library;
 
 /// <summary>Corroborates launch hypotheses with self-reported PE fields, without reading files.</summary>
 internal static class PeLaunchRanking
 {
-    private static readonly string[] TechnicalNames =
-    [
-        "SERVICE",
-        "LAUNCHER", "PLUGIN", "DRIVER", "RUNTIME", "INSTALLER", "UNINSTALL", "SETUP", "UPDATE",
-        "UPDATER", "CLI", "CMD", "BASH", "SHELL", "CONSOLE", "SERVER", "EDITOR", "TOOLS", "TOOL", "HOST"
-    ];
+    internal static LaunchRecommendation Apply(DiscoveryEntry entry, LaunchRecommendation baseline,
+        IReadOnlyDictionary<string, ExecutableMetadata> metadata) => Apply(entry, baseline, metadata, PluginSettings.Current);
 
     internal static LaunchRecommendation Apply(DiscoveryEntry entry, LaunchRecommendation baseline,
-        IReadOnlyDictionary<string, ExecutableMetadata> metadata)
+        IReadOnlyDictionary<string, ExecutableMetadata> metadata, PluginSettings settings)
     {
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(baseline);
@@ -33,9 +31,9 @@ internal static class PeLaunchRanking
                 return option;
 
             var stem = DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(option.Path));
-            if (!SameArchitectureFamily(stem, original)) return option;
+            if (!SameArchitectureFamily(stem, original, settings)) return option;
 
-            var eligible = RankingCorroboration.IsInteractive(entry, option);
+            var eligible = RankingCorroboration.IsInteractive(entry, option, settings);
             if (eligible && option.Score > 0)
             {
                 // A tie is a statement about the baseline evidence. Missing PE fields
@@ -51,20 +49,19 @@ internal static class PeLaunchRanking
             if (option.Score != 0 || option.Context != "Unresolved" ||
                 option.Role != ExecutableRole.PossibleProduct ||
                 !StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(option.Path), entry.Path) ||
-                DiscoverySignals.IsTechnicalContext(Path.GetDirectoryName(option.Path) ?? entry.Path) ||
-                !DiscoverySignals.IsApplicationExecutable(option.Path) ||
+                DiscoverySignals.IsTechnicalContext(Path.GetDirectoryName(option.Path) ?? entry.Path, settings) ||
+                !DiscoverySignals.IsApplicationExecutable(option.Path, settings) ||
                 DiscoverySignals.IsUnresolvedMaintenanceName(option.Path, entry.Name) ||
-                DiscoverySignals.IsAuxiliary(option.Path) || DiscoverySignals.IsUpdater(option.Path))
+                DiscoverySignals.IsAuxiliary(option.Path, settings) || DiscoverySignals.IsUpdater(option.Path, settings))
                 return option;
 
-            var shortStem = LaunchRanking.WithoutArchitecture(stem);
+            var shortStem = LaunchRanking.WithoutArchitecture(stem, settings);
             if (shortStem.Length < 5 || shortStem.Length >= product.Length ||
                 !product.EndsWith(shortStem, StringComparison.Ordinal) ||
-                LaunchRanking.IsSupportStem(stem) ||
-                LaunchRanking.StartsWithSupportName(product) ||
-                LaunchRanking.IsSupportRoleStem(product) ||
-                TechnicalNames.Any(name => shortStem.EndsWith(name, StringComparison.Ordinal) ||
-                    product.StartsWith(name, StringComparison.Ordinal) || product.EndsWith(name, StringComparison.Ordinal)))
+                LaunchRanking.IsSupportStem(stem, settings) ||
+                LaunchRanking.StartsWithSupportName(product, settings) ||
+                LaunchRanking.IsSupportRoleStem(product, settings) ||
+                IsTechnicalName(shortStem, product, settings))
                 return option;
             return option with { Context = "Application", Score = 10,
                 Reasons = [.. option.Reasons, "PE product matches the folder and original filename corroborates a distinctive trailing product stem (+10); identity remains unverified."] };
@@ -83,8 +80,16 @@ internal static class PeLaunchRanking
         return stem.Length > 0;
     }
 
-    private static bool SameArchitectureFamily(string stem, string original) =>
+    private static bool IsTechnicalName(string shortStem, string product, PluginSettings settings)
+    {
+        foreach (var name in settings.LaunchRanking.TechnicalNames)
+            if (shortStem.EndsWith(name, StringComparison.Ordinal) ||
+                product.StartsWith(name, StringComparison.Ordinal) || product.EndsWith(name, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    private static bool SameArchitectureFamily(string stem, string original, PluginSettings settings) =>
         stem.Length > 0 && (stem == original ||
-            stem == LaunchRanking.WithoutArchitecture(original) ||
-            original == LaunchRanking.WithoutArchitecture(stem));
+            stem == LaunchRanking.WithoutArchitecture(original, settings) ||
+            original == LaunchRanking.WithoutArchitecture(stem, settings));
 }
