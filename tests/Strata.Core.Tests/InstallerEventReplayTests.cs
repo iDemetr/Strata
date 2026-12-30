@@ -17,8 +17,8 @@ public sealed class InstallerEventReplayTests
     private sealed class Replay
     {
         internal readonly InstallerTraceEvidence Evidence = new(new(10, T(0), "fictional setup"), T(1));
-        internal readonly InstallerEventDecoder Decoder;
-        internal Replay() => Decoder = new(Evidence, reason => Evidence.Gap(reason, T(100)));
+        internal readonly InstallerTraceSessionState State;
+        internal Replay() => State = new(Evidence, T(2));
 
         internal void Event(bool process, ushort id, int second, uint pid, uint tid,
             Dictionary<string, ulong> numbers, string path = "")
@@ -30,7 +30,7 @@ public sealed class InstallerEventReplayTests
                 Timestamp = T(second).UtcDateTime.ToFileTimeUtc(),
                 ProcessId = pid, ThreadId = tid
             };
-            Decoder.Decode(header, T(2), null, name => numbers[name], name =>
+            State.Decode(header, name => numbers[name], name =>
                 name == "FileName" ? path : throw new InvalidOperationException(name));
         }
 
@@ -59,7 +59,95 @@ public sealed class InstallerEventReplayTests
                 ["Irp"] = irp, ["ExtraInformation"] = info, ["Status"] = status
             });
 
-        internal InstallerTraceReport Report() => Evidence.Snapshot("Stopped") with { TraceStartedUtc = T(2) };
+        internal InstallerTraceReport Report() => State.Report();
+    }
+
+    private sealed class Source : IInstallerLaunchSource
+    {
+        internal readonly List<InstallerLaunch> Running = new() { new(10, T(0), "fictional setup") };
+        public IReadOnlyList<InstallerLaunch> FindCandidates() => Running.ToArray();
+        public bool IsRunning(InstallerLaunch launch) => Running.Any(p =>
+            p.ProcessId == launch.ProcessId && p.StartedUtc == launch.StartedUtc);
+    }
+
+    private sealed class ReplayBackend(Replay replay, Func<DateTimeOffset> clock) : IInstallerTrackingBackend
+    {
+        internal InstallerTraceReport? Result;
+        public IDisposable Start(InstallerLaunch launch, DateTimeOffset consentUtc) => new Lifetime(this, replay, clock);
+
+        private sealed class Lifetime(ReplayBackend owner, Replay replay, Func<DateTimeOffset> clock)
+            : IDisposable, IInstallerTrackingLifetime
+        {
+            public bool CanStop(DateTimeOffset now) => replay.State.CanStop;
+            public void Complete() => replay.State.Complete();
+            public void Dispose()
+            {
+                if (replay.State.Stop(clock())) owner.Result = replay.Report();
+            }
+        }
+    }
+
+    [Fact]
+    public void ChildContinuesAfterRootExitAndCancellationRejectsPassport()
+    {
+        using var fixture = new ConfinedFixture();
+        var r = new Replay();
+        var source = new Source();
+        var now = T(1);
+        var backend = new ReplayBackend(r, () => now);
+        using var consent = new InstallerConsent(source, backend, T(-1), () => now);
+        Assert.True(consent.Respond(Assert.Single(consent.Poll()).Id, true, now));
+        r.StartChild(3, 20, 10);
+        r.Stop(4, 10);
+        source.Running.Clear();
+        now = T(5);
+        consent.Poll();
+        now = T(8);
+        consent.Poll();
+        Assert.Null(backend.Result);
+        r.Create(6, 20, 1, 11, @"X:\Fiction\child");
+        r.End(7, 1, 2);
+        r.Write(8, 20, 2, 11);
+        r.End(9, 2, 12);
+        now = T(10);
+        consent.Dispose();
+        var report = Assert.IsType<InstallerTraceReport>(backend.Result);
+        Assert.Contains("Tracking ended with outstanding processes", report.Gaps);
+        Assert.Equal(new[] { "Create", "Write" }, report.Files.Select(f => f.Operation));
+        Assert.Throws<ArgumentException>(() => PassportCommands.Run(
+            ["passport", "installer", fixture.FileAt("history.json"), Guid.NewGuid().ToString(), "--confirm"],
+            new StringReader(JsonSerializer.Serialize(report))));
+    }
+
+    [Fact]
+    public void StopExcludesEventsAtCutoffAndLateLossDiscardsEarlierFiles()
+    {
+        var r = new Replay();
+        r.Create(3, 10, 1, 11, @"X:\Fiction\file");
+        r.End(4, 1, 2);
+        r.Stop(5, 10);
+        r.State.Complete();
+        Assert.True(r.State.Stop(T(10)));
+        Assert.False(r.State.Stop(T(11)));
+        Assert.Single(r.Report().Files);
+        int reads = 0;
+        Native.Header Header(int second) => new()
+        {
+            Provider = Native.ProcessProvider, Event = new Native.Descriptor { Id = 1, Version = 1 },
+            Timestamp = T(second).UtcDateTime.ToFileTimeUtc()
+        };
+        ulong Number(string name) { reads++; return name == "ProcessID" ? 30UL : 99UL; }
+        r.State.Decode(Header(9), Number, _ => "");
+        Assert.Equal(2, reads);
+        r.State.Decode(Header(10), Number, _ => "");
+        Assert.Equal(2, reads);
+        r.State.CheckLoss(1, 0, 0, T(12));
+        var report = r.Report();
+        Assert.Equal("Partial", report.Status);
+        Assert.Contains("ETW events lost", report.Gaps);
+        Assert.Empty(report.Files);
+        Assert.Throws<ArgumentException>(() => CollectionHistory.AddPassportInstallerEvidence(
+            "unused", Guid.NewGuid(), report, confirmed: true));
     }
 
     [Fact]
@@ -110,6 +198,11 @@ public sealed class InstallerEventReplayTests
         CollectionHistory.Update(fixture.PathFor("apps"), history, catalog);
 
         var r = new Replay();
+        var source = new Source();
+        var now = T(1);
+        var backend = new ReplayBackend(r, () => now);
+        using var consent = new InstallerConsent(source, backend, T(-1), () => now);
+        Assert.True(consent.Respond(Assert.Single(consent.Poll()).Id, true, now));
         r.StartChild(0, 22, 10); // Before consent.
         r.StartChild(1, 21, 10); // Before trace start, even though after consent.
         r.Create(1, 10, 90, 90, @"X:\Fiction\before");
@@ -132,7 +225,19 @@ public sealed class InstallerEventReplayTests
         r.End(18, 7, 2);
         r.Create(19, 22, 8, 18, @"X:\Fiction\pre-consent-child");
         r.End(20, 8, 2);
-        var report = r.Report();
+        Assert.Equal("Running", r.Report().Status);
+        Assert.Throws<ArgumentException>(() => CollectionHistory.AddPassportInstallerEvidence(
+            history, app.Id, r.Report(), confirmed: true));
+        r.Stop(21, 20);
+        r.Stop(22, 10);
+        source.Running.Clear();
+        now = T(23);
+        consent.Poll();
+        Assert.Null(backend.Result);
+        now = T(26);
+        consent.Poll();
+        var report = Assert.IsType<InstallerTraceReport>(backend.Result);
+        Assert.Equal("Stopped", report.Status);
         Assert.Empty(report.Gaps);
         Assert.Equal(new[] { "DirectoryCreated", "Create", "Write", "Create", "Write" },
             report.Files.Select(f => f.Operation));

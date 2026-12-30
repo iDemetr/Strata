@@ -29,28 +29,22 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
 
     private sealed class Session : IDisposable, IInstallerTrackingLifetime
     {
-        private readonly InstallerTraceEvidence evidence;
         private readonly Action<InstallerTraceReport> completed;
         private readonly string name = "Strata-Installer-" + Guid.NewGuid().ToString("N");
-        private readonly InstallerEventDecoder decoder;
+        private InstallerTraceSessionState? state;
         private readonly Native.RecordCallback callback;
         private readonly Native.BufferCallback bufferCallback;
         private ulong controller, consumer = ulong.MaxValue;
         private Task? pump;
         private IntPtr logfile;
-        private bool owned, stopped, partial, discard, completedNormally;
-        private readonly DateTimeOffset traceStartedUtc;
-        private DateTimeOffset? cutoff;
-        private uint lost, lostBuffers;
+        private bool owned;
         private DateTimeOffset lastQuery;
         private readonly object gate = new();
 
         internal Session(InstallerTraceEvidence evidence, Action<InstallerTraceReport> completed,
             InstallerLaunch launch, WindowsInstallerLaunchSource source)
         {
-            this.evidence = evidence;
             this.completed = completed;
-            decoder = new InstallerEventDecoder(evidence, Gap);
             callback = OnEvent;
             bufferCallback = OnBuffer;
             try
@@ -62,7 +56,7 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
                 Native.Enable(controller, Native.FileProvider, 0x20 | 0x40 | 0x80 | 0x200);
                 // Process events are enabled before this boundary. Recheck the
                 // root afterwards so any later exit or PID reuse is observable.
-                traceStartedUtc = DateTimeOffset.UtcNow;
+                state = new InstallerTraceSessionState(evidence, DateTimeOffset.UtcNow);
                 // Recheck identity after enabling. A recycled PID must never seed the session.
                 if (!source.IsRunning(launch)) throw new InvalidOperationException("Installer has exited.");
                 var data = new Native.LogFile
@@ -86,7 +80,7 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
                     uint result = Native.ProcessTrace(new[] { traceHandle }, 1, IntPtr.Zero, IntPtr.Zero);
                     lock (gate)
                     {
-                        if (!stopped || (result != 0 && result != 1223)) Gap("Trace processing stopped");
+                        if (!state.Stopped || (result != 0 && result != 1223)) Gap("Trace processing stopped");
                     }
                 });
             }
@@ -100,12 +94,7 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
 
         private void Gap(string reason)
         {
-            partial = true;
-            // Loss can be reported after affected events have been consumed.
-            // No earlier attribution from this session can then be guaranteed.
-            discard = true;
-            decoder.Clear();
-            evidence.Gap(reason, DateTimeOffset.UtcNow);
+            state?.Gap(reason, DateTimeOffset.UtcNow);
         }
 
         private uint OnBuffer(IntPtr pointer)
@@ -115,7 +104,7 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
                 // EVENT_TRACE_LOGFILE.EventsLost is reserved. Query our own
                 // controller for loss counters instead.
                 var now = DateTimeOffset.UtcNow;
-                if (!stopped && owned && now - lastQuery >= TimeSpan.FromSeconds(1))
+                if (state is { Stopped: false } && owned && now - lastQuery >= TimeSpan.FromSeconds(1))
                 {
                     lastQuery = now;
                     using var props = new Native.PropertiesBuffer(name);
@@ -130,13 +119,7 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
         private void CheckLoss(IntPtr pointer)
         {
             var p = Marshal.PtrToStructure<Native.Properties>(pointer);
-            uint buffers = p.RealtimeBuffersLost + p.LogBuffersLost;
-            if (p.EventsLost > lost || buffers > lostBuffers)
-            {
-                lost = p.EventsLost;
-                lostBuffers = buffers;
-                Gap("ETW events lost");
-            }
+            state?.CheckLoss(p.EventsLost, p.RealtimeBuffersLost, p.LogBuffersLost, DateTimeOffset.UtcNow);
         }
 
         private void OnEvent(IntPtr pointer)
@@ -146,7 +129,7 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
                 try
                 {
                     var record = Marshal.PtrToStructure<Native.EventRecord>(pointer);
-                    decoder.Decode(record.Header, traceStartedUtc, cutoff,
+                    state!.Decode(record.Header,
                         name => Native.Number(pointer, name), name => Native.String(pointer, name));
                 }
                 catch (Exception ex) when (ex is Win32Exception or ArgumentException or OverflowException or InvalidOperationException)
@@ -174,36 +157,26 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
 
         public bool CanStop(DateTimeOffset now)
         {
-            lock (gate) return !evidence.HasTrackedProcesses;
+            lock (gate) return state!.CanStop;
         }
 
         public void Complete()
         {
-            lock (gate) completedNormally = !evidence.HasTrackedProcesses;
+            lock (gate) state!.Complete();
         }
 
         public void Dispose()
         {
             lock (gate)
             {
-                if (stopped) return;
-                cutoff = DateTimeOffset.UtcNow;
-                stopped = true;
-                if (evidence.HasTrackedProcesses) evidence.Gap("Tracking ended with outstanding processes", cutoff.Value);
-                else if (!completedNormally) evidence.Gap("Tracking canceled before completion", cutoff.Value);
+                if (!state!.Stop(DateTimeOffset.UtcNow)) return;
             }
             StopNative();
             pump?.GetAwaiter().GetResult();
             if (logfile != IntPtr.Zero) { Marshal.FreeHGlobal(logfile); logfile = IntPtr.Zero; }
             lock (gate)
             {
-                if (partial) evidence.Gap("Trace coverage incomplete", DateTimeOffset.UtcNow);
-                var report = evidence.Snapshot("Stopped");
-                if (discard || report.Gaps.Contains("Events out of order") ||
-                    report.Gaps.Contains("Duplicate file request"))
-                    report = report with { Files = Array.Empty<InstallerTraceFile>() };
-                report = report with { TraceStartedUtc = traceStartedUtc };
-                completed(report with { Status = partial || report.Gaps.Count > 0 ? "Partial" : "Stopped" });
+                completed(state!.Report());
             }
         }
     }
