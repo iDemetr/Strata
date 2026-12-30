@@ -29,7 +29,7 @@ public static partial class PathIndex
         {
             connection.Open();
             connection.EnableExtensions(false);
-            connection.CreateCollation("STRATA_PATH", (a, b) => Paths.Compare(a, b));
+            RegisterPathCollation(connection);
             connection.CreateFunction<string, string, long>("strata_contains",
                 (value, query) => value.Contains(query, StringComparison.OrdinalIgnoreCase) ? 1L : 0L,
                 isDeterministic: true);
@@ -344,6 +344,32 @@ public static partial class PathIndex
             foreach (var name in new[] { "$path", "$directory", "$write", "$seen", "$stale", "$size", "$metadata" })
                 command.Parameters.AddWithValue(name, DBNull.Value);
             command.Prepare();
+            using var seenCommand = connection.CreateCommand();
+            seenCommand.Transaction = transaction;
+            seenCommand.CommandText = "UPDATE Entries SET LastSeen=$seen WHERE Path >= $first AND Path <= $last AND Stale=0";
+            var seenValue = seenCommand.Parameters.AddWithValue("$seen", "");
+            var firstPath = seenCommand.Parameters.AddWithValue("$first", "");
+            var lastPath = seenCommand.Parameters.AddWithValue("$last", "");
+            seenCommand.Prepare();
+            string? firstSeenPath = null, lastSeenPath = null;
+            DateTimeOffset seenTime = default;
+            var seenCount = 0;
+            void FlushSeen()
+            {
+                if (seenCount == 0) return;
+                progress?.Check();
+                seenValue.Value = seenTime.ToString("O", CultureInfo.InvariantCulture);
+                firstPath.Value = firstSeenPath!;
+                lastPath.Value = lastSeenPath!;
+                seenCommand.ExecuteNonQuery();
+                for (var i = 0; i < seenCount; i++)
+                {
+                    progress?.Saved();
+                    progress?.Check();
+                }
+                seenCount = 0;
+                firstSeenPath = lastSeenPath = null;
+            }
             var previousPosition = 0;
             foreach (var entry in index.Entries)
             {
@@ -354,6 +380,8 @@ public static partial class PathIndex
                     var entries = previous!.Entries;
                     while (previousPosition < entries.Length && Paths.Compare(entries[previousPosition].Path, entry.Path) < 0)
                     {
+                        // A missing previous path must not be included in the update range.
+                        FlushSeen();
                         progress?.Check();
                         progress?.Tick();
                         previousPosition++;
@@ -362,6 +390,26 @@ public static partial class PathIndex
                         old = entries[previousPosition++];
                 }
                 else remaining!.Remove(entry.Path, out old);
+                if (orderedPrevious && old is { Stale: false } && !entry.Stale &&
+                    string.Equals(old.Path, entry.Path, StringComparison.Ordinal) &&
+                    old.IsDirectory == entry.IsDirectory &&
+                    (old.LastWriteUtc is { } oldWrite
+                        ? entry.LastWriteUtc is { } newWrite && oldWrite.EqualsExact(newWrite)
+                        : entry.LastWriteUtc == null) &&
+                    old.SizeBytes == entry.SizeBytes && old.Metadata == entry.Metadata &&
+                    !old.LastSeenUtc.EqualsExact(entry.LastSeenUtc))
+                {
+                    if (seenCount > 0 && !seenTime.EqualsExact(entry.LastSeenUtc)) FlushSeen();
+                    if (seenCount == 0)
+                    {
+                        firstSeenPath = entry.Path;
+                        seenTime = entry.LastSeenUtc;
+                    }
+                    lastSeenPath = entry.Path;
+                    if (++seenCount == 4096) FlushSeen();
+                    continue;
+                }
+                FlushSeen();
                 if (old == entry)
                 {
                     progress?.Saved();
@@ -377,6 +425,7 @@ public static partial class PathIndex
                 command.ExecuteNonQuery();
                 progress?.Saved();
             }
+            FlushSeen();
             command.Parameters.Clear();
             command.CommandText = "DELETE FROM Entries WHERE Path=$path";
             var deletePath = command.Parameters.AddWithValue("$path", "");

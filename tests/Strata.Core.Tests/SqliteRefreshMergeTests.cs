@@ -97,8 +97,10 @@ public sealed class SqliteRefreshMergeTests(ITestOutputHelper output)
         Assert.Equal(previous.RefreshedUtc, actual.RefreshedUtc);
     }
 
-    [Fact]
-    public void ReportAllocationsForUnchangedSortedRefresh()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReportAllocationsForSortedRefresh(bool updateSeenTimes)
     {
         using var fixture = new ConfinedFixture();
         var db = fixture.FileAt("index.sqlite");
@@ -109,14 +111,23 @@ public sealed class SqliteRefreshMergeTests(ITestOutputHelper output)
         var initial = new PathIndexDocument(1, [root], entries, [], Time);
         PathIndex.WriteDatabase(db, initial, null);
         var previous = PathIndex.ReadDatabase(db, out var revision);
-        var next = previous with { RefreshedUtc = Time.AddMinutes(1) };
+        var seen = Time.AddMinutes(1);
+        var expected = updateSeenTimes
+            ? previous.Entries.Select(row => row with { LastSeenUtc = seen }).ToArray()
+            : previous.Entries;
+        var next = previous with { Entries = expected, RefreshedUtc = seen };
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var before = GC.GetAllocatedBytesForCurrentThread();
         PathIndex.WriteDatabase(db, next, revision, previous);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        output.WriteLine($"Allocated bytes for 32768 unchanged sorted rows: {allocated}");
+        clock.Stop();
+        output.WriteLine($"32768 sorted rows, update seen times: {updateSeenTimes}, allocated bytes: {allocated}, elapsed: {clock.Elapsed}");
         var actual = PathIndex.ReadDatabase(db, out var newRevision);
         Assert.NotEqual(revision, newRevision);
+        Assert.Equal(next.Version, actual.Version);
+        Assert.Equal(next.Roots, actual.Roots);
+        Assert.Equal(next.Issues, actual.Issues);
         Assert.Equal(next.RefreshedUtc, actual.RefreshedUtc);
-        Assert.Equal(entries, actual.Entries);
+        Assert.Equal(expected, actual.Entries);
     }
 }
