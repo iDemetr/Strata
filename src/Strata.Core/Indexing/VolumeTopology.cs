@@ -103,9 +103,20 @@ public sealed record VolumeTopology(DateTimeOffset EnumeratedUtc, IndexedVolume[
 
     internal static bool SameVolume(string path, VolumeTopology? before, VolumeTopology after)
     {
-        var a = new MountLookup(before).Owner(path).Volume;
-        var b = new MountLookup(after).Owner(path).Volume;
-        return a != null && b != null && StringComparer.OrdinalIgnoreCase.Equals(a.Identity, b.Identity);
+        return new VolumeComparison(before, after).SameVolume(path);
+    }
+
+    internal sealed class VolumeComparison(VolumeTopology? before, VolumeTopology after)
+    {
+        private readonly MountLookup oldMounts = new(before);
+        private readonly MountLookup newMounts = new(after);
+
+        internal bool SameVolume(string path)
+        {
+            var a = oldMounts.Owner(path).Volume;
+            var b = newMounts.Owner(path).Volume;
+            return a != null && b != null && StringComparer.OrdinalIgnoreCase.Equals(a.Identity, b.Identity);
+        }
     }
 
     internal bool Valid()

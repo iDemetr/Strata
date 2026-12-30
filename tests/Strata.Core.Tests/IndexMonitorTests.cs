@@ -187,4 +187,69 @@ public sealed class IndexMonitorTests
         Assert.Empty(PathIndex.ReadJournal(result, now.AddSeconds(2)));
         Assert.Contains(result.MonitorGaps!, g => g.Reason == "EventOverflow");
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SameStatHintsInvalidateOnlyDirectMetadataEvenDuringReconciliation(bool forceReconcile)
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("metadata.sqlite");
+        var root = fixture.PathFor("fictional");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var exe = Path.Combine(root, "first.exe");
+        var link = Path.Combine(root, "second.lnk");
+        var other = Path.Combine(root, "other.exe");
+        var source = new ModelSource(root);
+        source.Nodes.AddRange([new(exe, false, now, SizeBytes: 4), new(link, false, now, SizeBytes: 4),
+            new(other, false, now, SizeBytes: 4)]);
+        var index = PathIndex.Build([root], source, now: now);
+        index = index with { Entries = index.Entries.Select(e =>
+            e.Path == exe || e.Path == other ? e with { Metadata = new(null, null, "PeEmpty") } :
+            e.Path == link ? e with { Metadata = new(null, null, "ShortcutUnsupported") } : e).ToArray() };
+        index = PathIndex.ConfigureJournal(index, [root], TimeSpan.FromDays(1), now);
+        PathIndex.WriteDatabase(database, index, null);
+        using var monitor = new IndexMonitor(database, source);
+        monitor.Tick(now.AddSeconds(1));
+        source.Send(exe, IndexChangeKind.Modify);
+        source.SendMove(link, exe);
+        if (forceReconcile) source.Send(null, IndexChangeKind.Offline);
+        monitor.Tick(now.AddSeconds(2));
+        var saved = PathIndex.Load(database);
+        Assert.Null(Assert.Single(saved.Entries, e => e.Path == exe).Metadata);
+        Assert.Null(Assert.Single(saved.Entries, e => e.Path == link).Metadata);
+        Assert.Equal("PeEmpty", Assert.Single(saved.Entries, e => e.Path == other).Metadata?.Issue);
+        Assert.Empty(PathIndex.ReadJournal(saved, now.AddSeconds(2)));
+    }
+
+    [Fact]
+    public void VerifiedExecutableChangesStillProduceIncrementalJournalEvents()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("incremental.sqlite");
+        var root = fixture.PathFor("fictional");
+        var exe = Path.Combine(root, "first.exe");
+        var moved = Path.Combine(root, "moved.exe");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new ModelSource(root);
+        source.Nodes.Add(new(exe, false, now, SizeBytes: 4));
+        var index = PathIndex.ConfigureJournal(PathIndex.Build([root], source, now: now), [root], TimeSpan.FromDays(1), now);
+        index = index with { Entries = index.Entries.Select(e =>
+            e.Path == exe ? e with { Metadata = new(null, null, "PeEmpty") } : e).ToArray() };
+        PathIndex.WriteDatabase(database, index, null);
+        using var monitor = new IndexMonitor(database, source);
+        monitor.Tick(now.AddSeconds(1));
+        source.Nodes[0] = new(exe, false, now.AddSeconds(2), SizeBytes: 5);
+        source.Send(exe, IndexChangeKind.Modify);
+        monitor.Tick(now.AddSeconds(2));
+        source.Nodes[0] = new(moved, false, now.AddSeconds(2), SizeBytes: 5);
+        source.SendMove(exe, moved);
+        monitor.Tick(now.AddSeconds(3));
+        var saved = PathIndex.Load(database);
+        var journal = PathIndex.ReadJournal(saved, now.AddSeconds(3));
+        Assert.Equal(2, journal.Length);
+        Assert.Contains(journal, e => e.Kind == IndexChangeKind.Modify && e.Path == exe);
+        Assert.Contains(journal, e => e.Kind == IndexChangeKind.Move && e.Destination == moved);
+        Assert.Null(Assert.Single(saved.Entries, e => e.Path == moved).Metadata);
+    }
 }

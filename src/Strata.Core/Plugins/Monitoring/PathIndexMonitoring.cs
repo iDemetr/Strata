@@ -20,25 +20,58 @@ public static partial class PathIndex
         new VerifiedVolumeSource(observation, new FileSystemSource());
 
     internal static PathIndexDocument MonitorReconcileVolumes(string path, VolumeEnumeration observation,
-        IPathIndexSource source, DateTimeOffset now, string scope, CancellationToken cancellation)
+        IPathIndexSource source, DateTimeOffset now, string scope, CancellationToken cancellation,
+        IReadOnlySet<string>? metadataInvalidations = null)
     {
+        var progress = new IndexBuildProgress(null, cancellation);
+        progress.Check();
         path = Full(path);
-        var previous = OpenForUpdate(path, out var revision);
+        var previous = OpenForUpdate(path, out var revision, progress);
         CheckMonitorScope(previous, scope);
-        var rebuilt = BuildAllVolumes(new FixedTopologySource(observation), source, previous, now, path);
-        var old = previous.Entries.ToDictionary(e => e.Path, Paths);
-        rebuilt = rebuilt with
-        {
-            Entries = rebuilt.Entries.Select(e =>
-                VolumeTopology.SameVolume(e.Path, previous.Topology, rebuilt.Topology!) &&
-                old.TryGetValue(e.Path, out var prior) && !e.Stale && !prior.Stale &&
-                e.IsDirectory == prior.IsDirectory && e.LastWriteUtc == prior.LastWriteUtc &&
-                e.SizeBytes == prior.SizeBytes ? e with { Metadata = prior.Metadata } : e).ToArray(),
+        var rebuilt = BuildAllVolumesCore(new FixedTopologySource(observation), source, previous, now, path, progress);
+        rebuilt = RestoreMonitorMetadata(previous, rebuilt, true, progress, metadataInvalidations) with {
             MonitorGaps = previous.MonitorGaps, MonitorCheckpointUtc = previous.MonitorCheckpointUtc
         };
-        cancellation.ThrowIfCancellationRequested();
-        SaveCore(path, rebuilt, revision, true, previous);
+        progress.Check();
+        SaveCore(path, rebuilt, revision, true, previous, progress);
         return rebuilt;
+    }
+
+    private static PathIndexDocument RestoreMonitorMetadata(PathIndexDocument previous, PathIndexDocument rebuilt,
+        bool compareVolumes, IndexBuildProgress progress, IReadOnlySet<string>? invalidations)
+    {
+        var old = new Dictionary<string, IndexEntry>(Paths);
+        foreach (var entry in previous.Entries)
+        {
+            progress.Check();
+            if (!entry.Stale && entry.Metadata != null) old.Add(entry.Path, entry);
+        }
+        if (old.Count == 0 && (invalidations == null || invalidations.Count == 0)) return rebuilt;
+        var volumes = compareVolumes ? new VolumeTopology.VolumeComparison(previous.Topology, rebuilt.Topology!) : null;
+        IndexEntry[]? changed = null;
+        for (var i = 0; i < rebuilt.Entries.Length; i++)
+        {
+            progress.Check();
+            var entry = rebuilt.Entries[i];
+            // Inaccessible entries retain their last known historical evidence.
+            if (entry.Stale) continue;
+            if (invalidations?.Contains(entry.Path) == true)
+            {
+                if (entry.Metadata != null)
+                {
+                    changed ??= (IndexEntry[])rebuilt.Entries.Clone();
+                    changed[i] = entry with { Metadata = null };
+                }
+                continue;
+            }
+            if (!old.TryGetValue(entry.Path, out var prior) ||
+                entry.IsDirectory != prior.IsDirectory || entry.LastWriteUtc != prior.LastWriteUtc ||
+                entry.SizeBytes != prior.SizeBytes || volumes?.SameVolume(entry.Path) == false ||
+                ReferenceEquals(entry.Metadata, prior.Metadata)) continue;
+            changed ??= (IndexEntry[])rebuilt.Entries.Clone();
+            changed[i] = entry with { Metadata = prior.Metadata };
+        }
+        return changed == null ? rebuilt : rebuilt with { Entries = changed };
     }
 
     internal static IndexEntry? MonitorLookup(string path, string entry, string scope, out string revision)
@@ -82,24 +115,19 @@ public static partial class PathIndex
     }
 
     internal static void MonitorReconcile(string path, IPathIndexSource source, DateTimeOffset now, string scope,
-        CancellationToken cancellation)
+        CancellationToken cancellation, IReadOnlySet<string>? metadataInvalidations = null)
     {
+        var progress = new IndexBuildProgress(null, cancellation);
+        progress.Check();
         path = Full(path);
-        var previous = OpenForUpdate(path, out var revision);
+        var previous = OpenForUpdate(path, out var revision, progress);
         CheckMonitorScope(previous, scope);
         // Keep the saved scope. Newly mounted volumes are never added by monitoring.
         var rebuilt = previous.Roots.Length == 0 ? previous :
-            Build(previous.Roots, source, previous, now, path) with
+            BuildCore(previous.Roots, source, previous, now, path, null, progress) with
             { AllVolumes = previous.AllVolumes, Topology = previous.Topology };
-        var old = previous.Entries.ToDictionary(e => e.Path, Paths);
-        rebuilt = rebuilt with
-        {
-            Entries = rebuilt.Entries.Select(e =>
-                old.TryGetValue(e.Path, out var prior) && !e.Stale && !prior.Stale &&
-                e.IsDirectory == prior.IsDirectory && e.LastWriteUtc == prior.LastWriteUtc &&
-                e.SizeBytes == prior.SizeBytes ? e with { Metadata = prior.Metadata } : e).ToArray()
-        };
-        cancellation.ThrowIfCancellationRequested();
-        SaveCore(path, rebuilt, revision, true, previous);
+        rebuilt = RestoreMonitorMetadata(previous, rebuilt, false, progress, metadataInvalidations);
+        progress.Check();
+        SaveCore(path, rebuilt, revision, true, previous, progress);
     }
 }

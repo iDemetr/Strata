@@ -13,6 +13,8 @@ public sealed class IndexMonitor : IDisposable
     private string? topologySignature;
     private string scope;
     private readonly ConcurrentQueue<MonitorHint> hints = new();
+    // Keep invalidations until a reconciliation commits, including across cancellation.
+    private readonly HashSet<string> metadataInvalidations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> unavailable = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<MonitorGap> gaps;
     private int queued;
@@ -138,14 +140,30 @@ public sealed class IndexMonitor : IDisposable
             if (hint.Path == null) { reconcile = true; continue; }
             if (!roots.Any(r => PathIndex.MonitorWithin(hint.Path, r)) ||
                 PathIndex.MonitorExcluded(hint.Path, path)) continue;
+            void Invalidate(string candidate)
+            {
+                if (candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                    candidate.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                    metadataInvalidations.Add(candidate);
+            }
+            Invalidate(hint.Path);
             if (hint.Destination != null && (!roots.Any(r => PathIndex.MonitorWithin(hint.Destination, r)) ||
                 PathIndex.MonitorExcluded(hint.Destination, path)))
             {
                 reconcile = true;
                 continue;
             }
+            if (hint.Destination != null) Invalidate(hint.Destination);
             if (pending.TryGetValue(hint.Path, out var earlier) && earlier.Kind == IndexChangeKind.Create && hint.Kind == IndexChangeKind.Modify) continue;
             pending[hint.Path] = hint;
+        }
+        // A previous cancelled cycle may have drained hints before committing their invalidations.
+        if (metadataInvalidations.Count > 0)
+        {
+            var destinations = pending.Values.Where(h => h.Destination != null)
+                .Select(h => h.Destination!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (metadataInvalidations.Any(p => !pending.ContainsKey(p) && !destinations.Contains(p)))
+                reconcile = true;
         }
         if (!reconcile)
         {
@@ -169,7 +187,8 @@ public sealed class IndexMonitor : IDisposable
                 try
                 {
                     var header = PathIndex.MonitorReconcileVolumes(path, observation,
-                        new CancellableSource(volumes.VerifiedSource(observation), cancellation), now, scope, cancellation);
+                        new CancellableSource(volumes.VerifiedSource(observation), cancellation), now, scope, cancellation,
+                        metadataInvalidations);
                     scope = PathIndex.MonitorScope(header);
                     if (!roots.SequenceEqual(header.Roots, StringComparer.OrdinalIgnoreCase))
                     {
@@ -184,12 +203,15 @@ public sealed class IndexMonitor : IDisposable
                 {
                     // A reused mount or journal boundary cannot inherit the old index.
                     foreach (var root in roots) Gap(root, lastCheckpoint, now, "TopologyUnresolved");
-                    PathIndex.MonitorReconcile(path, new CancellableSource(source, cancellation), now, scope, cancellation);
+                    PathIndex.MonitorReconcile(path, new CancellableSource(source, cancellation), now, scope, cancellation,
+                        metadataInvalidations);
                 }
             }
-            else PathIndex.MonitorReconcile(path, new CancellableSource(source, cancellation), now, scope, cancellation);
+            else PathIndex.MonitorReconcile(path, new CancellableSource(source, cancellation), now, scope, cancellation,
+                metadataInvalidations);
             lastReconcile = now;
         }
+        metadataInvalidations.Clear();
         // A watcher can overflow while the listing is being rebuilt. Preserve the
         // uncertainty through this checkpoint and require another reconciliation.
         if (Interlocked.Exchange(ref lost, 0) != 0)
@@ -247,7 +269,9 @@ public sealed class IndexMonitor : IDisposable
         else
         {
             if (node.IsDirectory || old?.IsDirectory == true || old?.Stale == true) return false;
-            if (old != null && old.LastWriteUtc == node.LastWriteUtc && old.SizeBytes == node.SizeBytes) return true;
+            // Equal stat values cannot establish that cached content evidence is unchanged.
+            if (old != null && old.LastWriteUtc == node.LastWriteUtc && old.SizeBytes == node.SizeBytes)
+                return old.Metadata == null;
             if (old == null && hint.Kind != IndexChangeKind.Create ||
                 old != null && hint.Kind != IndexChangeKind.Modify) return false;
             change = new(old == null ? IndexChangeKind.Create : IndexChangeKind.Modify, item, node);
