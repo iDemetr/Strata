@@ -2,11 +2,15 @@ namespace CORE.Indexing;
 
 public enum IndexSearchMode { Name, Path }
 public sealed record IndexEntry(string Path, bool IsDirectory, DateTimeOffset? LastWriteUtc,
-    DateTimeOffset LastSeenUtc, bool Stale);
-public sealed record IndexNode(string Path, bool IsDirectory, DateTimeOffset? LastWriteUtc, bool IsRedirect = false);
+    DateTimeOffset LastSeenUtc, bool Stale, long? SizeBytes = null);
+public sealed record IndexNode(string Path, bool IsDirectory, DateTimeOffset? LastWriteUtc, bool IsRedirect = false,
+    long? SizeBytes = null);
 public sealed record IndexIssue(string Path, string Reason);
 public sealed record PathIndexDocument(int Version, string[] Roots, IndexEntry[] Entries,
-    IndexIssue[] Issues, DateTimeOffset RefreshedUtc);
+    IndexIssue[] Issues, DateTimeOffset RefreshedUtc)
+{
+    public bool AllVolumes { get; init; }
+}
 
 /// <summary>Returns a complete directory listing or throws if it cannot be read completely.</summary>
 public interface IPathIndexSource
@@ -14,10 +18,34 @@ public interface IPathIndexSource
     IReadOnlyList<IndexNode> ReadDirectory(string path);
 }
 
+public interface IVolumeRootSource
+{
+    string[] GetRoots();
+}
+
 public static partial class PathIndex
 {
     private const int Version = 1;
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+
+    /// <summary>Retain disappeared volume roots as unavailable on subsequent all-volume builds.</summary>
+    public static PathIndexDocument BuildAllVolumes(IVolumeRootSource volumes, IPathIndexSource source,
+        PathIndexDocument? previous = null, DateTimeOffset? now = null, string? excludedPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(volumes);
+        ArgumentNullException.ThrowIfNull(source);
+        var current = volumes.GetRoots().Select(Full).ToHashSet(Paths);
+        var roots = current.Concat(previous is { AllVolumes: true } ? previous.Roots : [])
+            .Distinct(Paths).ToArray();
+        var missing = roots.Where(root => !current.Contains(root)).ToHashSet(Paths);
+        return Build(roots, new VolumeSource(source, missing), previous, now, excludedPath) with { AllVolumes = true };
+    }
+
+    private sealed class VolumeSource(IPathIndexSource source, HashSet<string> missing) : IPathIndexSource
+    {
+        public IReadOnlyList<IndexNode> ReadDirectory(string path) => missing.Contains(path)
+            ? throw new DriveNotFoundException() : source.ReadDirectory(path);
+    }
 
     /// <summary>Build from explicitly selected roots. Previous paths are never used as traversal inputs.</summary>
     public static PathIndexDocument Build(IEnumerable<string> roots, IPathIndexSource source,
@@ -43,7 +71,8 @@ public static partial class PathIndex
             {
                 children = source.ReadDirectory(directory);
                 if (children == null || children.Any(n => n == null || !Canonical(n.Path) ||
-                    !Paths.Equals(Path.GetDirectoryName(n.Path), directory)) ||
+                    !Paths.Equals(Path.GetDirectoryName(n.Path), directory) || n.SizeBytes is < 0 ||
+                    n.IsDirectory && n.SizeBytes != null) ||
                     children.Select(n => n.Path).Distinct(Paths).Count() != children.Count)
                     throw new IOException("Invalid directory listing.");
             }
@@ -89,7 +118,7 @@ public static partial class PathIndex
                     issues.Add(new(node.Path, "RedirectSkipped"));
                     continue;
                 }
-                entries[node.Path] = new(node.Path, node.IsDirectory, node.LastWriteUtc, timestamp, false);
+                entries[node.Path] = new(node.Path, node.IsDirectory, node.LastWriteUtc, timestamp, false, node.SizeBytes);
                 if (node.IsDirectory) pending.Enqueue(node.Path);
             }
         }

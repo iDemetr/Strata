@@ -40,6 +40,7 @@ public static partial class PathIndex
             index.Roots.Distinct(Paths).Count() != index.Roots.Length ||
             index.Entries == null || index.Issues == null ||
             index.Entries.Any(e => e == null || !Canonical(e.Path) || e.LastSeenUtc == default ||
+                e.SizeBytes is < 0 || e.IsDirectory && e.SizeBytes != null ||
                 !index.Roots.Any(root => Within(e.Path, root))) ||
             index.Entries.Select(e => e.Path).Distinct(Paths).Count() != index.Entries.Length ||
             index.Issues.Any(i => i == null || !Canonical(i.Path) || string.IsNullOrWhiteSpace(i.Reason) ||
@@ -95,6 +96,18 @@ public static partial class PathIndex
 
     /// <summary>Explicit filesystem refresh. The output and its temporary files are excluded.</summary>
     public static PathIndexDocument Refresh(string indexPath, IEnumerable<string> roots)
+        => RefreshCore(indexPath, roots, null);
+
+    /// <summary>Explicitly index all enumerated volume roots, retaining unavailable previous volumes.</summary>
+    public static PathIndexDocument RefreshAllVolumes(string indexPath)
+        => RefreshCore(indexPath, null, new SystemVolumeRoots());
+
+    private sealed class SystemVolumeRoots : IVolumeRootSource
+    {
+        public string[] GetRoots() => DriveInfo.GetDrives().Select(d => d.Name).ToArray();
+    }
+
+    private static PathIndexDocument RefreshCore(string indexPath, IEnumerable<string>? roots, IVolumeRootSource? volumes)
     {
         indexPath = Full(indexPath);
         EnsurePlainParent(indexPath);
@@ -106,7 +119,10 @@ public static partial class PathIndex
             expected = File.ReadAllBytes(indexPath);
             previous = Decode(expected);
         }
-        var index = Build(roots, new FileSystemSource(), previous, excludedPath: indexPath);
+        var source = new FileSystemSource();
+        var index = volumes == null
+            ? Build(roots!, source, previous, excludedPath: indexPath)
+            : BuildAllVolumes(volumes, source, previous, excludedPath: indexPath);
         SaveCore(indexPath, index, expected, true);
         return index;
     }
@@ -145,7 +161,8 @@ public static partial class PathIndex
                 var attributes = item.Attributes;
                 var redirect = attributes.HasFlag(FileAttributes.ReparsePoint);
                 nodes.Add(new(item.FullName, attributes.HasFlag(FileAttributes.Directory),
-                    redirect ? null : item.LastWriteTimeUtc, redirect));
+                    redirect ? null : item.LastWriteTimeUtc, redirect,
+                    !redirect && item is FileInfo file ? file.Length : null));
             }
             return nodes;
         }
