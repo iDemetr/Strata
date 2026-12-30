@@ -6,7 +6,10 @@ namespace CORE.Library;
 public class AppLibrary
 {
     public sealed record FolderBinding(string ProductId, string Name, string InstallationPath, string FolderPath, string Role);
+    public sealed record InstallationBinding(string ProductId, string Name, string InstallationPath);
     private readonly List<FolderBinding> _bindings = [];
+    private readonly List<InstallationBinding> _installations = [];
+    private readonly Dictionary<string, string[]> _exclusions = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyList<FolderBinding> FolderBindings => _bindings;
 
     /// <summary>Build explicit associations from catalog records without probing their paths.</summary>
@@ -17,8 +20,7 @@ public class AppLibrary
         {
             var id = entry.Id.ToString("N");
             library._products.Add(id, new Product(entry.DisplayName ?? entry.DetectedName, TypeEntity.Application, id));
-            foreach (var folder in entry.Folders.Where(f => !CatalogStore.IsExcluded(entry, f.Path)))
-                library._bindings.Add(new(id, entry.DisplayName ?? entry.DetectedName, entry.Path, folder.Path, folder.Role));
+            library.AddBindings(id, entry.DisplayName ?? entry.DetectedName, entry.Path, entry.Folders, entry.Exclusions);
         }
         return library;
     }
@@ -26,14 +28,30 @@ public class AppLibrary
     public FolderBinding[] BindingsFor(string folder)
     {
         var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        return _bindings.Where(b => PathComparer.Equals(path, b.FolderPath) ||
-            path.StartsWith(Path.EndsInDirectorySeparator(b.FolderPath) ? b.FolderPath :
-                b.FolderPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return _bindings.Where(b => Within(b.FolderPath, path) && !CatalogStore.IsExcluded(_exclusions[b.ProductId], path)).ToArray();
     }
 
-    internal void AddBindings(string id, string name, string installation, IEnumerable<CatalogFolder> folders)
+    /// <summary>Return entries registered at this exact folder, without asserting folder ownership.</summary>
+    public InstallationBinding[] InstallationsFor(string folder)
     {
-        foreach (var folder in folders)
+        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        return _installations.Where(i => PathComparer.Equals(i.InstallationPath, path) &&
+            !CatalogStore.IsExcluded(_exclusions[i.ProductId], path)).ToArray();
+    }
+
+    private static bool Within(string root, string path) => PathComparer.Equals(root, path) ||
+        path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase);
+
+    internal bool IsExcludedFor(string productId, string folder) =>
+        _exclusions.TryGetValue(productId, out var exclusions) && CatalogStore.IsExcluded(exclusions, folder);
+
+    internal void AddBindings(string id, string name, string installation, IEnumerable<CatalogFolder> folders,
+        string[] exclusions)
+    {
+        _installations.Add(new(id, name, installation));
+        _exclusions.Add(id, exclusions);
+        foreach (var folder in folders.Where(f => !CatalogStore.IsExcluded(exclusions, f.Path)))
             _bindings.Add(new(id, name, installation, folder.Path, folder.Role));
     }
 

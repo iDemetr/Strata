@@ -31,6 +31,7 @@ public sealed record InstallationObservation(
     public string? CatalogId { get; init; }
     public CatalogFolder[] Folders { get; init; } = [];
     public string[] RegisteredEntryPoints { get; init; } = [];
+    public string[] Exclusions { get; init; } = [];
 }
 public sealed record IdentityChange(string Kind, string[] PreviousPaths, string[] CurrentPaths);
 
@@ -303,26 +304,35 @@ public static partial class CollectionHistory
         var history = Read(Path.GetFullPath(historyPath), null, false);
         var latest = history.Snapshots[^1];
         var lastSeen = new Dictionary<string, Snapshot>(Paths);
+        var records = new Dictionary<string, InstallationObservation>(Paths);
         foreach (var snapshot in history.Snapshots)
-            foreach (var key in snapshot.Products)
-                lastSeen[key] = snapshot;
+        {
+            if (snapshot.Installations == null)
+            {
+                foreach (var key in snapshot.Products) lastSeen[key] = snapshot;
+                continue;
+            }
+            foreach (var item in snapshot.Installations)
+                foreach (var key in item.CatalogId == null ? item.Paths : new[] { item.CatalogId })
+                {
+                    lastSeen[key] = snapshot;
+                    records[key] = item;
+                }
+        }
 
         var current = new AppLibrary();
         var former = new AppLibrary();
         foreach (var (key, snapshot) in lastSeen)
         {
             var library = ReferenceEquals(snapshot, latest) ? current : former;
-            library.Append(key, new Product(Path.GetFileName(key), TypeEntity.Application, key));
+            records.TryGetValue(key, out var item);
+            library.Append(key, new Product(item?.CatalogId != null ? item.ProductName : Path.GetFileName(key),
+                TypeEntity.Application, key));
+            if (item?.CatalogId != null && item.PhysicalPath != null)
+                library.AddBindings(item.CatalogId, item.ProductName, item.PhysicalPath, item.Folders, item.Exclusions);
         }
 
         var report = FolderInspector.Inspect(directory, current);
-        var bindings = new AppLibrary();
-        foreach (var item in latest.Installations ?? [])
-        {
-            if (item.CatalogId == null || item.PhysicalPath == null) continue;
-            bindings.AddBindings(item.CatalogId, item.ProductName, item.PhysicalPath, item.Folders);
-        }
-        report = report with { Associations = bindings.BindingsFor(report.Path) };
         var observations = report.Owners
             .Concat(FolderInspector.FindOwners(report.Path, former))
             .Select(owner => new OwnerObservation(owner, lastSeen[owner.Key].CapturedAtUtc,
@@ -421,6 +431,8 @@ public static partial class CollectionHistory
     }
 
     private static bool ValidCatalogEvidence(InstallationObservation item) =>
+        item.Exclusions != null && item.Exclusions.All(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p)) &&
+        (item.CatalogId != null || item.Exclusions.Length == 0) &&
         item.RegisteredEntryPoints != null && item.RegisteredEntryPoints.All(p => !string.IsNullOrWhiteSpace(p) &&
             Path.IsPathFullyQualified(p)) &&
         (item.CatalogId != null || item.RegisteredEntryPoints.Length == 0) &&

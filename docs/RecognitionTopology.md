@@ -223,9 +223,9 @@ while browsing records access issues.
 
 An executable name matching its folder is one signal. It cannot distinguish an
 independent application from a component by itself. A nested candidate without
-independent game or uninstaller evidence remains unresolved. An executable-bearing
-ancestor adds a competing component hypothesis. A matching nested executable
-with independent evidence can be a product candidate. These are inferences,
+independent game, uninstaller or managed sidecar evidence remains unresolved.
+An executable-bearing ancestor adds a competing component hypothesis. A matching
+nested executable with independent evidence can be a product candidate. These are inferences,
 and an uninstaller does not prove installation.
 
 Each executable retains a path, a proposed role, a stem-based group and reasons.
@@ -241,8 +241,15 @@ its contained product or module identities. Filename and directory evidence
 cannot establish ownership. CORE does not inspect PE metadata or the registry
 for these decisions.
 
-The library keeps directory keys for compatibility. Ambiguous executable choices
-do not establish an installation signature for history. Independent metadata
-review can refine hypotheses, but it does not authorize actions or transfer
-manual edits to another copy. A folder may contain several unrelated products,
-so a single directory key cannot represent every possible installation.
+The discovery library keeps directory keys for compatibility. Product
+hypotheses retain distinct executable entry points within that directory.
+Matching managed sidecar filenames can corroborate an entry point, while
+maintenance and support names remain separate hypotheses. Sidecars do not
+establish product ownership or prove that two entry points belong together.
+
+Catalog IDs can represent separate copies in the same folder when their
+registered executable targets differ. An explicitly added alternate stays
+with its selected ID. History records the selected target for each confirmed
+catalog copy. A replacement at the same path does not inherit the previous
+copy's settings. Ambiguous discovery alone does not establish an installation
+signature or authorize actions.

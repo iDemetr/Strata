@@ -153,6 +153,8 @@ static void PrintRoles(FolderReport report)
         Console.WriteLine($"{hint.Role} [{hint.Detector}, {hint.Score:0.##}] — {string.Join(", ", hint.Reasons)}");
     foreach (var binding in report.Associations)
         Console.WriteLine($"Explicit link: {binding.ProductId} | {binding.Name} | {binding.Role} | {binding.FolderPath}");
+    foreach (var installation in report.Installations)
+        Console.WriteLine($"Registered installation scope: {installation.ProductId} | {installation.Name} | {installation.InstallationPath}");
 }
 
 static void RunLegacyScan(string output)

@@ -198,6 +198,23 @@ and `--clear-tags` removes them. `--exe` selects another relative executable.
 The catalog stores the detected name separately from the display name. Edits
 change only the catalog and never launch, move or delete a copy.
 
+Several catalog copies can share a folder when they have distinct executable
+targets. Add each copy with its own relative executable and retain its ID.
+Settings, folder links and exclusions belong to that ID. A target already
+bound to another copy cannot be added to a second one.
+
+An alternate target belongs to the selected copy only after an explicit
+catalog edit. Register it with `target-add`, then use `edit --exe` to select
+it. The previous selection remains an alternate. Remove an unselected
+alternate with `target-remove`. These commands verify executable hashes and
+do not start the program.
+
+```powershell
+dotnet run --project src/Strata.Cli -- catalog target-add "catalog.json" $id "InkPadStudio.exe"
+dotnet run --project src/Strata.Cli -- catalog edit "catalog.json" $id --exe "InkPadStudio.exe"
+dotnet run --project src/Strata.Cli -- catalog target-remove "catalog.json" $id "InkPad.exe"
+```
+
 Launch is a separate, explicit action. In an isolated VM, use only a fictional dummy executable. The command starts the executable
 recorded for the selected catalog ID with the copy folder as its working
 directory. It passes no arguments and does not use a shell or select another
@@ -217,7 +234,7 @@ executable to verify its hash. Keep the catalog private.
 
 An explicit relink can retain the copy ID after a move. Select the destination
 folder and confirm it with `--confirm`. The destination executable must match
-the recorded hash, and the old location must be reliably checkable and no
+the recorded hashes for the selected and alternate targets, and the old location must be reliably checkable and no
 longer available as the recorded copy. An unavailable old location blocks
 relinking. Matching bytes alone cannot establish that a copy moved.
 Folder links and exclusions inside the old installation folder are rebased.

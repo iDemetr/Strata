@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CORE.History;
+using CORE.Library;
 
 namespace CORE.Indexing;
 
@@ -9,6 +10,7 @@ public sealed record ReviewInstallation(string Id, string Name, string Path)
 {
     public bool Confirmed { get; init; }
     public bool Ambiguous { get; init; }
+    public string[] Exclusions { get; init; } = [];
 }
 public sealed record ReviewScope(string InstallationId, string Path, string Kind, string? Role);
 public sealed record ReviewMatch(string InstallationId, string Kind, string Scope, string? Role);
@@ -45,16 +47,19 @@ public static class DirectoryReview
         var observed = (catalog ?? []).Where(i => i.PhysicalPath != null).ToArray();
         if (observed.Any(i => !Guid.TryParseExact(i.CatalogId ?? i.Id, "N", out var id) || id == Guid.Empty ||
                 string.IsNullOrWhiteSpace(i.ProductName) || !Canonical(i.PhysicalPath!) || i.Folders == null ||
+                i.Exclusions == null || i.Exclusions.Any(p => !Canonical(p)) ||
                 i.Folders.Any(f => !Canonical(f.Path) || string.IsNullOrWhiteSpace(f.Role)) ||
                 i.CatalogId == null && i.Folders.Length != 0) ||
             observed.Select(i => i.CatalogId ?? i.Id).Distinct(Paths).Count() != observed.Length)
             throw new InvalidDataException("Invalid catalog observations.");
         var installations = observed.Select(i => new ReviewInstallation(i.CatalogId ?? i.Id, i.ProductName, i.PhysicalPath!)
-            { Confirmed = i.CatalogId != null, Ambiguous = i.PassportIdentityAmbiguous })
+            { Confirmed = i.CatalogId != null, Ambiguous = i.PassportIdentityAmbiguous, Exclusions = i.Exclusions })
             .OrderBy(i => i.Path, Paths).ThenBy(i => i.Id, Paths).ToArray();
         var scopes = observed.SelectMany(i => new[] { new ReviewScope(i.CatalogId ?? i.Id, i.PhysicalPath!,
                     i.CatalogId == null ? "TentativeInstallationScope" : "InstallationScope", null) }
-                .Concat(i.Folders.Select(f => new ReviewScope(i.CatalogId!, f.Path, "ExplicitFolder", f.Role))))
+                .Where(s => !CatalogStore.IsExcluded(i.Exclusions, s.Path))
+                .Concat(i.Folders.Where(f => !CatalogStore.IsExcluded(i.Exclusions, f.Path))
+                    .Select(f => new ReviewScope(i.CatalogId!, f.Path, "ExplicitFolder", f.Role))))
             .OrderBy(s => s.Path, Paths).ThenBy(s => s.InstallationId, Paths).ToArray();
         var scopesByPath = scopes.ToLookup(s => s.Path, Paths);
         var ownersByName = installations.ToLookup(i => i.Name, Paths);
@@ -76,17 +81,18 @@ public static class DirectoryReview
             .Select(p => new IndexEntry(p, true, null, index.RefreshedUtc, false)));
         var directories = locations.Select(e =>
         {
-            var matches = Ancestors(e.Path).SelectMany(p => scopesByPath[p]).Select(s => new ReviewMatch(s.InstallationId,
+            bool Excluded(string id) => CatalogStore.IsExcluded(ownersById[id].Exclusions, e.Path);
+            var matches = Ancestors(e.Path).SelectMany(p => scopesByPath[p]).Where(s => !Excluded(s.InstallationId)).Select(s => new ReviewMatch(s.InstallationId,
                 Paths.Equals(e.Path, s.Path) ? s.Kind : s.Kind == "ExplicitFolder" ? "FolderScope" : s.Kind,
                 s.Path, s.Role)).ToList();
             var segments = e.Path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            foreach (var owner in segments.SelectMany(s => ownersByName[s]).DistinctBy(i => i.Id, Paths))
+            foreach (var owner in segments.SelectMany(s => ownersByName[s]).DistinctBy(i => i.Id, Paths).Where(i => !Excluded(i.Id)))
                 if (!matches.Any(m => Paths.Equals(m.InstallationId, owner.Id)))
                     matches.Add(new(owner.Id, "NameHint", owner.Path, null));
             var reasons = new List<string>();
             var evidence = new List<string>();
-            var explicitOwners = matches.Where(m => m.Kind == "ExplicitFolder").Select(m => m.InstallationId).Distinct(Paths).Count();
-            var scopedOwners = matches.Where(m => m.Kind is not ("NameHint" or "TentativeInstallationScope"))
+            var explicitOwners = matches.Where(m => m.Kind is "ExplicitFolder" or "FolderScope").Select(m => m.InstallationId).Distinct(Paths).Count();
+            var scopedOwners = matches.Where(m => m.Kind is "ExplicitFolder" or "FolderScope")
                 .Select(m => m.InstallationId).Distinct(Paths).Count();
             var possibleOwners = matches.Where(m => m.Kind != "NameHint").Select(m => m.InstallationId).Distinct(Paths).Count();
             if (explicitOwners > 1) reasons.Add("Shared");
@@ -235,7 +241,8 @@ public static class DirectoryReview
             review.Roots.Any(r => !Canonical(r)) || review.Installations == null || review.Scopes == null ||
             review.Directories == null || review.Issues == null || review.Statistics == null ||
             review.Installations.Any(i => i == null || !Guid.TryParseExact(i.Id, "N", out _) ||
-                string.IsNullOrWhiteSpace(i.Name) || !Canonical(i.Path)))
+                string.IsNullOrWhiteSpace(i.Name) || !Canonical(i.Path) || i.Exclusions == null ||
+                i.Exclusions.Any(p => !Canonical(p))))
             throw new InvalidDataException("Invalid directory review.");
         var ids = review.Installations.Select(i => i.Id).ToHashSet(Paths);
         var roots = review.Roots.ToHashSet(Paths);

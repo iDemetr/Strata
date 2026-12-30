@@ -62,7 +62,8 @@ public static partial class CollectionHistory
                 Id = id,
                 CatalogId = id,
                 PassportIdentityAmbiguous = false,
-                Folders = entry.Folders.Where(f => !CatalogStore.IsExcluded(entry, f.Path)).ToArray()
+                Folders = entry.Folders.Where(f => !CatalogStore.IsExcluded(entry, f.Path)).ToArray(),
+                Exclusions = entry.Exclusions
             });
         }
         foreach (var item in result.Where(i => i.CatalogId == null))

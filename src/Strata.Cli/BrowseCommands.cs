@@ -66,6 +66,7 @@ internal static class BrowseCommands
         }
         var entries = catalog == null ? [] : CatalogStore.Read(catalog);
         var checkedEntries = entries.Select(e => (Entry: e, Status: CatalogStore.Check(e))).ToArray();
+        var catalogCounts = checkedEntries.ToLookup(e => e.Entry.Path, StringComparer.OrdinalIgnoreCase);
         var used = new HashSet<Guid>();
         var rows = new List<Row>();
         if (discovery != null)
@@ -74,6 +75,7 @@ internal static class BrowseCommands
                 e.LaunchCandidates.Length > 0 || e.Components.Length > 0))
             {
                 var matches = checkedEntries.Where(e => !item.Ambiguous && item.Uncertainty == DiscoveryUncertainty.None &&
+                    catalogCounts[item.Path].Count() == 1 &&
                     e.Status == CatalogStatus.Available &&
                     string.Equals(e.Entry.Path, item.Path, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(Path.Combine(e.Entry.Path, e.Entry.Executable), item.MainExecutable,

@@ -10,6 +10,7 @@ public sealed record OwnerHint(string Name, string Key, string Segment, string R
 public sealed record FolderReport(string Path, string Outcome, FolderHint[] Candidates, OwnerHint[] Owners)
 {
     public AppLibrary.FolderBinding[] Associations { get; init; } = [];
+    public AppLibrary.InstallationBinding[] Installations { get; init; } = [];
     public PackHint[] PackHints { get; init; } = [];
     public PackConflict[] PackConflicts { get; init; } = [];
 }
@@ -54,7 +55,8 @@ public static class FolderInspector
         return new(path, decision.Outcome.ToString(), decision.Candidates.Select(Explain).ToArray(),
             library == null ? [] : FindOwners(path, library))
         {
-            Associations = library?.BindingsFor(path) ?? []
+            Associations = library?.BindingsFor(path) ?? [],
+            Installations = library?.InstallationsFor(path) ?? []
         };
     }
     // Inspect path components only. Never enumerate parent directories.
@@ -65,6 +67,7 @@ public static class FolderInspector
         {
             var matches = library.BestMatches(dir.Name)
                 .Where(m => m.Strategy is MatchStrategy.Exact or MatchStrategy.Alias)
+                .Where(m => m.Value is not Product product || !library.IsExcludedFor(product.Key, path))
                 .ToArray();
             if (matches.Length == 0)
                 continue;

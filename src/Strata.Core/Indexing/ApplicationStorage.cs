@@ -1,4 +1,5 @@
 using CORE.History;
+using CORE.Library;
 
 namespace CORE.Indexing;
 
@@ -72,7 +73,9 @@ public static class ApplicationStorage
             return reasons.ToArray();
         }).ToArray();
         var scopes = apps.Select(app => (app.PhysicalPath == null ? Array.Empty<string>() : new[] { app.PhysicalPath })
-            .Concat(app.Folders.Select(f => f.Path)).Distinct(Paths).ToArray()).ToArray();
+            .Concat(app.Folders.Select(f => f.Path)).Where(p => !CatalogStore.IsExcluded(app.Exclusions, p))
+            .Distinct(Paths).ToArray()).ToArray();
+        var excluded = apps.Select(app => app.Exclusions.ToHashSet(Paths)).ToArray();
         var unverifiedScopes = scopes.Select(paths => paths.Where(path => !indexed.TryGetValue(path, out var entry) ||
             !entry.IsDirectory || entry.Stale).ToArray()).ToArray();
         var owners = new Dictionary<string, HashSet<int>>(Paths);
@@ -100,8 +103,10 @@ public static class ApplicationStorage
         HashSet<int> Matching(string path)
         {
             var ids = new HashSet<int>();
-            foreach (var parent in Ancestors(path))
+            var ancestors = Ancestors(path).ToArray();
+            foreach (var parent in ancestors)
                 if (owners.TryGetValue(parent, out var found)) ids.UnionWith(found);
+            ids.RemoveWhere(id => ancestors.Any(excluded[id].Contains));
             return ids;
         }
 
@@ -124,10 +129,12 @@ public static class ApplicationStorage
         {
             foreach (var ancestor in Ancestors(issue.Path))
                 if (issueOwners.TryGetValue(ancestor, out var ids))
-                    foreach (var id in ids) issues[id][issue.Path] = issue;
+                    foreach (var id in ids.Where(id => !Ancestors(issue.Path).Any(excluded[id].Contains)))
+                        issues[id][issue.Path] = issue;
             // An inaccessible ancestor also affects a scope beneath it.
             if (scopeDescendants.TryGetValue(issue.Path, out var descendants))
-                foreach (var id in descendants) issues[id][issue.Path] = issue;
+                foreach (var id in descendants.Where(id => !Ancestors(issue.Path).Any(excluded[id].Contains)))
+                    issues[id][issue.Path] = issue;
         }
         var rows = apps.Select((app, i) => new ApplicationStorageRow(app.Id, app.ProductName, app.PhysicalPath,
             app.CatalogId == null || app.PassportIdentityAmbiguous || bindingReasons[i].Length != 0,

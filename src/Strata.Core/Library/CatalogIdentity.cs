@@ -69,9 +69,13 @@ public static partial class CatalogStore
 
     /// <summary>Exclusions mask a folder and its descendants for this copy only.</summary>
     public static bool IsExcluded(CatalogEntry entry, string folder)
+        => IsExcluded(entry.Exclusions, folder);
+
+    public static bool IsExcluded(IEnumerable<string> exclusions, string folder)
     {
+        if (exclusions is string[] { Length: 0 }) return false;
         var full = FullFolder(folder);
-        return entry.Exclusions.Any(root => Paths.Equals(full, root) ||
+        return exclusions.Any(root => Paths.Equals(full, root) ||
             full.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
                 StringComparison.OrdinalIgnoreCase));
     }
