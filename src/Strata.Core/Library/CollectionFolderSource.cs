@@ -99,6 +99,13 @@ internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.Can
                 foreach (var arch in arches.Where(a => DiscoverySignals.IsArchitecture(a.Name)))
                     if (!AddFiles(arch, true, release, files, issues)) return false;
             }
+            // Surface UI alternatives alongside bin without attributing child manifests to the parent.
+            else if (sub.Name.Equals("ui", StringComparison.OrdinalIgnoreCase))
+            {
+                var targets = Read(sub, () => sub.EnumerateFiles("*.exe", LocalOnly), issues);
+                if (targets is null) return false;
+                foreach (var target in targets) files.Add(new(target.FullName, false, release));
+            }
             else if ((Support.Contains(sub.Name) || DiscoverySignals.IsArchitecture(sub.Name)) &&
                 !AddFiles(sub, false, release, files, issues))
                 return false;

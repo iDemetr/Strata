@@ -6,6 +6,7 @@ internal static class HistoryCommands
     internal const string Help = """
         history owners <folder> <history>
         history installations <history>
+        history relationships <history>
         history confirm-uninstall <history> <installation-id> <ISO-8601-date> <source>
         history uninstalls <history>
         """;
@@ -15,6 +16,10 @@ internal static class HistoryCommands
         if (args.Length == 0 || args[0] != "history") return false;
         switch (args)
         {
+            case ["history", "relationships", var history]:
+                foreach (var row in CollectionHistory.Relationships(history))
+                    PrintRelationship(Console.Out, row);
+                break;
             case ["history", "installations", var history]:
                 foreach (var row in CollectionHistory.Installations(history))
                     Console.WriteLine($"{row.Id} | {row.Name} | {row.LastPath} | " +
@@ -44,4 +49,8 @@ internal static class HistoryCommands
         }
         return true;
     }
+
+    internal static void PrintRelationship(TextWriter output, InstallationRelationship row) =>
+        output.WriteLine($"Snapshot {row.SnapshotNumber} | {row.ObservedUtc:O} | {row.FromId} -> {row.ToId} | " +
+            $"{row.Kind} | {row.Status}{(row.IsContested ? " (contested)" : "")} | {row.Source} | {row.Evidence}");
 }

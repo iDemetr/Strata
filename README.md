@@ -175,6 +175,31 @@ dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --component Updat
 dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --artifact NuGetPackage --search "InkPad"
 ```
 
+Use `--explain` to compare a suggested user target with a possible principal
+process. A catalog selection remains separate. These commands never start a
+target or change a selection.
+
+```powershell
+dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --search InkPad --explain
+dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --search InkPad --explain --pe
+dotnet run --project src/Strata.Cli -- index recommend "index.json" "D:\Apps\InkPad"
+```
+
+Higher scores reflect stronger name and location matches. Zero keeps an
+alternative visible without recommending it. Equal leaders remain unresolved.
+A service can be the principal process without a user target. Names and
+locations give hypotheses only. A Steam or EOS API alone cannot establish
+a game. A matching adjacent executable manifest is filename evidence only.
+
+The optional `--pe` reads version resources from the displayed executable
+candidates. Product, company, versions and original filename are self-reported.
+They can help explain a renamed executable and never change the score.
+`index recommend` reads only the saved index. Supply an absolute folder from
+that index. It considers direct files and conventional nested locations such
+as `bin`, `ui` and architecture folders. Missing coverage or stale launch
+evidence can prevent a recommendation. No PE resources or shortcut targets
+are read from indexed paths.
+
 Artifact kinds include `WindowsPackage`, `PackageArchive`, `Plugin`,
 `Extension` and `NuGetPackage`. Artifact results are separate from products.
 `--artifact` selects one kind and can be combined with `--search` for names or
@@ -261,6 +286,26 @@ never authorize deletion. Changes require an available, hash-checked copy.
 Use `--hidden` to include hidden entries. Catalog-only browsing is also available
 with `browse --catalog catalog.json`. Filters include `--category`, `--tag`,
 `--favorites` and `--search`.
+
+#### Search by another name
+
+Use the installation ID from `catalog list` to record an alternate name and
+its source. The following example uses a fictional launcher name.
+
+```powershell
+dotnet run --project src/Strata.Cli -- catalog alias-add "catalog.json" $id "Orbit" "Launcher menu"
+dotnet run --project src/Strata.Cli -- browse --catalog "catalog.json" --search "orb"
+dotnet run --project src/Strata.Cli -- inspect "ExampleData/Orbit/Saves" --catalog "catalog.json"
+dotnet run --project src/Strata.Cli -- catalog alias-remove "catalog.json" $id "Orbit" "Launcher menu"
+```
+
+Search matches part of an alias without regard to case. Inspection compares
+whole names of the selected directory and its two nearest parents, respecting
+each copy's exclusions. Both commands show the source and installation ID.
+`Alias match` identifies a recorded name. `Alias hint` comes from the
+installation folder name and can change on relink. Shared aliases keep every
+matching copy separate and grant no ownership. Removal matches the alias
+case-insensitively and the source with its original capitalization.
 
 #### Shared folder example
 
@@ -414,7 +459,8 @@ For past explicit folder links, including after a confirmed external uninstall,
 use `history owners <folder> <history>`. It reads the saved history and does
 not require the folder to exist. Links appear when snapshots include the
 catalog. See [installation history and passports](docs/InstallationHistory.md)
-for recording external evidence, viewing passports and deleting a passport.
+for recording external evidence, [inspecting relationships](docs/InstallationHistory.md#relationships-between-copies),
+viewing passports and deleting a passport.
 Deletion retains a marker that suppresses automatic recreation for the same
 identity on rescan. A tentative identity may change and produce a new passport.
 

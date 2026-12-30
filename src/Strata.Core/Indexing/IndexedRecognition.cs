@@ -23,6 +23,86 @@ public static class IndexedRecognition
         "redist", "runtimes", "drivers", "services"
     };
 
+    /// <summary>Explain one observed folder without opening any indexed path.</summary>
+    public static LaunchRecommendation Recommend(PathIndexDocument index, string folder)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        if (!Path.IsPathFullyQualified(folder)) throw new ArgumentException("Expected an absolute indexed folder.");
+        folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var ancestors = Ancestors(folder).ToArray();
+        var root = ancestors.FirstOrDefault(p => index.Roots.Contains(p, Paths))
+            ?? throw new ArgumentException("Folder outside the index.");
+        var scope = ancestors.TakeWhile(p => !Paths.Equals(p, root)).Append(root).ToHashSet(Paths);
+        var prefix = Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
+        bool Below(string path) => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        if (index.Issues.Any(i => scope.Contains(i.Path) || Below(i.Path)))
+            throw new InvalidOperationException("Coverage issue in the selected scope.");
+
+        var parentPath = Path.GetDirectoryName(folder);
+        var architectureCopy = !Paths.Equals(root, folder) && DiscoverySignals.IsArchitecture(Path.GetFileName(folder));
+        var peers = new HashSet<string>(Paths);
+        var candidates = new List<CandidateFile>();
+        var observed = new HashSet<string>(Paths);
+        var required = new HashSet<string>(scope, Paths);
+        var bin = Path.Combine(folder, "bin");
+        var otherRoots = index.Roots.Where(Below).ToHashSet(Paths);
+        var support = scope.Any(p => !Paths.Equals(p, root) && Support.Contains(Path.GetFileName(p)));
+
+        // A null location is outside this product. False retains a component hypothesis.
+        bool? Location(string directory)
+        {
+            if (Paths.Equals(directory, folder)) return true;
+            if (otherRoots.Contains(directory)) return null;
+            var parent = Path.GetDirectoryName(directory);
+            var name = Path.GetFileName(directory);
+            if (Paths.Equals(parent, bin) && !otherRoots.Contains(bin) && DiscoverySignals.IsArchitecture(name))
+                return true;
+            if (!Paths.Equals(parent, folder)) return null;
+            if (Paths.Equals(name, "bin")) return true;
+            if (Paths.Equals(name, "ui") || DiscoverySignals.IsArchitecture(name) || Support.Contains(name))
+                return false;
+            return null;
+        }
+
+        foreach (var entry in index.Entries)
+        {
+            if (!Below(entry.Path))
+            {
+                if (entry.IsDirectory && scope.Contains(entry.Path))
+                {
+                    if (entry.Stale) throw new InvalidOperationException("Stale ancestor or folder.");
+                    observed.Add(entry.Path);
+                }
+                if (architectureCopy && !entry.IsDirectory && !entry.Stale &&
+                    entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                    Paths.Equals(Path.GetDirectoryName(entry.Path), parentPath))
+                    peers.Add(Path.GetFileName(entry.Path));
+                continue;
+            }
+            var directory = entry.IsDirectory ? entry.Path : Path.GetDirectoryName(entry.Path)!;
+            if (Location(directory) is not bool launch) continue;
+            if (entry.Stale) throw new InvalidOperationException("Stale launch evidence.");
+            if (entry.IsDirectory) observed.Add(directory);
+            else
+            {
+                required.Add(directory);
+                if (Paths.Equals(Path.GetDirectoryName(directory), bin)) required.Add(bin);
+                if (launch || entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    candidates.Add(new(entry.Path, launch && !support));
+            }
+        }
+        if (!observed.Contains(folder)) throw new ArgumentException("Folder absent from the index.");
+        if (!required.IsSubsetOf(observed)) throw new InvalidOperationException("Incomplete launch coverage.");
+        if (peers.Count > 0)
+            for (var i = 0; i < candidates.Count; i++)
+                if (Paths.Equals(Path.GetDirectoryName(candidates[i].Path), folder) &&
+                    peers.Contains(Path.GetFileName(candidates[i].Path)))
+                    candidates[i] = candidates[i] with { LaunchLocation = false };
+        var observation = ApplicationDiscovery.Recognize(new(folder, candidates, Math.Max(1, scope.Count - 1)));
+        return LaunchRanking.Explain(observation);
+    }
+
     public static IndexedRecognitionEvidence[] Build(PathIndexDocument index)
     {
         ArgumentNullException.ThrowIfNull(index);
@@ -63,7 +143,7 @@ public static class IndexedRecognition
             var boundedAncestry = ancestry.TakeWhile(p => !Paths.Equals(p, root)).Append(root).ToArray();
             var direct = group.ToArray();
             if (!direct.Any(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
-                    DiscoverySignals.IsGameMarker(f.Path) ||
+                    DiscoverySignals.IsGameMarker(f.Path) || DiscoverySignals.IsPlatformApi(f.Path) ||
                     Path.GetFileName(f.Path).Equals("AppxManifest.xml", StringComparison.OrdinalIgnoreCase))) continue;
             var relative = Path.GetRelativePath(root, path);
             var segments = relative == "." ? [] : relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -100,7 +180,10 @@ public static class IndexedRecognition
                 })
                 {
                     if (!filesByPath.TryGetValue(e.Path + suffix, out var sidecar)) continue;
-                    evidence.Add(label + sidecar.Path + (sidecar.Stale ? " (stale)" : ""));
+                    var description = label + sidecar.Path;
+                    if (sidecar.Stale) evidence.Remove(description);
+                    if (!evidence.Contains(description))
+                        evidence.Add(description + (sidecar.Stale ? " (stale)" : ""));
                     if (!sidecar.Stale) reasons.Add(reason);
                 }
                 var parent = Path.GetDirectoryName(path);
@@ -137,6 +220,7 @@ public static class IndexedRecognition
                 possible ? IndexedRecognitionKind.PossibleProduct :
                 executables.Length > 0 ? IndexedRecognitionKind.Component : IndexedRecognitionKind.Unresolved;
             if (marker) reasons.Add("IndependentProductMarker");
+            if (direct.Any(f => !f.Stale && DiscoverySignals.IsPlatformApi(f.Path))) reasons.Add("PlatformApiOnlyHint");
             if (bundles.Length > 0) reasons.Add("ManagedEntryPointSidecars");
             if (bundles.Any(e => !DiscoverySignals.ManagedMatchesFolder(e.Path, path)))
                 reasons.Add("ManagedStemMismatch");

@@ -17,7 +17,11 @@ internal static class DiscoverySignals
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     private static readonly HashSet<string> GameMarkers = new(StringComparer.OrdinalIgnoreCase)
     {
-        "steam_api.dll", "steam_api64.dll", "UnityPlayer.dll", "GameAssembly.dll",
+        "UnityPlayer.dll", "GameAssembly.dll"
+    };
+    private static readonly HashSet<string> PlatformApis = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "steam_api.dll", "steam_api64.dll",
         "EOSSDK-Win32-Shipping.dll", "EOSSDK-Win64-Shipping.dll"
     };
 
@@ -75,6 +79,7 @@ internal static class DiscoverySignals
     internal static bool IsUnresolvedMaintenanceName(string path, string folderName) =>
         Path.GetFileNameWithoutExtension(path).StartsWith("uninstall ", StringComparison.OrdinalIgnoreCase) &&
         Normalize(Path.GetFileNameWithoutExtension(path)) != Normalize(ProductStem(folderName));
+    internal static bool IsPlatformApi(string path) => PlatformApis.Contains(Path.GetFileName(path));
     internal static bool IsGameMarker(string path) => GameMarkers.Contains(Path.GetFileName(path)) ||
         Shipping.IsMatch(Path.GetFileName(path));
     internal static bool HasPackage(IEnumerable<CandidateFile> files)

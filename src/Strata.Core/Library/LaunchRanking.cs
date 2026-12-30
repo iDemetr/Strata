@@ -1,0 +1,123 @@
+namespace CORE.Library;
+
+public sealed record RankedExecutable(string Path, ExecutableRole Role, string Context, int Score, string[] Reasons);
+public sealed record LaunchRecommendation(string? RecommendedTarget, string? PrincipalProcess, bool Tied,
+    string Reason, RankedExecutable[] Alternatives);
+
+/// <summary>Read-only hypotheses from observed names. Never resolves a catalog selection or reads a target.</summary>
+public static class LaunchRanking
+{
+    private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
+    private static readonly string[] Architectures = ["ARM64", "WIN64", "WIN32", "X64", "X86", "64", "86"];
+    private static readonly string[] SupportSuffixes =
+    [
+        "HELPER", "BROKER", "GUARDIAN", "TRAY", "RENDERER", "CRASHHANDLER", "CRASHREPORTER",
+        "BOOTSTRAP", "BOOTSTRAPPER", "DIAGNOSTICS", "RESTART", "PACKAGER", "MODTEST", "MODTOOL"
+    ];
+
+    public static LaunchRecommendation Explain(DiscoveryEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        var name = DiscoverySignals.ProductStem(entry.Name);
+        var product = DiscoverySignals.Normalize(name);
+        var words = name.Split([' ', '-', '_', '.'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(DiscoverySignals.Normalize).ToArray();
+        var stems = entry.ExecutableHypotheses
+            .Where(h => h.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct &&
+                Paths.Equals(Path.GetDirectoryName(h.Path), entry.Path))
+            .Select(h => Stem(h.Path)).ToHashSet(StringComparer.Ordinal);
+        var shortName = words.Length > 1 && words[0].Length >= 4 &&
+            Architectures.Any(a => stems.Contains(words[0] + a)) ? words[0] : null;
+        var client = words.Length > 1 && words[^1].Length >= 4 ? words[^1] + "CLIENT" : null;
+        var competingShells = stems.Contains(product + "BASH") && stems.Contains(product + "CMD");
+        var evidence = entry.ProductHypotheses.ToDictionary(h => h.EntryPoint, h => h.Evidence, Paths);
+        var ranked = entry.ExecutableHypotheses
+            .Select(h => h with { Evidence = evidence.GetValueOrDefault(h.Path, h.Evidence) })
+            .Select(h => Rank(entry, product, h, shortName, client, competingShells))
+            .OrderByDescending(a => a.Score).ThenBy(a => a.Path, Paths)
+            .ThenBy(a => a.Path, StringComparer.Ordinal).ToArray();
+        var leading = ranked.FirstOrDefault();
+        var tied = leading is { Score: > 0 } && ranked.Length > 1 && ranked[1].Score == leading.Score;
+        var target = !tied && leading is { Score: > 0 } ? leading.Path : null;
+
+        // A service may be the principal process even when a separate UI is recommended.
+        // A launcher name alone cannot identify the process behind it.
+        var services = ranked.Where(a => a.Context == "Service" &&
+            (Stem(a.Path) == product || Stem(a.Path) == product + "SERVICE")).ToArray();
+        var principal = services.Length == 1 ? services[0].Path :
+            services.Length == 0 && leading is { Context: "Application", Score: >= 300 } ? target : null;
+        return new(target, principal, tied, tied ? "Equal leading evidence. Path order is for display only." :
+            target == null ? "No supported user entry point matches the product." :
+            "Unique leading candidate. An explicit selection is still required.", ranked);
+    }
+
+    private static string Stem(string path) => DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(path));
+
+    private static RankedExecutable Rank(DiscoveryEntry entry, string product, ExecutableHypothesis hypothesis,
+        string? shortName, string? client, bool competingShells)
+    {
+        var path = hypothesis.Path;
+        var directory = Path.GetDirectoryName(path);
+        var root = Paths.Equals(directory, entry.Path);
+        var parent = Path.GetFileName(directory) ?? "";
+        var stem = Stem(path);
+        RankedExecutable Result(string context, int score, string reason) =>
+            new(path, hypothesis.Role, context, score, [.. hypothesis.Evidence, reason]);
+
+        if (hypothesis.Role == ExecutableRole.Maintenance)
+            return Result("Maintenance", 0, "Maintenance is excluded from user recommendations.");
+        if (entry.Disposition is DiscoveryDisposition.Package or DiscoveryDisposition.Release ||
+            hypothesis.Role == ExecutableRole.ReleaseCandidate)
+            return Result("Unresolved", 0, "Release or package identity needs separate evidence.");
+        if (product.Length == 0 || !DiscoverySignals.IsApplicationExecutable(path) ||
+            DiscoverySignals.IsUnresolvedMaintenanceName(path, entry.Name))
+            return Result("Unresolved", 0, "No supported product stem or executable.");
+        var serviceProduct = product.StartsWith("SERVICE", StringComparison.Ordinal) ||
+            product.EndsWith("SERVICE", StringComparison.Ordinal);
+        var architecture = Architectures.FirstOrDefault(a => stem.EndsWith(a, StringComparison.Ordinal));
+        var roleStem = architecture == null ? stem : stem[..^architecture.Length];
+        if (roleStem.EndsWith("SERVICE", StringComparison.Ordinal) || (serviceProduct && stem == product) ||
+            Paths.Equals(parent, "service"))
+            return Result("Service", 0, "Possible service process. No evidence of an interactive entry point.");
+        if (SupportSuffixes.Any(s => roleStem.EndsWith(s, StringComparison.Ordinal)) ||
+            DiscoverySignals.IsAuxiliary(path) && !DiscoverySignals.IsLauncher(path) && stem != product)
+            return Result("Support", 0, "Supporting process name. No independent user entry point evidence.");
+        if (hypothesis.Role == ExecutableRole.PossibleComponent &&
+            !(root && DiscoverySignals.IsLauncher(path)) && !Paths.Equals(parent, "ui") &&
+            !Paths.Equals(parent, "bin") && !DiscoverySignals.IsArchitecture(parent))
+            return Result("Component", 0, "Component location lacks launch evidence.");
+
+        var suffix = stem.StartsWith(product, StringComparison.Ordinal) ? stem[product.Length..] : null;
+        var roleSuffix = roleStem.StartsWith(product, StringComparison.Ordinal) ? roleStem[product.Length..] : suffix;
+        if (roleSuffix is "CLI" or "CONSOLE" or "SERVER" or "EDITOR" or "TOOLS" or "TOOL" or "SERVICEEXT")
+            return Result("Utility", 0, "Separate tool or server hypothesis. Explicit selection is possible.");
+        if (serviceProduct && suffix is not ("UI" or "GUI" or "CLIENT"))
+            return Result("Component", 0, "Service product without explicit UI evidence.");
+        if (suffix is "BASH" or "CMD")
+            return competingShells ? Result("Shell", 300, "Competing shell entry points require explicit selection.") :
+                Result("Utility", 0, "Shell utility without independent UI evidence.");
+
+        // Name bands do not overlap. Root support breaks ties only within a name score.
+        var context = DiscoverySignals.IsLauncher(path) ? "Launcher" :
+            suffix is "UI" or "GUI" or "CLIENT" || stem == client || Paths.Equals(parent, "ui") ? "UI" : "Application";
+        RankedExecutable Match(int score, string reason) => Result(context, score + (root ? 1 : 0),
+            reason + (root ? " Direct product folder (+1)." : " Nested alternative."));
+        if (stem == product) return Match(300, "Exact normalized product stem.");
+        if (suffix == "LAUNCHER") return Match(200, "Product stem with launcher suffix.");
+        if (suffix != null && Architectures.Contains(suffix))
+            return Match(200, "Product stem with architecture suffix.");
+        if (suffix is "UI" or "GUI" or "CLIENT")
+            return Match(200, "Product stem with user interface suffix.");
+        if (stem == client) return Match(190, "Client matches the final product word.");
+        if (stem == shortName) return Match(190, "First product word corroborated by architecture variant.");
+        if (shortName != null && Architectures.Any(a => stem == shortName + a))
+            return Match(180, "First product word with architecture suffix.");
+
+        // Compare edition-bearing names in either direction without an edition dictionary.
+        var shorter = Math.Min(stem.Length, product.Length);
+        var longer = Math.Max(stem.Length, product.Length);
+        if (shorter >= 3 && shorter * 5 >= longer * 2 && (suffix != null || product.StartsWith(stem, StringComparison.Ordinal)))
+            return Match(100 + 2 * (shorter * 39 / longer), $"Shared product prefix ({shorter}/{longer} characters).");
+        return Result("Unresolved", 0, "Insufficient product name similarity.");
+    }
+}

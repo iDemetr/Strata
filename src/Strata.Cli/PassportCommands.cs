@@ -6,6 +6,7 @@ internal static class PassportCommands
     internal const string Help = """
       passport list <history>
       passport show <history> <id>
+      passport relate <history> <from-id> <to-id> <Uses|Distributes|ChildOf|PossibleDuplicate> <source> <evidence> [--disputed] --confirm
       passport add <history> <id> <shortcut|registry> <reference> <evidence> --confirm
       passport delete <history> <id> --confirm
     """;
@@ -23,9 +24,20 @@ internal static class PassportCommands
             case ["passport", "show", var history, var id]:
                 var passport = CollectionHistory.ShowPassport(history, ParseId(id));
                 Console.WriteLine(JsonSerializer.Serialize(passport, new JsonSerializerOptions { WriteIndented = true }));
+                foreach (var row in CollectionHistory.Relationships(history)
+                             .Where(r => r.FromId == passport.Id || r.ToId == passport.Id))
+                    HistoryCommands.PrintRelationship(Console.Out, row);
                 foreach (var evidence in CollectionHistory.UninstallEvidence(history)
                              .Where(e => string.Equals(e.InstallationId, passport.ObservationId, StringComparison.OrdinalIgnoreCase)))
                     Console.WriteLine($"Historical external uninstall evidence | {evidence.OccurredUtc:O} | {evidence.Source}");
+                break;
+            case ["passport", "relate", var history, var fromId, var toId, var relation, var source, var evidence, .. var flags]:
+                if (flags is not (["--confirm"] or ["--disputed", "--confirm"]) ||
+                    !Enum.GetNames<RelationshipKind>().Contains(relation, StringComparer.OrdinalIgnoreCase))
+                    throw new ArgumentException(Help);
+                CollectionHistory.AddRelationship(history, ParseId(fromId), ParseId(toId),
+                    Enum.Parse<RelationshipKind>(relation, true), source, evidence, confirmed: true, disputed: flags.Length == 2);
+                Console.WriteLine("Relationship evidence recorded.");
                 break;
             case ["passport", "add", var history, var id, var source, var reference, var evidence, "--confirm"]:
                 var kind = source switch

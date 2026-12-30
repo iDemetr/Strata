@@ -13,6 +13,7 @@ public sealed record CatalogEntry(Guid Id, string Path, string Executable, strin
     public CatalogTarget[] Targets { get; init; } = [];
     public Guid? ProductId { get; init; }
     public string? UserVersion { get; init; }
+    public CatalogAlias[] Aliases { get; init; } = [];
 }
 
 public sealed record CatalogFolder(string Path, string Role);
@@ -25,7 +26,7 @@ public enum CatalogStatus { Available, Missing, Changed, Unavailable }
 
 public static partial class CatalogStore
 {
-    private sealed record Document(int Version, CatalogEntry[] Entries)
+    internal sealed record Document(int Version, CatalogEntry[] Entries)
     {
         public ProductCard[] Products { get; init; } = [];
     }
@@ -174,7 +175,7 @@ public static partial class CatalogStore
         catch (ArgumentException) { return CatalogStatus.Unavailable; }
     }
 
-    private static string ValidateExecutable(string folder, string executable)
+    internal static string ValidateExecutable(string folder, string executable)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executable);
         if (!Path.IsPathFullyQualified(folder) || Path.IsPathRooted(executable) || executable.Contains(':') ||
@@ -209,7 +210,7 @@ public static partial class CatalogStore
     private static string? OptionalText(string value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static Document Parse(byte[] bytes)
+    internal static Document Parse(byte[] bytes)
     {
         Document? doc;
         try { doc = JsonSerializer.Deserialize<Document>(bytes, Json); }
@@ -228,6 +229,7 @@ public static partial class CatalogStore
                     .Any(p => p is "." or ".." or "") ||
                 string.IsNullOrWhiteSpace(e.DetectedName) || e.Tags is null ||
                 e.Tags.Any(string.IsNullOrWhiteSpace) || e.Folders is null || e.Exclusions is null ||
+                !CatalogAliases.Valid(e.Aliases) ||
                 e.Targets is null || e.Targets.Any(t => t is null || !ValidTarget(t)) ||
                 AllTargets(e).Select(t => t.Executable).Distinct(Paths).Count() != e.Targets.Length + 1 ||
                 e.Folders.Any(f => f is null || !ValidFolder(f.Path) || string.IsNullOrWhiteSpace(f.Role)) ||
@@ -268,7 +270,7 @@ public static partial class CatalogStore
         WriteChanged(path, original, bytes);
     }
 
-    private static byte[] Serialize(Document document)
+    internal static byte[] Serialize(Document document)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(document, Json);
         _ = Parse(bytes);

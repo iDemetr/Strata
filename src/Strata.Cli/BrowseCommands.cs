@@ -6,7 +6,7 @@ internal static class BrowseCommands
       browse [--root <collection> ...] [--catalog <json>] [--search <text>]
           [--category <text>] [--tag <text>] [--favorites] [--hidden]
           [--type <product-type>] [--status <status>] [--ambiguous] [--component <text>]
-          [--artifact <kind>] [--products] [--system]
+          [--artifact <kind>] [--products] [--system] [--explain [--pe]]
     """;
 
     public static bool Run(string[] args, TextWriter? output = null)
@@ -20,6 +20,8 @@ internal static class BrowseCommands
         var ambiguous = false;
         var productsView = false;
         var system = false;
+        var explain = false;
+        var pe = false;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 1; i < args.Length; i++)
         {
@@ -47,10 +49,15 @@ internal static class BrowseCommands
                 case "--ambiguous": ambiguous = true; break;
                 case "--products": productsView = true; break;
                 case "--system": system = true; break;
+                case "--explain": explain = true; break;
+                case "--pe": pe = true; break;
                 default: throw new ArgumentException($"Unknown option: {option}");
             }
         }
         if (roots.Count == 0 && catalog == null) throw new ArgumentException("Select a root or catalog.");
+        if (explain && (roots.Count == 0 || artifactOption != null))
+            throw new ArgumentException("Use --explain with a collection root and no artifact filter.");
+        if (pe && !explain) throw new ArgumentException("Use --pe with --explain.");
         if (type != null && !Enum.TryParse<TypeEntity>(type, true, out _))
             throw new ArgumentException("Unknown product type.");
         if (status != null && !new[] { "Installed", "FolderRunnable", "InsufficientEvidence", "Manual",
@@ -71,6 +78,8 @@ internal static class BrowseCommands
         }
         var catalogData = catalog == null ? new ProductCatalog([], []) : CatalogStore.ReadCatalog(catalog);
         var entries = catalogData.Entries;
+        var aliasMatches = (search == null ? Array.Empty<AliasMatch>() : AppLibrary.FromCatalog(entries).SearchAliases(search))
+            .ToLookup(a => a.InstallationId);
         var cards = catalogData.Products.ToDictionary(p => p.Id);
         var checkedEntries = entries.Select(e => (Entry: e, Status: CatalogStore.Check(e))).ToArray();
         var used = new HashSet<Guid>();
@@ -78,13 +87,13 @@ internal static class BrowseCommands
         if (discovery != null)
         {
             foreach (var item in discovery.Entries.Where(e => e.Status != DiscoveryStatus.InsufficientEvidence || e.Uncertainty != DiscoveryUncertainty.None ||
-                e.LaunchCandidates.Length > 0 || e.Components.Length > 0))
+                e.LaunchCandidates.Length > 0 || e.Components.Length > 0 || explain && e.ExecutableHypotheses.Length > 0))
             {
                 var match = MatchCatalog(item, checkedEntries);
                 if (match != null) used.Add(match.Id);
                 rows.Add(new(item.Path, item.Name, item.Type.ToString(), item.Status.ToString(),
                     item.Ambiguous, item.Uncertainty.ToString(), item.Evidence, item.Components, match,
-                    item.ProductHypotheses));
+                    item.ProductHypotheses, item));
             }
         }
         foreach (var (entry, state) in checkedEntries)
@@ -122,6 +131,7 @@ internal static class BrowseCommands
                 !Contains(row.Name, search) && !Contains(row.Path, search) &&
                 !Contains(Card(row)?.Name, search) &&
                 !Contains(entry?.DisplayName, search) && !Contains(entry?.Category, search) &&
+                !(entry != null && aliasMatches.Contains(entry.Id)) &&
                 !(entry != null && CatalogStore.AllTargets(entry).Any(t => Contains(t.Executable, search))) &&
                 !(row.Hypotheses?.Any(h => Contains(h.EntryPoint, search) || h.Evidence.Any(e => Contains(e, search))) ?? false) &&
                 !(entry?.Tags.Any(t => Contains(t, search)) ?? false))
@@ -140,6 +150,7 @@ internal static class BrowseCommands
                 writer.WriteLine($"  Detected name: {entry.DetectedName} | Category: {entry.Category ?? "-"} | Tags: {string.Join(", ", entry.Tags)}");
             if (entry != null)
             {
+                CatalogCommands.PrintAliasMatches(writer, aliasMatches[entry.Id]);
                 writer.WriteLine($"  Selected executable: {Path.Combine(entry.Path, entry.Executable)}");
                 if (productsView) writer.WriteLine($"  Version (user): {entry.UserVersion ?? "unknown"}");
                 foreach (var target in entry.Targets) writer.WriteLine($"  Registered alternate: {target.Executable}");
@@ -149,6 +160,11 @@ internal static class BrowseCommands
                     writer.WriteLine($"  Excluded folder: {folder}");
             }
             foreach (var evidence in row.Evidence) writer.WriteLine($"  Evidence: {evidence}");
+            if (explain && row.Observation is { } observation)
+            {
+                var ranking = pe ? ExecutableMetadata.ExplainWithVersions(observation) : LaunchRanking.Explain(observation);
+                PrintRanking(writer, ranking, discovery!.IsComplete);
+            }
             foreach (var hypothesis in row.Hypotheses ?? [])
                 writer.WriteLine($"  Entry point hypothesis: {hypothesis.Role} | {hypothesis.EntryPoint} | {string.Join(", ", hypothesis.Evidence)}");
             foreach (var c in row.Components)
@@ -173,6 +189,18 @@ internal static class BrowseCommands
         return true;
     }
 
+    internal static void PrintRanking(TextWriter writer, LaunchRecommendation ranking, bool complete = true)
+    {
+        if (complete)
+        {
+            writer.WriteLine($"  Recommended target: {ranking.RecommendedTarget ?? (ranking.Tied ? "unresolved tie" : "none")} | {ranking.Reason}");
+            writer.WriteLine($"  Principal process hypothesis: {ranking.PrincipalProcess ?? "none"}");
+        }
+        else writer.WriteLine("  Recommendation withheld due to incomplete discovery.");
+        foreach (var option in ranking.Alternatives)
+            writer.WriteLine($"  Rank {option.Score} | {option.Role} | {option.Context} | {option.Path} | {string.Join(" ", option.Reasons)}");
+    }
+
     private static bool Contains(string? value, string query) =>
         value?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false;
 
@@ -189,5 +217,6 @@ internal static class BrowseCommands
     }
 
     private sealed record Row(string Path, string Name, string Type, string Status, bool Ambiguous, string Uncertainty,
-        string[] Evidence, DiscoveryComponent[] Components, CatalogEntry? Entry, ProductHypothesis[]? Hypotheses = null);
+        string[] Evidence, DiscoveryComponent[] Components, CatalogEntry? Entry, ProductHypothesis[]? Hypotheses = null,
+        DiscoveryEntry? Observation = null);
 }

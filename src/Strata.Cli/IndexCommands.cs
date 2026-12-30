@@ -10,6 +10,7 @@ internal static class IndexCommands
       index build <json> --all-volumes
       index search <json> <query> [--name|--path] [--installation <folder>]
       index status <json>
+      index recommend <json> <indexed-folder>
       index map <json> [--installation <folder>]
       index applications <json> <history>
     """;
@@ -22,6 +23,9 @@ internal static class IndexCommands
         if (ReviewCommands.Run(args)) return true;
         switch (args)
         {
+            case ["index", "recommend", var file, var folder]:
+                BrowseCommands.PrintRanking(Console.Out, IndexedRecognition.Recommend(PathIndex.Load(file), folder));
+                break;
             case ["index", "build", var file, "--all-volumes"]:
                 PrintStatus(PathIndex.RefreshAllVolumes(file));
                 break;

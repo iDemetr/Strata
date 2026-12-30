@@ -191,6 +191,8 @@ public static class ApplicationDiscovery
                 reasons.Add("Technical directory context may describe a component or shared tool.");
             foreach (var sidecar in sidecars)
                 reasons.Add("Adjacent matching sidecar: " + sidecar);
+            if (localFiles.TryGetValue(h.Path + ".manifest", out var manifest))
+                reasons.Add("Adjacent executable manifest: " + manifest.Path);
             return new ProductHypothesis(h.Path, role, reasons.ToArray());
         }).ToArray();
         var installed = executables.Any(f => f.LaunchLocation && Maintenance(f) &&
@@ -208,6 +210,8 @@ public static class ApplicationDiscovery
                 DiscoverySignals.IsUpdater(f.Path) ? TypeEntity.Updater : TypeEntity.Component,
                 ["Possible support component within the product folder; ownership is unverified."])).ToArray();
         var evidence = new List<string>();
+        foreach (var api in folder.Files.Where(f => f.LaunchLocation && DiscoverySignals.IsPlatformApi(f.Path)))
+            evidence.Add("Distribution platform API observed without establishing game identity: " + api.Path);
         var candidates = viable.Select(f => f.Path).ToArray();
 
         DiscoveryEntry Unresolved(DiscoveryDisposition disposition, string reason, bool uncertain)

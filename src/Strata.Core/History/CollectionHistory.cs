@@ -29,6 +29,7 @@ public sealed record InstallationObservation(
     public PassportComponent[] Components { get; init; } = [];
     public bool PassportIdentityAmbiguous { get; init; }
     public string? CatalogId { get; init; }
+    public string? SelectedSha256 { get; init; }
     public CatalogFolder[] Folders { get; init; } = [];
     public string[] RegisteredEntryPoints { get; init; } = [];
     public string[] Exclusions { get; init; } = [];
@@ -42,14 +43,14 @@ public static partial class CollectionHistory
 {
     private const int FormatVersion = 1;
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
-    private sealed record Snapshot(DateTimeOffset CapturedAtUtc, string[] Products,
+    internal sealed record Snapshot(DateTimeOffset CapturedAtUtc, string[] Products,
         InstallationObservation[]? Installations = null,
         InstallationObservation[]? UnresolvedInstallations = null, string[]? UnresolvedPaths = null)
     {
         public IdentityChange[] IdentityChanges { get; init; } = [];
         public DiscoveryEvidenceObservation[] DiscoveryEvidence { get; init; } = [];
     }
-    private sealed partial record HistoryFile(int Version, string Root, List<Snapshot> Snapshots, string[]? Roots = null)
+    internal sealed partial record HistoryFile(int Version, string Root, List<Snapshot> Snapshots, string[]? Roots = null)
     {
         public string? CatalogPath { get; init; }
         public List<ExternalUninstallEvidence> Uninstalls { get; init; } = [];
@@ -134,7 +135,7 @@ public static partial class CollectionHistory
             IdentityChanges = changes.ToArray(), DiscoveryEvidence = discoveryEvidence.ToArray()
         });
         history = history with { CatalogPath = catalogPath };
-        history = ApplyPassports(history, history.Snapshots[^1]);
+        history = ApplyPassports(history);
         Save(historyPath, history);
 
         return new CollectionDelta(history.Snapshots.Count == 1,
@@ -169,6 +170,7 @@ public static partial class CollectionHistory
         return observation with
         {
             MainExecutable = path,
+            SelectedSha256 = hash,
             Executables = [evidence],
             RegisteredEntryPoints = CatalogStore.AllTargets(entry).Select(t => Path.Combine(entry.Path, t.Executable)).ToArray(),
             ObservedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion
@@ -429,10 +431,13 @@ public static partial class CollectionHistory
                  !installations.SelectMany(i => i.Paths).ToHashSet(Paths).SetEquals(snapshot.Products)))
                 throw new InvalidDataException("Некорректные сведения об установках.");
         }
+        ValidateRelationships(history);
         return history;
     }
 
     private static bool ValidCatalogEvidence(InstallationObservation item) =>
+        (item.SelectedSha256 == null || item.CatalogId != null &&
+            item.SelectedSha256.Length == 64 && item.SelectedSha256.All(char.IsAsciiHexDigit)) &&
         item.Exclusions != null && item.Exclusions.All(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p)) &&
         (item.CatalogId != null || item.Exclusions.Length == 0) &&
         item.RegisteredEntryPoints != null && item.RegisteredEntryPoints.All(p => !string.IsNullOrWhiteSpace(p) &&

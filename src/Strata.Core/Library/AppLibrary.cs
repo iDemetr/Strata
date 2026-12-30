@@ -10,6 +10,7 @@ public class AppLibrary
     private readonly List<FolderBinding> _bindings = [];
     private readonly List<InstallationBinding> _installations = [];
     private readonly Dictionary<string, string[]> _exclusions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<AliasMatch> _aliases = [];
     public IReadOnlyList<FolderBinding> FolderBindings => _bindings;
 
     /// <summary>Build explicit associations from catalog records without probing their paths.</summary>
@@ -21,8 +22,28 @@ public class AppLibrary
             var id = entry.Id.ToString("N");
             library._products.Add(id, new Product(entry.DisplayName ?? entry.DetectedName, TypeEntity.Application, id));
             library.AddBindings(id, entry.DisplayName ?? entry.DetectedName, entry.Path, entry.Folders, entry.Exclusions);
+            library._aliases.AddRange(AliasSearch.ForEntry(entry));
         }
         return library;
+    }
+
+    /// <summary>Search names without resolving collisions or changing installation identity.</summary>
+    public AliasMatch[] SearchAliases(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return [];
+        return AliasSearch.Ordered(_aliases.Where(a =>
+            a.Text.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase)));
+    }
+
+    internal AliasMatch[] AliasHintsFor(string path)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var dir = new DirectoryInfo(path);
+        for (int level = 0; level < 3 && dir.Parent != null; level++, dir = dir.Parent)
+            names.Add(dir.Name);
+        return AliasSearch.Ordered(_aliases.Where(a => names.Contains(a.Text) &&
+            !IsExcludedFor(a.InstallationId.ToString("N"), path)));
     }
 
     public FolderBinding[] BindingsFor(string folder)

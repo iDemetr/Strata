@@ -67,13 +67,44 @@ relying on it. No passport evidence authorizes launch, cleanup or restoration.
 Passports remain in the history after an installation stops appearing, regardless
 of any detailed file journal.
 
+## Relationships between copies
+
+`history relationships` lists directed observations across snapshots.
+`passport show` includes incoming and outgoing relationships for one passport.
+Each row identifies its snapshot, time, source, evidence and status.
+Use IDs from `passport list` for two distinct confirmed copies observed in
+the latest snapshot.
+
+```powershell
+dotnet run --project src/Strata.Cli -- history relationships "history.json"
+dotnet run --project src/Strata.Cli -- passport relate "history.json" <app-id> <engine-id> Uses "Vendor manifest" "Requires this engine copy" --confirm
+dotnet run --project src/Strata.Cli -- passport relate "history.json" <server-id> <game-id> ChildOf "Operator" "Dedicated server for this copy" --confirm
+dotnet run --project src/Strata.Cli -- passport relate "history.json" <app-id> <engine-id> Uses "Operator" "Manifest refers to another copy" --disputed --confirm
+```
+
+* A new catalog snapshot observes `Contains` from a verified parent folder
+  to a nested copy. Each keeps its own passport. Containment says nothing
+  about ownership or use.
+* Matching SHA-256 values for verified selected executables suggest
+  `PossibleDuplicate`. An operator can also record this hypothesis. Neither
+  source merges IDs, choices or histories.
+* Record `Uses` from consumer to dependency, `Distributes` from distributor
+  to product and `ChildOf` from child to parent. These are operator statements.
+  Add `--disputed` before `--confirm` to contest one of these three kinds.
+  Both statements remain visible for that direction and snapshot.
+
+Statements apply to the referenced snapshot only. Older snapshots gain no
+inferred relationships. A replacement at the same path cannot inherit the
+old passport's relationships. Keep source descriptions concise and private.
+
 ## Delete a passport
 
 ```powershell
 dotnet run --project src/Strata.Cli -- passport delete "history.json" <passport-id> --confirm
 ```
 
-This removes the passport and its associations from the history file. A deletion
+This removes the passport, its associations and every relationship involving
+that passport from the history file. A deletion
 marker prevents the same identity from automatically recreating the passport on
 rescan. A tentative identity can change when continuity cannot be established.
 The marker does not suppress a different confirmed catalog identity. Deletion

@@ -155,6 +155,7 @@ static void PrintRoles(FolderReport report)
         Console.WriteLine($"Explicit link: {binding.ProductId} | {binding.Name} | {binding.Role} | {binding.FolderPath}");
     foreach (var installation in report.Installations)
         Console.WriteLine($"Registered installation scope: {installation.ProductId} | {installation.Name} | {installation.InstallationPath}");
+    CatalogCommands.PrintAliasMatches(Console.Out, report.AliasHints);
 }
 
 static void RunLegacyScan(string output)

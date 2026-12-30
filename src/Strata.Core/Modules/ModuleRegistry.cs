@@ -149,6 +149,7 @@ public sealed partial class ModuleRegistry
         return new(observation.Path, outcome, candidates, owners)
         {
             PackHints = hints,
+            AliasHints = reports.SelectMany(r => r.AliasHints).Distinct().ToArray(),
             Associations = library?.BindingsFor(observation.Path) ?? [],
             Installations = library?.InstallationsFor(observation.Path) ?? [],
             PackConflicts = PackEvidence.Conflicts(candidates, owners, hints)

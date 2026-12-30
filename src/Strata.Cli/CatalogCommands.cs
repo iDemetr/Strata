@@ -11,6 +11,7 @@ internal static class CatalogCommands
       catalog link <json> <id> <folder> <role>
       catalog unlink <json> <id> <folder>
       catalog target-add|target-remove <json> <id> <relative-exe>
+      catalog alias-add|alias-remove <json> <id> <text> <source>
       catalog exclude|include <json> <id> <folder>
       catalog product-create <json> <name> <Application|SystemComponent|Runtime>
       catalog product-edit <json> <product-id> <name> <kind>
@@ -86,6 +87,12 @@ internal static class CatalogCommands
                 break;
             case ["catalog", "target-remove", var path, var id, var exe]:
                 Print(CatalogStore.RemoveTarget(path, ParseId(id), exe));
+                break;
+            case ["catalog", "alias-add", var path, var id, var text, var source]:
+                Print(CatalogStore.AddAlias(path, ParseId(id), text, source));
+                break;
+            case ["catalog", "alias-remove", var path, var id, var text, var source]:
+                Print(CatalogStore.RemoveAlias(path, ParseId(id), text, source));
                 break;
             case ["catalog", "exclude" or "include", var path, var id, var folder]:
                 Print(CatalogStore.SetExclusion(path, ParseId(id), folder, args[1] == "exclude"));
@@ -168,7 +175,14 @@ internal static class CatalogCommands
         foreach (var target in entry.Targets) Console.WriteLine($"  Alternate executable: {target.Executable}");
         Console.WriteLine($"  Category: {entry.Category ?? "-"} | Tags: {string.Join(", ", entry.Tags)} | Favorite: {entry.Favorite} | Hidden: {entry.Hidden}");
         Console.WriteLine($"  Product: {entry.ProductId?.ToString() ?? "ungrouped"} | Version (user): {entry.UserVersion ?? "unknown"}");
+        foreach (var alias in entry.Aliases) Console.WriteLine($"  Alias: {alias.Text} | Source: {alias.Source}");
         foreach (var folder in entry.Folders) Console.WriteLine($"  Linked folder: {folder.Path} | {folder.Role}");
         foreach (var folder in entry.Exclusions) Console.WriteLine($"  Excluded folder: {folder}");
+    }
+
+    internal static void PrintAliasMatches(TextWriter writer, IEnumerable<AliasMatch> matches)
+    {
+        foreach (var match in matches)
+            writer.WriteLine($"  Alias {(match.Inferred ? "hint" : "match")}: {match.Text} | Source: {match.Source} | Installation ID: {match.InstallationId}");
     }
 }

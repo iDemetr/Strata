@@ -13,6 +13,7 @@ public sealed record FolderReport(string Path, string Outcome, FolderHint[] Cand
     public AppLibrary.InstallationBinding[] Installations { get; init; } = [];
     public PackHint[] PackHints { get; init; } = [];
     public PackConflict[] PackConflicts { get; init; } = [];
+    public AliasMatch[] AliasHints { get; init; } = [];
 }
 
 public static class FolderInspector
@@ -56,7 +57,8 @@ public static class FolderInspector
             library == null ? [] : FindOwners(path, library))
         {
             Associations = library?.BindingsFor(path) ?? [],
-            Installations = library?.InstallationsFor(path) ?? []
+            Installations = library?.InstallationsFor(path) ?? [],
+            AliasHints = library?.AliasHintsFor(path) ?? []
         };
     }
     // Inspect path components only. Never enumerate parent directories.

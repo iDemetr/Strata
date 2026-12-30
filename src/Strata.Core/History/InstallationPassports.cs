@@ -24,15 +24,16 @@ public sealed record InstallationPassport(Guid Id, string ObservationId, string?
 
 public static partial class CollectionHistory
 {
-    private sealed partial record HistoryFile
+    internal sealed partial record HistoryFile
     {
         public List<InstallationPassport> Passports { get; init; } = [];
         public List<string> DeletedPassportKeys { get; init; } = [];
     }
 
     // Called only for the newly completed snapshot. Historical snapshots are never replayed.
-    private static HistoryFile ApplyPassports(HistoryFile history, Snapshot snapshot)
+    internal static HistoryFile ApplyPassports(HistoryFile history)
     {
+        var snapshot = history.Snapshots[^1];
         var passports = history.Passports.Select(p => p with { InLatestSnapshot = false }).ToList();
         var indices = passports.Select((p, index) => (Key: PassportKey(p.CatalogId, p.ObservationId,
             p.Observations[^1].Path), index)).ToDictionary(x => x.Key, x => x.index, Paths);
@@ -77,7 +78,9 @@ public static partial class CollectionHistory
                 ConfirmedChanges = [.. current.ConfirmedChanges, .. changes]
             };
         }
-        return history with { Passports = passports };
+        history = history with { Passports = passports };
+        ObserveRelationships(history);
+        return history;
     }
 
     internal static string PassportKey(string? catalogId, string observationId, string path) =>
@@ -158,14 +161,17 @@ public static partial class CollectionHistory
     public static void DeletePassport(string historyPath, Guid id, bool confirmed)
     {
         if (!confirmed) throw new ArgumentException("Explicit confirmation is required.");
-        ChangePassports(historyPath, history =>
-        {
-            var passport = history.Passports.SingleOrDefault(p => p.Id == id)
-                ?? throw new ArgumentException("Unknown passport ID.");
-            history.Passports.Remove(passport);
-            var key = PassportKey(passport.CatalogId, passport.ObservationId, passport.Observations[^1].Path);
-            if (!history.DeletedPassportKeys.Contains(key, Paths)) history.DeletedPassportKeys.Add(key);
-        });
+        ChangePassports(historyPath, history => RemovePassport(history, id));
+    }
+
+    internal static void RemovePassport(HistoryFile history, Guid id)
+    {
+        var passport = history.Passports.SingleOrDefault(p => p.Id == id)
+            ?? throw new ArgumentException("Unknown passport ID.");
+        history.Passports.Remove(passport);
+        history.Relationships.RemoveAll(r => r.FromId == id || r.ToId == id);
+        var key = PassportKey(passport.CatalogId, passport.ObservationId, passport.Observations[^1].Path);
+        if (!history.DeletedPassportKeys.Contains(key, Paths)) history.DeletedPassportKeys.Add(key);
     }
 
     private static void ChangePassports(string historyPath, Action<HistoryFile> change)
@@ -176,6 +182,7 @@ public static partial class CollectionHistory
         var history = Read(historyPath, null, false);
         change(history);
         ValidatePassports(history);
+        ValidateRelationships(history);
         Save(historyPath, history, overwrite: true);
     }
 }
