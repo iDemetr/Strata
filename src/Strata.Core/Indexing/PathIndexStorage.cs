@@ -87,8 +87,15 @@ public static partial class PathIndex
         return stored.Index;
     }
 
-    private static void Validate(PathIndexDocument index)
+    private static void Validate(PathIndexDocument index, IndexBuildProgress? progress = null)
     {
+        bool WithinRoots(string path)
+        {
+            foreach (var root in index.Roots)
+                if (Within(path, root)) return true;
+            return false;
+        }
+
         if (index.Version != Version || index.RefreshedUtc == default ||
             index.Roots == null || index.Roots.Length == 0 && !(index.AllVolumes && index.Topology != null) || index.Roots.Any(r => !Canonical(r)) ||
             index.Roots.Distinct(Paths).Count() != index.Roots.Length ||
@@ -96,10 +103,10 @@ public static partial class PathIndex
             index.Entries.Any(e => e == null || !Canonical(e.Path) || e.LastSeenUtc == default ||
                 e.SizeBytes is < 0 || e.IsDirectory && (e.SizeBytes != null || e.Metadata != null) ||
                 !IndexMetadata.Valid(e.Path, e.Metadata) ||
-                !index.Roots.Any(root => Within(e.Path, root))) ||
-            index.Entries.Select(e => e.Path).Distinct(Paths).Count() != index.Entries.Length ||
+                !WithinRoots(e.Path)) ||
+            (!StrictlyOrdered(index.Entries, progress) && !UniquePaths(index.Entries, progress)) ||
             index.Issues.Any(i => i == null || !Canonical(i.Path) || string.IsNullOrWhiteSpace(i.Reason) ||
-                !index.Roots.Any(root => Within(i.Path, root))))
+                !WithinRoots(i.Path)))
             throw new InvalidDataException("Invalid path index.");
         if (index.Topology != null && (!index.AllVolumes || !index.Topology.Valid() ||
             !index.Roots.ToHashSet(Paths).SetEquals(index.Topology.Volumes.Where(v => v.Root != null).Select(v => v.Root!))))
@@ -115,6 +122,27 @@ public static partial class PathIndex
             throw new InvalidDataException("Invalid monitor history.");
     }
 
+    private static bool StrictlyOrdered(IndexEntry[] entries, IndexBuildProgress? progress = null)
+    {
+        for (var i = 1; i < entries.Length; i++)
+        {
+            if ((i & 1023) == 0) { progress?.Check(); progress?.Tick(); }
+            if (Paths.Compare(entries[i - 1].Path, entries[i].Path) >= 0) return false;
+        }
+        return true;
+    }
+
+    private static bool UniquePaths(IndexEntry[] entries, IndexBuildProgress? progress)
+    {
+        var paths = new HashSet<string>(Paths);
+        for (var i = 0; i < entries.Length; i++)
+        {
+            if ((i & 1023) == 0) { progress?.Check(); progress?.Tick(); }
+            if (!paths.Add(entries[i].Path)) return false;
+        }
+        return true;
+    }
+
     /// <summary>Replace only a valid Strata index, or create a new file without overwriting.</summary>
     public static void Save(string path, PathIndexDocument index) => SaveCore(path, index, null, false);
 
@@ -123,7 +151,7 @@ public static partial class PathIndex
         string? revision = null, byte[]? inventory = null)
     {
         progress?.Check();
-        Validate(index);
+        Validate(index, progress);
         var savedAt = DateTimeOffset.UtcNow;
         if (index.Journal != null && savedAt < index.RefreshedUtc)
             throw new InvalidOperationException("The clock precedes the index. Journal records were not saved.");

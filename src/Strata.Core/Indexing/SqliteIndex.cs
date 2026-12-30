@@ -189,7 +189,7 @@ public static partial class PathIndex
                 }
             progress?.Check();
             var document = header.Document with { Entries = entries.ToArray() };
-            Validate(document);
+            Validate(document, progress);
             progress?.Check();
             transaction.Commit();
             revision = header.Revision;
@@ -262,7 +262,7 @@ public static partial class PathIndex
         byte[]? inventory = null)
     {
         progress?.Check();
-        Validate(index);
+        Validate(index, progress);
         if (inventory != null && (inventory.Length == 0 || inventory.Length > InventoryLimit || revision == null) ||
             revision != null && !Guid.TryParseExact(revision, "N", out _))
             throw new InvalidDataException("Invalid inventory payload or revision.");
@@ -310,10 +310,13 @@ public static partial class PathIndex
                 command.ExecuteNonQuery();
             }
 
-            var remaining = new Dictionary<string, IndexEntry?>(Paths);
-            if (expectedRevision != null && previous != null)
+            // Sorted snapshots can be compared without retaining a second path map.
+            var orderedPrevious = expectedRevision != null && previous != null &&
+                StrictlyOrdered(previous.Entries, progress) && StrictlyOrdered(index.Entries, progress);
+            Dictionary<string, IndexEntry?>? remaining = orderedPrevious ? null : new(Paths);
+            if (!orderedPrevious && expectedRevision != null && previous != null)
             {
-                remaining.EnsureCapacity(previous.Entries.Length);
+                remaining!.EnsureCapacity(previous.Entries.Length);
                 foreach (var old in previous.Entries)
                 {
                     progress?.Check();
@@ -321,11 +324,11 @@ public static partial class PathIndex
                     progress?.Tick();
                 }
             }
-            else if (expectedRevision != null)
+            else if (!orderedPrevious && expectedRevision != null)
             {
                 command.CommandText = "SELECT Path FROM Entries";
                 using var reader = command.ExecuteReader();
-                while (reader.Read()) remaining.Add(reader.GetString(0), null);
+                while (reader.Read()) remaining!.Add(reader.GetString(0), null);
             }
             command.CommandText = """
                 INSERT INTO Entries (Path, IsDirectory, LastWrite, LastSeen, Stale, SizeBytes, Metadata)
@@ -341,10 +344,25 @@ public static partial class PathIndex
             foreach (var name in new[] { "$path", "$directory", "$write", "$seen", "$stale", "$size", "$metadata" })
                 command.Parameters.AddWithValue(name, DBNull.Value);
             command.Prepare();
+            var previousPosition = 0;
             foreach (var entry in index.Entries)
             {
                 progress?.Check();
-                if (remaining.Remove(entry.Path, out var old) && old == entry)
+                IndexEntry? old = null;
+                if (orderedPrevious)
+                {
+                    var entries = previous!.Entries;
+                    while (previousPosition < entries.Length && Paths.Compare(entries[previousPosition].Path, entry.Path) < 0)
+                    {
+                        progress?.Check();
+                        progress?.Tick();
+                        previousPosition++;
+                    }
+                    if (previousPosition < entries.Length && Paths.Compare(entries[previousPosition].Path, entry.Path) == 0)
+                        old = entries[previousPosition++];
+                }
+                else remaining!.Remove(entry.Path, out old);
+                if (old == entry)
                 {
                     progress?.Saved();
                     continue;
@@ -363,13 +381,32 @@ public static partial class PathIndex
             command.CommandText = "DELETE FROM Entries WHERE Path=$path";
             var deletePath = command.Parameters.AddWithValue("$path", "");
             command.Prepare();
-            foreach (var old in remaining.Keys)
+            void DeletePath(string old)
             {
                 progress?.Check();
                 progress?.Tick();
                 deletePath.Value = old;
                 command.ExecuteNonQuery();
             }
+            if (orderedPrevious)
+            {
+                var currentPosition = 0;
+                foreach (var old in previous!.Entries)
+                {
+                    progress?.Check();
+                    progress?.Tick();
+                    while (currentPosition < index.Entries.Length && Paths.Compare(index.Entries[currentPosition].Path, old.Path) < 0)
+                    {
+                        progress?.Check();
+                        progress?.Tick();
+                        currentPosition++;
+                    }
+                    if (currentPosition == index.Entries.Length || Paths.Compare(index.Entries[currentPosition].Path, old.Path) != 0)
+                        DeletePath(old.Path);
+                }
+            }
+            else
+                foreach (var old in remaining!.Keys) DeletePath(old);
             command.Parameters.Clear();
             command.CommandText = "INSERT OR REPLACE INTO Header (Id, Revision, Document) VALUES (1, $revision, $document)";
             command.Parameters.AddWithValue("$revision", revision);
