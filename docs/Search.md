@@ -133,8 +133,8 @@ dotnet run --project src/Strata.Cli -- index search "index.sqlite" "settings" --
 
 Search reads the saved index without probing recorded paths. Name search is the
 default. General search and status query SQLite directly. Substring searches
-can scan rows. Installation filtering, review, storage analysis and updates
-still materialize the snapshot in memory. The installation option restricts
+can scan rows. Review and unscoped storage analysis
+can materialize the snapshot in memory. The installation option restricts
 results to the selected path and its
 descendants through the same index used for general search. Path containment
 does not establish that the installation owns a result.
@@ -200,3 +200,43 @@ Missing observations cannot establish zero actual usage. Unknown role does not
 establish unknown ownership or permission to remove data. See
 [SEM-05 and SEM-06](StorageSemantics.md#sem-05-unknown-role-storage-summary) for
 the contract and fictional examples.
+
+## Volume topology
+
+Explicit roots select only those directory trees. `--all-volumes` enumerates
+Windows volume identities and mount paths, including mapped network drives when
+their identities can be resolved. Multiple mounts of one volume are recorded as
+aliases and the shortest mount is selected as its root. Enumeration failures
+and unavailable volumes remain visible in the saved topology. Previously
+observed entries on an unavailable volume are retained as stale where possible.
+A reused mount must not transfer the old volume's observations to the new one.
+A changed mount can rebase retained entries as stale and discard their metadata.
+Enumeration does not guarantee access, complete coverage, or knowledge of
+unmounted volumes' contents. An explicit-root refresh replaces the selection.
+See the [coverage contract](CoverageSpecification.md).
+
+An existing nonempty index without volume identities cannot be converted to
+all-volume tracking in place. If a displaced volume has no safe mount path,
+refresh also refuses the update. Create a separate database to preserve the
+previous observations. A configured journal can additionally prevent changes
+to its scope or volume identity.
+
+## Scoped pages
+
+```powershell
+dotnet run --project src/Strata.Cli -- index page "index.sqlite" "D:\ExampleApps\InkPad" --query "settings" --limit 50 --offset 0
+```
+
+The page reads saved observations under a canonical absolute scope. The optional
+query matches path substrings. Limits range from 1 to 1000 and default to 100.
+Offset defaults to zero. The report includes total matches, truncation,
+scope observation, stale counts, issues and path gaps. Gap and issue lists are
+bounded to 1000. Saved shortcut relationships remain unverified or conflicting.
+Pages do not establish ownership. Refreshing between requests can change ordering
+and totals. See [offline corroboration](Corroboration.md) for supplied evidence.
+
+Installation search and map restrict SQLite reads to the requested subtree.
+They still materialize the matching entries or subtree for projection.
+Unscoped map and other snapshot-based views can materialize the full index.
+Legacy JSON must be decoded in full even for scoped reads. Paging bounds the
+returned entries, not all work needed for counts and coverage.

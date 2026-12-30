@@ -8,8 +8,8 @@ internal static class IndexChangeCommands
     {
         if (args.Length < 2 || args[0] != "index" || args[1] != "apply") return false;
         if (args is not ["index", "apply", var index, var events]) throw new ArgumentException(Help);
-        var result = PathIndex.ApplyFile(index, events);
-        Console.WriteLine($"Index updated: {result.Entries.Length} entries, {result.Issues.Length} coverage issues.");
+        var result = PathIndex.ApplyFileSummary(index, events);
+        Console.WriteLine($"Index updated: {result.AppliedChanges} changes, {result.CoverageIssues} coverage issues.");
         return true;
     }
 }

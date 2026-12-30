@@ -46,3 +46,11 @@ be recovered from the batch. Run `index build` explicitly with the selected
 roots to reconcile with a fresh listing. A failed read retains prior entries as
 stale, while a complete listing can remove entries no longer observed. A missing
 entry alone does not establish deletion. No event authorizes a filesystem action.
+
+For SQLite, the batch reads affected subtrees and ancestors, then writes changed
+entries and the header in one transaction. A revision check prevents overwriting
+a concurrently changed index. The lock and database sidecars are workspace
+outputs beside the selected index. Legacy JSON is read only. Import it to SQLite before applying changes.
+Large affected
+subtrees can still require substantial memory. See [search](Search.md) for
+scoped reads and their limits.

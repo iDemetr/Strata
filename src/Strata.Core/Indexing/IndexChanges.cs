@@ -151,17 +151,32 @@ public static partial class PathIndex
     public static PathIndexDocument ApplyFile(string indexPath, string eventsPath)
     {
         indexPath = Full(indexPath);
+        var events = ReadChanges(indexPath, eventsPath);
+        var index = OpenForUpdate(indexPath, out var original);
+        var result = Apply(index, events);
+        return SaveCore(indexPath, result, original, true, index);
+    }
+
+    /// <summary>Apply a batch without loading the complete index.</summary>
+    public static IndexUpdateSummary ApplyFileSummary(string indexPath, string eventsPath)
+    {
+        indexPath = Full(indexPath);
+        return ApplyDatabase(indexPath, ReadChanges(indexPath, eventsPath));
+    }
+
+    private static IndexChange[] ReadChanges(string indexPath, string eventsPath)
+    {
         eventsPath = Full(eventsPath);
         if (Paths.Equals(indexPath, eventsPath)) throw new ArgumentException("Select a separate events file.");
         EnsurePlainParent(indexPath);
         EnsurePlainFile(indexPath);
-        var index = OpenForUpdate(indexPath, out var original);
         EnsurePlainParent(eventsPath);
         EnsurePlainFile(eventsPath);
-        IndexChange[]? events;
-        try { events = JsonSerializer.Deserialize<IndexChange[]>(File.ReadAllBytes(eventsPath), EventJson); }
+        try
+        {
+            return JsonSerializer.Deserialize<IndexChange[]>(File.ReadAllBytes(eventsPath), EventJson)
+                ?? throw new InvalidDataException("Missing index changes.");
+        }
         catch (JsonException ex) { throw new InvalidDataException("Invalid index changes JSON.", ex); }
-        var result = Apply(index, events ?? throw new InvalidDataException("Missing index changes."));
-        return SaveCore(indexPath, result, original, true, index);
     }
 }

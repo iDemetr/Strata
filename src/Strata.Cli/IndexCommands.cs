@@ -16,8 +16,10 @@ internal static class IndexCommands
       index coverage <index> [--path <absolute>]
       index role <absolute-file-path>
       index evidence <index> <query>
+      index corroborate <index> <sources-json> [--registry]
       index recommend <index> <indexed-folder>
       index map <index> [--installation <folder>]
+      index page <index> <absolute-directory> [--query text] [--limit N] [--offset N]
       index unknown <index> <absolute-directory> [--limit <positive-integer>]
       index applications <index> <history>
     """;
@@ -25,6 +27,7 @@ internal static class IndexCommands
     internal static bool Run(string[] args)
     {
         if (args.Length == 0 || args[0] != "index") return false;
+        if (UnconventionalCommands.Run(args)) return true;
         if (IndexChangeCommands.Run(args)) return true;
         if (IndexJournalCommands.Run(args)) return true;
         if (ReviewCommands.Run(args)) return true;
@@ -97,7 +100,7 @@ internal static class IndexCommands
                 }
                 else
                 {
-                    var result = LibraryIndex.SearchInstallation(PathIndex.Load(file), installation, query, mode);
+                    var result = PathIndex.SearchInstallation(file, installation, query, mode);
                     Console.WriteLine($"Scope: {result.Scope} | Covered by selected root: {result.CoveredByRoot}");
                     PrintEntries(result.Entries);
                     PrintIssues(result.Issues);
@@ -108,8 +111,28 @@ internal static class IndexCommands
                 PrintStatus(status.Header, status.Count, status.Stale);
                 break;
             case ["index", "map", _] or ["index", "map", _, "--installation", _]:
-                var report = StorageMap.Build(PathIndex.Load(args[2]), args.Length == 5 ? args[4] : null);
+                var report = args.Length == 5 ? PathIndex.ScopedStorageMap(args[2], args[4]) : StorageMap.Build(PathIndex.Load(args[2]));
                 Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+                break;
+            case ["index", "page", var file, var directory, .. var pageOptions]:
+                string? pageQuery = null;
+                var pageLimit = 100;
+                var pageOffset = 0;
+                var used = new HashSet<string>(StringComparer.Ordinal);
+                for (var i = 0; i < pageOptions.Length; i++)
+                {
+                    var option = pageOptions[i];
+                    if (!used.Add(option) || ++i >= pageOptions.Length) throw new ArgumentException(Help);
+                    var value = pageOptions[i];
+                    if (option == "--query") pageQuery = value;
+                    else if (option == "--limit" && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var l))
+                        pageLimit = l;
+                    else if (option == "--offset" && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var o))
+                        pageOffset = o;
+                    else throw new ArgumentException(Help);
+                }
+                Console.WriteLine(JsonSerializer.Serialize(PathIndex.ScopedPage(file, directory, pageQuery, pageLimit, pageOffset),
+                    new JsonSerializerOptions { WriteIndented = true }));
                 break;
             case ["index", "unknown", _, _] or ["index", "unknown", _, _, "--limit", _]:
                 var scope = args[3];
