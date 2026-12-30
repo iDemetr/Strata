@@ -127,10 +127,22 @@ The optional installer mode asks separately for each newly detected candidate.
 Enter `yes <prompt-id>` or `no <prompt-id>` at the interactive console.
 Tracking starts only after consent and a fresh process identity check. It cannot
 recover activity before consent. Attribution is limited to the installer and
-demonstrably related processes. Extended trace reports are written to stdout.
+demonstrably related processes. Each extended session writes one JSON report
+as a line on stdout. Redirect stdout to a private JSONL file if multiple sessions
+may be tracked. Keep the console interactive for consent.
+
+With the CLI already built, the following captures only the report stream in the
+isolated VM. Use a new private file and stop the watch before reading it.
+
+```powershell
+dotnet run --no-build --project src/Strata.Cli -- index watch "index.sqlite" --installers > "reports.jsonl"
+```
+
 Diagnostics are written to stderr. `TraceStartedUtc` records when tracing
 started. Reports may contain sensitive paths. See
 [manual passport association](InstallationHistory.md#attach-an-installer-report).
+After closing the output file, use its report's `SessionId` to select a session
+for association. This is separate from the prompt ID used for consent.
 Stopping before tracked processes finish or canceling before completion can
 produce a partial report. Event loss may be reported late, so a trace with
 loss discards file attribution and records the coverage gap. No missing

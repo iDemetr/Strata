@@ -84,13 +84,22 @@ Extended installer tracking is available only through explicit
 [monitoring and inventory](IndexMonitoring.md). Consent is requested for each
 new installer candidate and starts observation only after acceptance. A stopped
 report can be associated manually with a currently observed confirmed catalog
-copy whose saved executable identity is available.
+copy whose saved executable identity is available. After the watch output file
+is closed, select the report's `SessionId` from the JSONL file. This ID identifies
+the trace session and differs from the consent prompt ID and passport ID.
 
 ```powershell
-Get-Content -Raw "report.json" | dotnet run --project src/Strata.Cli -- passport installer "history.json" <passport-id> --confirm
+Get-Content "reports.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Select-Object SessionId, @{Name='Name';Expression={$_.Launch.Name}}, @{Name='ProcessId';Expression={$_.Launch.ProcessId}}, ConsentUtc, Status
+$passportId = Read-Host "Passport ID from passport list"
+$sessionId = Read-Host "SessionId from the report list"
+Get-Content "reports.jsonl" | dotnet run --no-build --project src/Strata.Cli -- passport installer "history.json" $passportId --session $sessionId --confirm
 ```
 
-The command reads the report from standard input. It rejects incomplete reports
+The selector reads standard input through the end of the file. It requires unique,
+nonempty session IDs, at most 4096 reports and at most 16 Mi characters per report.
+For a single report, including a legacy report without a session ID, use
+`passport installer <history> <passport-id> --confirm` with the report on standard
+input. Association applies only to the selected report. The command rejects incomplete reports
 with gaps, invalid timestamps or unsupported file operations, and prevents reuse
 of the same session. The report is operator supplied and its origin is not
 authenticated. Association records the saved catalog executable and hash

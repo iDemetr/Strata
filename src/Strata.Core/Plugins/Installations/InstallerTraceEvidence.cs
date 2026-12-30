@@ -4,7 +4,10 @@ public sealed record InstallerTraceFile(string Path, int ProcessId, DateTimeOffs
 public sealed record InstallerTraceProcess(int ProcessId, int? ParentProcessId, DateTimeOffset StartedUtc, DateTimeOffset? StoppedUtc);
 public sealed record InstallerTraceReport(string Status, IReadOnlyList<InstallerTraceFile> Files,
     IReadOnlyList<string> Gaps, InstallerLaunch Launch, DateTimeOffset ConsentUtc,
-    DateTimeOffset? TraceStartedUtc = null, IReadOnlyList<InstallerTraceProcess>? Processes = null);
+    DateTimeOffset? TraceStartedUtc = null, IReadOnlyList<InstallerTraceProcess>? Processes = null)
+{
+    public Guid? SessionId { get; init; }
+}
 
 // Serialized event consumer. Only process-start evidence can extend the consented tree.
 public sealed class InstallerTraceEvidence
@@ -14,6 +17,7 @@ public sealed class InstallerTraceEvidence
     private const int MaxFiles = 100000;
     private readonly DateTimeOffset consent;
     private readonly InstallerLaunch launch;
+    private readonly Guid sessionId = Guid.NewGuid();
     private readonly Dictionary<int, DateTimeOffset> tracked = new();
     private readonly Dictionary<ulong, Pending> pending = new();
     private readonly List<InstallerTraceFile> files = new();
@@ -162,6 +166,9 @@ public sealed class InstallerTraceEvidence
     {
         var missing = gaps.ToList();
         if (pending.Count > 0) missing.Add("Incomplete file requests");
-        return new(status, files.ToArray(), missing.OrderBy(x => x, StringComparer.Ordinal).ToArray(), launch, consent, consent, processes.ToArray());
+        return new(status, files.ToArray(), missing.OrderBy(x => x, StringComparer.Ordinal).ToArray(), launch, consent, consent, processes.ToArray())
+        {
+            SessionId = sessionId
+        };
     }
 }

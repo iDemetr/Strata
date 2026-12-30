@@ -11,7 +11,7 @@ public static partial class CollectionHistory
 {
     private static bool ValidInstallerReport(InstallerTraceReport? report, DateTimeOffset cutoff, bool allowLegacyChildren)
     {
-        if (report == null || report.Status != "Stopped" || report.Launch == null ||
+        if (report == null || report.SessionId == Guid.Empty || report.Status != "Stopped" || report.Launch == null ||
             report.Launch.ProcessId <= 0 || string.IsNullOrWhiteSpace(report.Launch.Name) ||
             report.Launch.StartedUtc == default || report.ConsentUtc == default ||
             report.Launch.StartedUtc > report.ConsentUtc || report.Gaps == null ||
@@ -93,8 +93,10 @@ public static partial class CollectionHistory
                 !Path.IsPathFullyQualified(matches[0].MainExecutable!) ||
                 matches[0].SelectedSha256 is not { Length: 64 } hash || !hash.All(Uri.IsHexDigit))
                 throw new InvalidOperationException("Current catalog identity could not be verified from the saved snapshot.");
-            if (history.Passports.SelectMany(p => p.InstallerEvidence).Any(e => e.Report.Launch.ProcessId == report.Launch.ProcessId &&
-                e.Report.Launch.StartedUtc == report.Launch.StartedUtc && e.Report.ConsentUtc == report.ConsentUtc))
+            if (history.Passports.SelectMany(p => p.InstallerEvidence).Any(e =>
+                (report.SessionId is { } sessionId && e.Report.SessionId == sessionId) ||
+                (e.Report.Launch.ProcessId == report.Launch.ProcessId &&
+                 e.Report.Launch.StartedUtc == report.Launch.StartedUtc && e.Report.ConsentUtc == report.ConsentUtc)))
                 throw new InvalidOperationException("Installer session is already associated with a passport.");
             history.Passports[index] = passport with
             {
