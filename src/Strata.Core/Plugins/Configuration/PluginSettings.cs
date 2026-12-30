@@ -9,7 +9,7 @@ using CORE.SystemWatcher;
 namespace CORE.Plugins.Configuration;
 
 public sealed record ScanSettings(short MaxScanDepth, short MaxDataScanDepth, short MaxAppIndexerDepth,
-    short AppLazyIndexerDepth, ImmutableArray<string> IndexerBlacklist);
+    short AppLazyIndexerDepth, ImmutableArray<string> IndexerBlacklist, FrozenSet<string> PriorityFolders);
 public sealed record LegacyScanRoot(ESourceType Type, string Path);
 public sealed record FolderSettings(FrozenSet<string> Containers, FrozenSet<string> Excluded,
     FrozenSet<string> Support, FrozenSet<string> Cache, FrozenSet<string> Plugin, FrozenSet<string> Artifact);
@@ -40,7 +40,7 @@ public sealed class PluginSettings
     {
         var s = doc.Scan!;
         Scan = new(s.MaxScanDepth!.Value, s.MaxDataScanDepth!.Value, s.MaxAppIndexerDepth!.Value, s.AppLazyIndexerDepth!.Value,
-            [.. s.IndexerBlacklist!]);
+            [.. s.IndexerBlacklist!], Set(s.PriorityFolders));
         LegacyScanRoots = [.. (doc.LegacyScanRoots ?? []).Select(r =>
             new LegacyScanRoot(Enum.Parse<ESourceType>(r.Type!), r.Path!))];
         Environment = doc.Environment!.ToFrozenDictionary(p => p.Key, p => p.Value.ToImmutableArray(), StringComparer.Ordinal);
@@ -103,6 +103,10 @@ public sealed class PluginSettings
             roots.Select(r => r.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != roots.Length))
             throw new InvalidDataException("Invalid legacy scan roots.");
         ValidateStrings(s.IndexerBlacklist, patterns: true);
+        if (s.PriorityFolders is { } priority && (priority.Length > 64 ||
+            priority.Any(n => !Name(n) || n != n.Trim() || n.EndsWith('.')) ||
+            priority.Distinct(StringComparer.OrdinalIgnoreCase).Count() != priority.Length))
+            throw new InvalidDataException("Invalid priority folders.");
         string[] envKeys = ["systemDrive", "systemRoot", "appData", "user", "home", "programData", "programFiles", "commonFiles", "temp"];
         if (doc.Environment.Count != envKeys.Length || envKeys.Any(k => !doc.Environment.ContainsKey(k)))
             throw new InvalidDataException("Invalid environment categories.");
@@ -169,7 +173,7 @@ public sealed class PluginSettings
         ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots);
     private sealed record LegacyRootDocument(string? Type, string? Path);
     private sealed record ScanDocument(short? MaxScanDepth, short? MaxDataScanDepth, short? MaxAppIndexerDepth,
-        short? AppLazyIndexerDepth, string[]? IndexerBlacklist);
+        short? AppLazyIndexerDepth, string[]? IndexerBlacklist, string[]? PriorityFolders);
     private sealed record FolderDocument(string[]? Containers, string[]? Excluded, string[]? Support,
         string[]? Cache, string[]? Plugin, string[]? Artifact);
     private sealed record ArtifactDocument(string[]? PackageExtensions, string[]? NugetExtensions,

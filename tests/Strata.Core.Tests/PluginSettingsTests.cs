@@ -122,4 +122,27 @@ public sealed class PluginSettingsTests
         Assert.Equal(CORE.SystemWatcher.ESourceType.ProgramsDir, root.Type);
         Assert.Equal(@"C:\Example", root.Path);
     }
+
+    [Fact]
+    public void ReadsOptionalPriorityFolders()
+    {
+        var doc = Document();
+        Assert.Empty(Parse(doc).Scan.PriorityFolders);
+        doc["scan"]!["priorityFolders"] = JsonNode.Parse("""["Example", "Example (x86)"]""");
+        var folders = Parse(doc).Scan.PriorityFolders;
+        Assert.Contains("example", (IReadOnlySet<string>)folders);
+        Assert.Equal(2, folders.Count);
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("../Example")]
+    [InlineData(@"Example\Child")]
+    [InlineData(@"C:\Example")]
+    public void RejectsPriorityFolderPaths(string name)
+    {
+        var doc = Document();
+        doc["scan"]!["priorityFolders"] = new JsonArray(JsonValue.Create(name));
+        Assert.Throws<InvalidDataException>(() => Parse(doc));
+    }
 }

@@ -5,7 +5,8 @@
     "maxDataScanDepth": 1,
     "maxAppIndexerDepth": 4,
     "appLazyIndexerDepth": 3,
-    "indexerBlacklist": ["cache", "stats", "dump", "localization", "local(?=es)", "translation", "lang", "config", "(log)s{0,1}"]
+    "indexerBlacklist": ["cache", "stats", "dump", "localization", "local(?=es)", "translation", "lang", "config", "(log)s{0,1}"],
+    "priorityFolders": ["Program Files", "Program Files (x86)", "ProgramData", "Users"]
   },
   "environment": {
     "systemDrive": ["SystemDrive", "HOMEDRIVE"],

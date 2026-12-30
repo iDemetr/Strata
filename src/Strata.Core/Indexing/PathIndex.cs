@@ -115,7 +115,7 @@ public static partial class PathIndex
         var pending = new PriorityQueue<string, (int Priority, long Order)>();
         long sequence = 0;
         string[] priorities = mounts == null ? [] : selected.SelectMany(root =>
-            new[] { "Program Files", "Program Files (x86)", "ProgramData", "Users" }
+            CORE.Plugins.Configuration.PluginSettings.Current.Scan.PriorityFolders
                 .Select(name => Path.Combine(root, name))).ToArray();
         void Enqueue(string path) => pending.Enqueue(path,
             (selected.Contains(path, Paths) ? 0 : priorities.Any(root => Within(path, root)) ? 1 : 2, sequence++));
