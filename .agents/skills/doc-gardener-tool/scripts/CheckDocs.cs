@@ -9,8 +9,8 @@ var root = Directory.GetCurrentDirectory();
 
 Check("AGENTS.md");
 Check("README.md");
-Check("TASKS.md");
-foreach (var folder in new[] { "docs", ".agents/state", ".agents/skills" })
+Check("tests/README.md");
+foreach (var folder in new[] { "docs", ".agents/memory", ".agents/state", ".agents/skills" })
     if (Directory.Exists(folder))
         Visit(folder);
 
@@ -53,7 +53,9 @@ void Check(string file)
     }
     var lines = File.ReadAllLines(file);
     var skill = Path.GetFileName(file) == "SKILL.md";
-    var limit = file == "AGENTS.md" ? 120 : skill ? 150 : int.MaxValue;
+    var reference = file.StartsWith(".agents/skills/", StringComparison.Ordinal) &&
+        file.Contains("/references/", StringComparison.Ordinal);
+    var limit = file == "AGENTS.md" ? 120 : skill ? 150 : reference ? 200 : int.MaxValue;
     if (lines.Length > limit)
         Error(file, limit + 1, $"Exceeds the {limit}-line limit.");
     if (skill)

@@ -1,6 +1,6 @@
 # Prototype verification record
 
-These observations describe specific past runs. See [strata-verify](../../.agents/skills/strata-verify/SKILL.md)
+These observations describe specific past runs. See [test guide](../../tests/README.md)
 for the current reproduction procedure.
 
 ## Recovery

@@ -7,8 +7,8 @@
   <Folder Name="/docs/">
     <File Path="README.md" />
     <File Path="AGENTS.md" />
-    <File Path="TASKS.md" />
     <File Path="docs/PROJECT.md" />
+    <File Path="tests/README.md" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Strata.Core/Strata.Core.csproj" Id="e0c8348c-6a4e-4a6a-9ffe-fe08a63fba4c" />

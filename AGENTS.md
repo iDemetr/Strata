@@ -1,5 +1,51 @@
 # GLOBAL RULES
 
+## Repo Map
+
+Read the [safety invariant](#mandatory-safety-invariant) before work.
+
+- `.agents/` holds procedures in `skills/` and durable knowledge in `memory/`.
+- `docs/` explains the product. The [code map](docs/CodeMap.md) leads into `src/` and `tests/`.
+
+## Talking to this operator
+
+- Answer first, in Russian. Use plain words and explain unfamiliar terms.
+- Write durable material in English, including issues. Preserve quotes, identifiers and UI literals.
+- Challenge assumptions with a code location or a reproduction. Own mistakes promptly.
+- Separate observations from inferences. A failed search alone cannot prove absence.
+- Plan implementation and checks independently. Explain any change of course.
+  Discuss changes to product scope or user data before acting.
+
+## Your knowledge base
+
+Load one relevant procedure or record and follow its links as needed.
+Use only skills installed in this project or the active harness.
+If one is missing, report the gap. Never load a skill from a development checkout.
+
+| When it changes | What to keep | Where |
+| --- | --- | --- |
+| When a choice becomes binding | Constraint, decision and cost | [Decisions](.agents/memory/DECISIONS.md) |
+| When a failure can recur | Symptom, mechanism, fix and source | [Pitfalls](.agents/memory/PITFALLS.md) |
+| When a procedure changes | Repeatable steps and checks | [Project skills](.agents/skills/) |
+
+Keep each fact in one place. Link to it from other layers.
+Retire traps when their mechanism disappears. Verify archived claims against current code.
+
+## Hard rules
+
+1. An analysis request authorizes no edits.
+   Before editing, run `git status --short` and preserve staged and unstaged work.
+2. Apply the project's documentation rules first. Use `doc-gardener` when installed.
+3. The operator authorizes delegation of independent work. Use `orchestrator` when installed.
+   Include the [safety invariant](#mandatory-safety-invariant) in every assignment.
+4. The coordinator checks the integrated result against the user scenario.
+   For instruction changes, give a fresh reader a concrete task without the expected answer.
+5. Run `git diff --check` and inspect new files separately.
+   Use patch-hygiene before commits if installed.
+   Report exactly what ran, what failed and what was skipped. Label partial runs explicitly.
+
+# PROJECT RULES
+
 ## Mandatory safety invariant
 
 This applies to every agent before any verification, including after compaction,
@@ -22,83 +68,26 @@ them to reread it before work.
   boundaries cannot be established, fail closed, continue safe work and report
   skipped checks accurately.
 
-## Working with the operator
+## Rules
 
-- Speak Russian in chat. Write all durable workspace material in English, including
-  issues, skills and decisions. Preserve exact quotes, identifiers and UI literals.
-- Answer the question first. Explain disagreements with evidence from code or a reproduction.
-  A request for analysis alone does not authorize edits.
-- Plan implementation and verification independently. Discuss choices that change
-  product scope or affect user data before acting on them.
-- Check `git status --short` before editing. Preserve existing work, including staged changes.
-  Report gaps and distinguish confirmed behavior from assumptions.
+Start with the [product brief](docs/PROJECT.md).
+Strata helps Windows users identify applications, understand their data and trace changes.
+CLI and WinUI call Strata.Core directly.
 
-## Knowledge base
+[GitHub Issues](https://github.com/iDemetr/Strata/issues) tracks work. Prefer assigned work, then unblocked `next`, then `priority: high`.
+On authorized claims, assign `@me` and add `in progress`. Remove `in progress` and `next` on closure.
+Record evidence or blockers without private data. Close only verified work.
+For recognition or identity changes, read [D8](.agents/memory/DECISIONS.md#d8-keep-recognition-hypotheses-separate-from-installation-identity).
+Use [README](README.md) for CLI and WinUI behavior and [tests/README.md](tests/README.md) for checks.
+Full tests and UI exercises require an isolated VM.
 
-Keep the session small. Start with the requested outcome. Load the relevant record or
-procedure and follow its links as needed. If a skill is missing from the harness, open its
-`SKILL.md` directly.
+For documentation changes use [doc-gardener-tool](.agents/skills/doc-gardener-tool/SKILL.md).
 
-| Need | Read |
-| --- | --- |
-| Pick up, assign, split or close work | [strata-work](.agents/skills/strata-work/SKILL.md) |
-| Understand a constraint or past trade-off | [Decisions](.agents/state/memory/DECISIONS.md) |
-| Investigate a surprising result | [Pitfalls](.agents/state/memory/PITFALLS.md) |
-| Change documentation, instructions or memory | [strata-docs](.agents/skills/strata-docs/SKILL.md) |
+## Entities and terms
 
-Keep a fact in one place. Record a durable choice with its reason and cost.
-Keep a reproducible trap only while its mechanism can still cause harm.
-Treat archived material as historical evidence. Verify it against the current code.
-
-## Delegation and completion
-
-The operator authorizes delegation for independent work.
-Use the work guide for assignment and handoff. The coordinator owns integration,
-checks the combined changes and verifies the user scenario before closing the issue.
-For a change to instructions, ask a fresh reader to solve a concrete task from the docs.
-Give them the question without the expected answer.
-
-Run `git diff --check` and inspect new files separately.
-Update the issue with evidence and unresolved blockers. State exactly what ran.
-Never report a partial test run as the full suite.
-
-# PROJECT RULES
-
-## Start here
-
-Read the [product brief](docs/PROJECT.md). For implementation work, inspect the assigned
-issue or use [the board guide](TASKS.md) to find work in GitHub Issues.
-Use [strata-work](.agents/skills/strata-work/SKILL.md) for claims, blockers and verification.
-GitHub Issues is the sole tracker. Keep public updates in English and redact local data.
-The [README](README.md) describes the current CLI and WinUI application.
-
-## Code map
-
-Keep C# and .NET 10 on Windows. CLI and Desktop call Strata.Core directly.
-
-| Question | Entry point |
-| --- | --- |
-| Which command reads or writes a path? | [Program.cs](src/Strata.Cli/Program.cs) |
-| Why does a program appear in both `scan` and WinUI? | [ApplicationDiscovery.Discover and Browse](src/Strata.Core/Library/ApplicationDiscovery.cs) |
-| How does the window load and filter products? | [MainWindow.LoadAsync and ApplyFilter](src/Strata.Desktop/MainWindow.xaml.cs) |
-| How are roles and possible owners found? | [FolderInspector](src/Strata.Core/Logic/Detectors/FolderInspector.cs) and [AppLibrary.BestMatches](src/Strata.Core/Library/AppLibrary.cs) |
-| Where do thresholds and conflicts apply? | [EntityRules](src/Strata.Core/Logic/Detectors/Rules/EntityRules.cs) and [DetectionEngine.Explain](src/Strata.Core/Logic/Detectors/DetectionEngine.cs) |
-| How does history handle missing paths? | [CollectionHistory.Update and Trace](src/Strata.Core/History/CollectionHistory.cs) |
-| How does the legacy system scan work? | [SystemWatcher.Refresh](src/Strata.Core/SystemWatcher/SystemWatcher.cs), [FileSystemScanner](src/Strata.Core/Logic/Scanners/FSScanner/FileSystemScanner.cs) and [DetectionRules](src/Strata.Core/Configuration/DetectionRules.cs) |
-
-## Data boundaries
-
-- A score measures rule evidence. It cannot establish ownership probability or data value.
-- `IsGhost` means the detector has not confirmed the entity. Missing paths, offline drives
-  and failed scans cannot establish uninstallation. Preserve the last successful snapshot.
-- Never authorize cleanup from a name, dictionary entry or lack of a known owner.
-- Keep machine paths, inventories and new scan reports out of Git.
-
-## Verification
-
-Use [strata-verify](.agents/skills/strata-verify/SKILL.md) to select checks within
-the safety invariant. Full tests and UI exercises require an isolated VM.
-Include a positive fixture and a near miss for recognition within verified isolation.
-
-The CLI build covers Core and CLI. The x64 build includes Desktop.
-For workspace-only changes, use the relevant documentation checks.
+- **Score** measures rule evidence. It cannot establish ownership probability or data value.
+- **IsGhost** means the detector has not confirmed the entity.
+  Missing paths, offline drives and failed scans cannot establish uninstallation.
+  Preserve the last successful snapshot.
+- **Cleanup** must never be authorized by a name, dictionary entry or lack of a known owner.
+- **Private evidence** includes machine paths, inventories and new scan reports. Keep it out of Git.

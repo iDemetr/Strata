@@ -7,7 +7,7 @@ data folders might contain. Discovery does not launch software or delete user da
 
 Use PowerShell at the repository root on Windows with the .NET 10 SDK and WinUI 3 build tools.
 Read the [safety invariant](AGENTS.md#mandatory-safety-invariant) and
-[strata-verify](.agents/skills/strata-verify/SKILL.md) before verification.
+[test guide](tests/README.md) before verification.
 The full test suite is VM-only. All write or launch tests require the isolation
 described there. Select only reviewed in-memory tests on the host.
 
@@ -30,10 +30,10 @@ Search by name or path, filter games and programs, or refresh the collection.
 ## CLI
 
 These examples use fictional paths. For tests that write files or launch
-processes, use the isolation in [strata-verify](.agents/skills/strata-verify/SKILL.md)
+processes, use the isolation in [tests/README.md](tests/README.md)
 and the [safety invariant](AGENTS.md#mandatory-safety-invariant). On the real PC,
 limit discovery to authorized read-only program roots.
-To try the CLI without preparing folders, see the [synthetic smoke test](.agents/skills/strata-verify/SKILL.md).
+For a synthetic smoke test see [Smoke.cs](tests/scripts/Smoke.cs).
 
 ```powershell
 dotnet run --project src/Strata.Cli -- scan "D:\Apps"
@@ -496,4 +496,4 @@ additional paths on C and D. It is a system scan even if the output file already
 | [Tests](tests/Strata.Core.Tests) | Isolated xUnit fixtures |
 | [Archive](docs/archive) | Historical design notes, experiments and synthetic benchmark results |
 
-[Product goals](docs/PROJECT.md) · [Work board](TASKS.md) · [Agent guide](AGENTS.md)
+[Product goals](docs/PROJECT.md)

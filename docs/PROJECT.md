@@ -2,23 +2,39 @@
 
 Strata helps Windows users understand what is on their disks, which applications own it
 and what changed. The [current product](../README.md) works on a selected collection.
-[Work items](../TASKS.md) and [technical decisions](../.agents/state/memory/DECISIONS.md)
-have separate homes.
+See [technical decisions](../.agents/memory/DECISIONS.md) for design trade-offs.
 
 ## Agreed direction
 
-Combine disk monitoring, a library of applications and games including portable software,
-maintenance, cleanup, backup and recovery in one fast, attractive and transparent tool
-with plugin support.
+Bring disk monitoring, the application and game library, maintenance and backup
+together in a fast, visually clear tool that explains its findings and actions.
 
-The target is full disk coverage. Programs can live outside Program Files.
+The [approved roadmap](https://github.com/iDemetr/Strata/issues/44) starts with
+bundled C# plugins and optional declarative rules. The first release covers M0–M6
+through CORE and the CLI. This lets users validate the workflows before the final
+WinUI design. Application relocation and organizing files by purpose are separate
+stages after M6.
+
+One local index serves disk search and the library across all accessible volumes.
+Programs can live outside Program Files.
 Their data can span user profiles and shared Windows locations.
 From a folder, show its purpose, related applications and components, supporting evidence
 and changes over time. From an application, show all its known data.
-Before reinstalling Windows, the user should be able to save critical application
-or system data in one action.
+Users can edit the library and launch a specific copy. Keep their choices across
+rescans without transferring them to another installation at the same path.
 
-**Open question** — does system recovery also need a complete disk image?
+Keep application and folder history by default. Detailed file journaling is selective
+and time-limited. Each installation passport persists until the user deletes it.
+Extended tracking requires consent for each installer launch. Across accessible
+locations, attribute only actions of that installer and demonstrably related processes.
+
+Backup is optional. A single action can save selected application data, personal
+folders and supported Windows settings. Users reinstall applications themselves
+and restore their chosen data. Disk images and operating system recovery are outside scope.
+
+Support normal uninstall and a separate, explicit forced removal of components
+owned solely by the selected installation. Protect shared, uncertain and personal
+data even when backup is disabled. Removal of services and scheduled tasks follows M6.
 
 ## Target scenario
 
@@ -27,19 +43,13 @@ publisher folder. The user can navigate from folders to owners and back.
 After a confirmed uninstall, retain history and offer to back up the saves.
 Exclude shared data from cleanup. When the disk disconnects, show the program as unavailable.
 
-## Design proposals to validate
+## Validation and proposals
 
-- Use one local index with observation history for disk browsing and the library.
-  Measure traversal time, memory, accessibility, recognition and ambiguity rates.
-  Preserve manual corrections across rescans.
-- For possible leftovers, show installation history, confirmation of disappearance
-  and remaining associations. Saves may be valuable long after an uninstall.
-- Use versioned rule packs for common software and C# providers for complex sources.
-  Optional external maps may refine ownership, role, backup contents and exclusions.
-  A plugin supplies facts or proposes classifications. A separate component controls actions.
-- Use a configured profile for one-click backup. Record contents, versions and checksums.
-  Report omissions and test recovery into a separate folder.
-  Begin cleanup with a preview and reversible quarantine.
+Measure index coverage, freshness, memory use, recognition and ambiguity on
+fictional collections. Verify backup contents with checksums and a restore to a
+disposable location. Verify that a plugin hint alone cannot authorize an action.
+The [optional proposals](https://github.com/iDemetr/Strata/issues/25) include
+cleanup previews and reversible quarantine. They are outside milestone acceptance.
 
 ## Research leads
 
