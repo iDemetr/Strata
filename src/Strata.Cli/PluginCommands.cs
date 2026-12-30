@@ -26,13 +26,13 @@ internal static class PluginCommands
             switch (args[i])
             {
                 case "--disable":
-                    disabled.Add(ReadValue(args, ref i));
+                    disabled.Add(IndexPluginOptions.ReadValue(args, ref i));
                     break;
                 case "--pack" when args[0] is "plugins" or "analyze":
-                    packs.Add(ReadValue(args, ref i));
+                    packs.Add(IndexPluginOptions.ReadValue(args, ref i));
                     break;
                 case "--apps" when args[0] == "analyze" && apps == null:
-                    apps = ReadValue(args, ref i);
+                    apps = IndexPluginOptions.ReadValue(args, ref i);
                     break;
                 default:
                     if (args[i].StartsWith("--", StringComparison.Ordinal))
@@ -45,23 +45,7 @@ internal static class PluginCommands
         if (positional.Count != (args[0] is "analyze" or "suggest" ? 1 : 0))
             throw new ArgumentException($"Usage: {args[0]}\n{Help}");
 
-        // Load every pack before applying flags, so options can appear in any order.
-        foreach (var path in packs)
-        {
-            try
-            {
-                modules.AddRecognitionPack(File.ReadAllText(path));
-            }
-            catch (InvalidDataException ex)
-            {
-                throw new InvalidDataException($"Pack {path}: {ex.Message}", ex);
-            }
-        }
-        foreach (var id in disabled)
-        {
-            if (!modules.SetEnabled(id, false))
-                throw new ArgumentException($"Unknown module: {id}");
-        }
+        IndexPluginOptions.Apply(modules, packs, disabled);
 
         switch (args[0])
         {
@@ -105,10 +89,4 @@ internal static class PluginCommands
         return true;
     }
 
-    private static string ReadValue(string[] args, ref int index)
-    {
-        if (++index == args.Length || args[index].StartsWith("--", StringComparison.Ordinal))
-            throw new ArgumentException($"{args[index - 1]} requires a value.");
-        return args[index];
-    }
 }

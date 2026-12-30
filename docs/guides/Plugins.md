@@ -42,7 +42,8 @@ a watcher. Bundled modules are compiled C# components.
 
 Load an explicitly selected JSON pack with `--pack` on `plugins` or `analyze`.
 Repeat `--pack` for multiple files. Use the pack ID with `--disable` to disable
-it for one invocation, in either option order.
+it for one invocation, in either option order. Each CLI pack file is limited to
+1 MiB.
 
 For example, save this fictional pack as `example-pack.json` in an isolated
 workspace.
@@ -80,7 +81,10 @@ only when explicitly supplied. The bundled outcome remains separate from pack hi
 Indexed cards also use active recognition packs supplied through the Core module
 registry. Matching indexed folders can show unresolved hints without an executable.
 Stale files are excluded from fresh evidence. Hints grant no authority and supply
-no executable. CLI `--pack` remains limited to `plugins` and `analyze`.
+no executable. The index commands also accept `--pack` for cards, inventory and
+inventory reports. See [inventory and cards](IndexMonitoring.md#recognition-packs).
+Packs are applied on demand and are not saved in observations. `watch` does not
+accept packs.
 
 ## Plugin settings
 

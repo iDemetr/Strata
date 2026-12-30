@@ -12,7 +12,7 @@ const string usage = """
       snapshot <collection> <history> [--root <collection> ...] [--catalog <json>]
       trace <папка данных> <файл истории.json>
       legacy-scan <новый файл отчёта>  (архивный обход системы)
-      index watch <index> [--metadata] [--installers]
+      index watch <index> [--metadata] [--installers] [--disable <id> ...]
     """;
 try
 {
@@ -25,25 +25,7 @@ try
     if (PassportCommands.Run(args)) return;
     if (args.Length >= 2 && args[0] == "index" && args[1] is "cards" or "inventory" or "inventory-report" or "watch")
     {
-        var modules = CORE.Modules.ModuleRegistry.CreateBundled();
-        var remaining = new List<string>();
-        for (int i = 0; i < args.Length; i++)
-        {
-            if (args[i] != "--disable") { remaining.Add(args[i]); continue; }
-            if (++i >= args.Length || args[i].StartsWith("--", StringComparison.Ordinal))
-                throw new ArgumentException("--disable requires a module id.");
-            if (!modules.SetEnabled(args[i], false)) throw new ArgumentException($"Unknown module: {args[i]}");
-        }
-        var required = args[1] switch
-        {
-            "watch" => new[] { CORE.Modules.ModuleRegistry.IndexMonitorModuleId },
-            "cards" => new[] { CORE.Modules.ModuleRegistry.IndexedCardsModuleId },
-            _ => new[] { CORE.Modules.ModuleRegistry.InventoryModuleId, CORE.Modules.ModuleRegistry.IndexedCardsModuleId }
-        };
-        foreach (var id in required)
-            if (modules.Inspect(id)?.Enabled != true)
-                throw new InvalidOperationException($"Module is disabled: {id}");
-        var commandArgs = remaining.ToArray();
+        var (commandArgs, modules) = IndexPluginOptions.Prepare(args);
         if (IndexedCardCommands.Run(commandArgs, modules)) return;
         if (InventoryCommands.Run(commandArgs, modules)) return;
         if (MonitorCommands.Run(commandArgs, modules)) return;

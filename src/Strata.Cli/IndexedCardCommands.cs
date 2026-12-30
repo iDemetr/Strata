@@ -8,9 +8,9 @@ using CORE.Plugins.Library;
 
 internal static class IndexedCardCommands
 {
-    internal const string Help = "index cards <db> [--sources <json>] [--catalog <file>] [--history <file>] [--summary] [--registry]";
+    internal const string Help = "index cards <db> [--sources <json>] [--catalog <file>] [--history <file>] [--summary] [--registry] [--pack <json> ...] [--disable <id> ...]";
 
-    internal static bool Run(string[] args, ModuleRegistry modules)
+    internal static bool Run(string[] args, ModuleRegistry modules, TextWriter? outputWriter = null)
     {
         if (args.Length < 2 || args[0] != "index" || args[1] != "cards") return false;
         if (args.Length < 3) throw new ArgumentException(Help);
@@ -62,8 +62,9 @@ internal static class IndexedCardCommands
             catalog == null ? null : CatalogStore.ReadCatalog(catalog),
             history == null ? null : CollectionHistory.ListPassports(history),
             includeRegistry: registry);
-        if (summary) Console.WriteLine(JsonSerializer.Serialize(report.Statistics, json));
-        else Console.WriteLine(JsonSerializer.Serialize(report, json));
+        var writer = outputWriter ?? Console.Out;
+        if (summary) writer.WriteLine(JsonSerializer.Serialize(report.Statistics, json));
+        else writer.WriteLine(JsonSerializer.Serialize(report, json));
         return true;
     }
 }

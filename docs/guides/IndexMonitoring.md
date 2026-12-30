@@ -79,6 +79,28 @@ WindowsPackageManager name or known version, the card retains the conflict as
 evidence. The conflict prevents automatic grouping and leaves the inferred
 package version unset. User-confirmed catalog choices are preserved.
 
+## Recognition packs
+
+`index cards`, `index inventory` and `index inventory-report` accept repeatable
+`--pack <json>` and `--disable <id>` options. The options can appear in either
+order. A disabled pack contributes no hints for that invocation. Packs are read
+on demand and are not saved in observations. `index watch` does not accept them.
+See [local recognition packs](Plugins.md#local-recognition-packs) for the format.
+
+For example, replay the same fictional observation export with and without the
+[`example-orbit` pack](Plugins.md#local-recognition-packs) to compare hints.
+Use an isolated workspace with fictional data containing a `Profiles` folder
+with a `.profile` file. Omit `--summary` to inspect the hints.
+
+```powershell
+dotnet run --project src/Strata.Cli -- index inventory-report "index.sqlite" "observations.json"
+dotnet run --project src/Strata.Cli -- index inventory-report "index.sqlite" "observations.json" --pack example-pack.json
+dotnet run --project src/Strata.Cli -- index inventory-report "index.sqlite" "observations.json" --disable example-orbit --pack example-pack.json
+```
+
+Pack hints preserve their source and conflicts. They cannot establish ownership
+or authorize launching or cleanup.
+
 ## Monitoring
 
 ```powershell

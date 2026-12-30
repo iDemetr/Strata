@@ -9,7 +9,7 @@ using CORE.Plugins.Sources;
 
 internal static class InventoryCommands
 {
-    internal const string Help = "index inventory <db> (--root <program-dir> ... | --all-volumes) [--registry] [--packages] [--catalog <file>] [--history <file>] [--verify-catalog] [--save-observations] [--observations <new-json>] [--summary] [--progress] | index inventory-report <db> [observations-json] [--catalog <file>] [--history <file>] [--registry] [--summary]";
+    internal const string Help = "index inventory <db> (--root <program-dir> ... | --all-volumes) [--registry] [--packages] [--catalog <file>] [--history <file>] [--verify-catalog] [--save-observations] [--observations <new-json>] [--summary] [--progress] [--pack <json> ...] [--disable <id> ...] | index inventory-report <db> [observations-json] [--catalog <file>] [--history <file>] [--registry] [--summary] [--pack <json> ...] [--disable <id> ...]";
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true
