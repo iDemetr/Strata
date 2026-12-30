@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CORE.Helpers;
 using CORE.Library;
 using CORE.Logic.Detectors;
 
@@ -463,7 +464,7 @@ public static partial class CollectionHistory
                 JsonSerializer.Serialize(output, history);
                 output.Flush(flushToDisk: true);
             }
-            File.Move(temp, path, overwrite: overwrite ?? history.Snapshots.Count > 1);
+            SnapshotCommit.Move(temp, path, overwrite ?? history.Snapshots.Count > 1);
         }
         catch
         {

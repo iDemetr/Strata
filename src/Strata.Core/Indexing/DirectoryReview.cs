@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CORE.Helpers;
 using CORE.History;
 using CORE.Library;
 
@@ -216,10 +217,12 @@ public static class DirectoryReview
                 JsonSerializer.Serialize(stream, new Stored(Format, review), Json);
                 stream.Flush(true);
             }
-            CheckPath(path);
-            if (original != null && (!File.Exists(path) || !original.AsSpan().SequenceEqual(File.ReadAllBytes(path))))
-                throw new IOException("Review changed during the update.");
-            File.Move(temp, path, original != null);
+            SnapshotCommit.Move(temp, path, original != null, () =>
+            {
+                CheckPath(path);
+                if (original != null && (!File.Exists(path) || !original.AsSpan().SequenceEqual(File.ReadAllBytes(path))))
+                    throw new IOException("Review changed during the update.");
+            });
             created = false;
         }
         finally { if (created) File.Delete(temp); }

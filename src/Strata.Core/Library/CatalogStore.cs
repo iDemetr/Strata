@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CORE.Helpers;
 
 namespace CORE.Library;
 
@@ -287,9 +288,11 @@ public static partial class CatalogStore
                 output.Write(bytes);
                 output.Flush(true);
             }
-            if (!original.SequenceEqual(File.ReadAllBytes(path)))
-                throw new IOException("Catalog changed during the edit; retry.");
-            File.Move(temp, path, true);
+            SnapshotCommit.Move(temp, path, true, () =>
+            {
+                if (!original.SequenceEqual(File.ReadAllBytes(path)))
+                    throw new IOException("Catalog changed during the edit; retry.");
+            });
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

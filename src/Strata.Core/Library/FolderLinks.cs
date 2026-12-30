@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Security.Cryptography;
+using CORE.Helpers;
 using CORE.Logic.Detectors;
 
 namespace CORE.Library;
@@ -103,9 +104,11 @@ public static class FolderLinks
                 JsonSerializer.Serialize(stream, new Corrections(1, entries));
                 stream.Flush(true);
             }
-            if (existed && (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(original)))
-                throw new IOException("Corrections changed while writing.");
-            File.Move(temp, path, overwrite: existed);
+            SnapshotCommit.Move(temp, path, existed, () =>
+            {
+                if (existed && (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(original)))
+                    throw new IOException("Corrections changed while writing.");
+            });
         }
         catch { File.Delete(temp); throw; }
     }
