@@ -425,6 +425,47 @@ public static class IndexedCards
         var artifactRules = settings.ArtifactRules.Where(r => r.Folder != null).ToLookup(r => r.Folder!, Paths);
         var globalRules = settings.ArtifactRules.Where(r => r.Folder == null).ToArray();
         bool artifactsEnabled = modules == null || modules.Inspect(ModuleRegistry.ArtifactModule)?.Enabled == true;
+        // Keep only manifest candidates and their direct supporting files. Most indexed
+        // files belong to unrelated directories, so do not index their names again.
+        var extensionEvidence = new Dictionary<string, (IndexEntry Manifest, IndexEntry? Support)>(Paths);
+        if (artifactsEnabled)
+        {
+            foreach (var e in index.Entries)
+            {
+                if (e.IsDirectory || !Path.GetFileName(e.Path.AsSpan()).Equals(
+                        artifactSettings.ExtensionManifest.AsSpan(), StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var parent = Path.GetDirectoryName(e.Path);
+                if (parent != null && Current(parent) && entries[parent].IsDirectory && Current(e.Path))
+                    extensionEvidence[parent] = (e, null);
+            }
+            if (extensionEvidence.Count != 0)
+            {
+                foreach (var e in index.Entries)
+                {
+                    if (e.IsDirectory) continue;
+                    var name = Path.GetFileName(e.Path.AsSpan());
+                    bool content = name.Equals(artifactSettings.ExtensionContentTypes.AsSpan(), StringComparison.OrdinalIgnoreCase);
+                    if (!content && !Path.GetExtension(name).Equals(
+                            artifactSettings.AssemblyExtension.AsSpan(), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (name.Equals(artifactSettings.ExtensionManifest.AsSpan(), StringComparison.OrdinalIgnoreCase)) continue;
+                    var parent = Path.GetDirectoryName(e.Path);
+                    if (parent == null || !extensionEvidence.TryGetValue(parent, out var candidate) || !Current(e.Path))
+                        continue;
+                    var previous = candidate.Support;
+                    if (previous != null)
+                    {
+                        var previousName = Path.GetFileName(previous.Path.AsSpan());
+                        bool previousContent = previousName.Equals(artifactSettings.ExtensionContentTypes.AsSpan(), StringComparison.OrdinalIgnoreCase);
+                        int order = name.CompareTo(previousName, StringComparison.OrdinalIgnoreCase);
+                        if ((!content && previousContent) || (content == previousContent &&
+                            (order > 0 || (order == 0 && name.CompareTo(previousName, StringComparison.Ordinal) >= 0))))
+                            continue;
+                    }
+                    extensionEvidence[parent] = (candidate.Manifest, e);
+                }
+            }
+        }
         foreach (var e in index.Entries.Where(e => artifactsEnabled))
         {
             var parent = Path.GetDirectoryName(e.Path);
@@ -434,13 +475,19 @@ public static class IndexedCards
             var rules = globalRules.Length == 0 && !folderRules.Any()
                 ? Array.Empty<ArtifactRuleSettings>() : folderRules.Concat(globalRules)
                     .Where(r => FileSystemName.MatchesSimpleExpression(r.File, name, ignoreCase: true)).ToArray();
-            bool plugin = !e.IsDirectory && artifactSettings.PluginExtensions.Contains(ext) && parent != null &&
+            bool plugin = artifactSettings.PluginExtensions.Contains(ext) && parent != null &&
                 settings.Folders.Plugin.Contains(Path.GetFileName(parent));
-            if ((e.IsDirectory || !extensions.Contains(ext)) && !plugin && rules.Length == 0) continue;
+            bool extension = extensionEvidence.TryGetValue(e.Path, out var support) && e.IsDirectory && support.Support != null;
+            if ((e.IsDirectory || !extensions.Contains(ext)) && !plugin && !extension && rules.Length == 0) continue;
             var evidence = new List<CardEvidence> { new("Index", e.LastSeenUtc, "Filename: " + name) };
             foreach (var rule in rules)
                 evidence.Add(new("Configured artifact rule: " + rule.Id, e.LastSeenUtc, rule.Kind.ToString()));
             if (plugin) evidence.Add(new("Index", e.LastSeenUtc, "Plugin directory context"));
+            if (extension)
+            {
+                evidence.Add(new("Index", support.Manifest.LastSeenUtc, "Extension manifest: " + Path.GetFileName(support.Manifest.Path)));
+                evidence.Add(new("Index", support.Support!.LastSeenUtc, "Extension support: " + Path.GetFileName(support.Support.Path)));
+            }
             var instance = new IndexedCardInstance("artifact:" + e.Path, e.Path,
                 Current(e.Path) ? "FilenameHint" : "StaleOrIncomplete", null, [],
                 evidence.ToArray());
