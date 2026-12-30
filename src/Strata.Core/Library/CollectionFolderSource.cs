@@ -99,7 +99,8 @@ internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.Can
                 foreach (var arch in arches.Where(a => DiscoverySignals.IsArchitecture(a.Name)))
                     if (!AddFiles(arch, true, release, files, issues)) return false;
             }
-            else if (Support.Contains(sub.Name) && !AddFiles(sub, false, release, files, issues))
+            else if ((Support.Contains(sub.Name) || DiscoverySignals.IsArchitecture(sub.Name)) &&
+                !AddFiles(sub, false, release, files, issues))
                 return false;
         }
         return true;

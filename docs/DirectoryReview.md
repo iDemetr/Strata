@@ -71,6 +71,11 @@ surface deeply nested candidates beyond the bounded collection discovery scan.
 Its reasons and executable roles are hypotheses for review. A candidate does
 not become a confirmed catalog copy or acquire ownership through recognition.
 
+Maintenance evidence uses the surrounding executable names. A named uninstall
+entry requires a matching peer in the same folder. A matching setup and
+uninstall pair supports maintenance classification. A portable root and its
+same-named architecture copy remain separate hypotheses.
+
 Use `--reason IndexedProductCandidate`, `--reason IndexedPossibleProduct` or
 `--reason IndexedComponent` with `index review query` to inspect each level.
 For example, query saved review evidence with

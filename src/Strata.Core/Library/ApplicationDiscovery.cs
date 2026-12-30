@@ -128,9 +128,20 @@ public static class ApplicationDiscovery
         var name = new DirectoryInfo(folder.Path).Name;
         var executables = folder.Files.Where(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToArray();
-        var launch = executables.Where(f => f.LaunchLocation && DiscoverySignals.IsApplicationExecutable(f.Path)).ToArray();
+        var peerNames = executables.Where(e => e.LaunchLocation && DiscoverySignals.IsApplicationExecutable(e.Path) &&
+                !DiscoverySignals.IsAuxiliary(e.Path) &&
+                !Path.GetFileNameWithoutExtension(e.Path).StartsWith("uninst", StringComparison.OrdinalIgnoreCase))
+            .Select(e => Path.Combine(Path.GetDirectoryName(e.Path)!, DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(e.Path))))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var allNames = executables.Where(e => e.LaunchLocation)
+            .Select(e => Path.Combine(Path.GetDirectoryName(e.Path)!, DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(e.Path))))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool Maintenance(CandidateFile f) => DiscoverySignals.IsMaintenance(f.Path, peerNames, allNames);
+        bool UnresolvedName(CandidateFile f) => DiscoverySignals.IsUnresolvedMaintenanceName(f.Path, name);
+        var launch = executables.Where(f => f.LaunchLocation && !Maintenance(f) &&
+            !UnresolvedName(f) && DiscoverySignals.IsApplicationExecutable(f.Path)).ToArray();
         var matching = launch.Where(f => DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)) ==
-            DiscoverySignals.Normalize(name)).ToArray();
+            DiscoverySignals.Normalize(DiscoverySignals.ProductStem(name))).ToArray();
         // A matching stem does not erase other possible applications in the same folder.
         // A launcher can itself be the user-facing product. Keep this weak
         // hypothesis only for a single direct launcher without another main.
@@ -147,8 +158,9 @@ public static class ApplicationDiscovery
         {
             var stem = DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path));
             var isMatch = matching.Contains(f);
-            var role = !DiscoverySignals.IsApplicationExecutable(f.Path) ? ExecutableRole.Maintenance :
-                !f.LaunchLocation || DiscoverySignals.IsAuxiliary(f.Path) && !isMatch && f != standaloneLauncher ? ExecutableRole.PossibleComponent :
+            var role = Maintenance(f) ? ExecutableRole.Maintenance :
+                !f.LaunchLocation || UnresolvedName(f) || !DiscoverySignals.IsApplicationExecutable(f.Path) ||
+                DiscoverySignals.IsAuxiliary(f.Path) && !isMatch && f != standaloneLauncher ? ExecutableRole.PossibleComponent :
                 f.ReleasePath != null ? ExecutableRole.ReleaseCandidate :
                 isMatch ? ExecutableRole.MainCandidate : ExecutableRole.PossibleProduct;
             var reason = role switch
@@ -159,7 +171,9 @@ public static class ApplicationDiscovery
                 ExecutableRole.MainCandidate => "Executable stem matches the folder name.",
                 _ => "Executable in a supported launch location; product identity is unresolved."
             };
-            return new ExecutableHypothesis(f.Path, role, stem, [reason]);
+            return new ExecutableHypothesis(f.Path, role, stem, DiscoverySignals.HasSetupPair(f.Path, allNames)
+                ? [reason, "Matching setup executable in the same folder supports maintenance classification."]
+                : [reason]);
         }).ToArray();
         var localFiles = folder.Files.Where(f => f.ReleasePath == null)
             .DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
@@ -179,7 +193,12 @@ public static class ApplicationDiscovery
                 reasons.Add("Adjacent matching sidecar: " + sidecar);
             return new ProductHypothesis(h.Path, role, reasons.ToArray());
         }).ToArray();
-        var installed = executables.Any(f => f.LaunchLocation && DiscoverySignals.IsUninstaller(f.Path));
+        var installed = executables.Any(f => f.LaunchLocation && Maintenance(f) &&
+            (DiscoverySignals.IsUninstaller(f.Path) || Path.GetFileNameWithoutExtension(f.Path).StartsWith("uninst", StringComparison.OrdinalIgnoreCase)));
+        installed |= executables.Any(f => f.LaunchLocation && DiscoverySignals.HasSetupPair(f.Path, allNames) &&
+            launch.Any(p => StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(p.Path), Path.GetDirectoryName(f.Path)) &&
+                DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)[..^"uninstall".Length]) ==
+                DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(p.Path))));
         var game = folder.Files.Any(f => f.LaunchLocation && DiscoverySignals.IsGameMarker(f.Path));
         var package = DiscoverySignals.HasPackage(folder.Files);
         var releases = folder.Files.Where(f => f.ReleasePath != null).Select(f => f.ReleasePath!)
@@ -228,8 +247,13 @@ public static class ApplicationDiscovery
         if (folder.Depth > 1 && distinctTargets > 1)
             return Unresolved(DiscoveryDisposition.PossibleCollection,
                 "Distinct executable stems may represent independent products or components. A single product identity is unconfirmed.", true);
-        var nestedNameOnly = folder.Depth > 1 && !independent && !coherentRelease;
-        if (folder.ParentHasExecutable && !(independent && (matching.Length > 0 || managed.Length > 0)))
+        var portableRoot = name.EndsWith("portable", StringComparison.OrdinalIgnoreCase) && matching.Length == 1 &&
+            StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(matching[0].Path), folder.Path) &&
+            executables.Any(f => !f.LaunchLocation &&
+                StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileName(f.Path), Path.GetFileName(matching[0].Path)) &&
+                DiscoverySignals.IsArchitecture(Path.GetFileName(Path.GetDirectoryName(f.Path)!)));
+        var nestedNameOnly = folder.Depth > 1 && !independent && !coherentRelease && !portableRoot;
+        if (folder.ParentHasExecutable && !portableRoot && !(independent && (matching.Length > 0 || managed.Length > 0)))
             return Unresolved(DiscoveryDisposition.Unknown,
                 "An ancestor also contains an executable. Independent product and component ownership remain competing hypotheses.", true)
                 with { Uncertainty = DiscoveryUncertainty.CompetingRoles };

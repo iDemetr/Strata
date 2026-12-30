@@ -30,6 +30,11 @@ public static class IndexedRecognition
         var directories = index.Entries.Where(e => e.IsDirectory).ToDictionary(e => e.Path, Paths);
         var files = index.Entries.Where(e => !e.IsDirectory && Path.GetDirectoryName(e.Path) != null)
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
+        var architectureFiles = index.Entries.Where(e => !e.IsDirectory && !e.Stale &&
+                Path.GetExtension(e.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
+                Path.GetDirectoryName(e.Path) is string d && DiscoverySignals.IsArchitecture(Path.GetFileName(d)) &&
+                Path.GetDirectoryName(d) != null)
+            .ToLookup(e => Path.GetDirectoryName(Path.GetDirectoryName(e.Path)!)!, Paths);
         var filesByPath = index.Entries.Where(e => !e.IsDirectory &&
                 (e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
                  e.Path.EndsWith(".exe.config", StringComparison.OrdinalIgnoreCase) ||
@@ -62,10 +67,18 @@ public static class IndexedRecognition
                     Path.GetFileName(f.Path).Equals("AppxManifest.xml", StringComparison.OrdinalIgnoreCase))) continue;
             var relative = Path.GetRelativePath(root, path);
             var segments = relative == "." ? [] : relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var parentPath = Path.GetDirectoryName(path);
+            var parentNames = files[parentPath ?? ""].Where(p => !p.Stale && Path.GetExtension(p.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                .Select(p => Path.GetFileName(p.Path)).ToHashSet(Paths);
+            var architectureCopy = DiscoverySignals.IsArchitecture(Path.GetFileName(path)) && parentPath != null &&
+                Paths.Equals(Ancestors(parentPath).FirstOrDefault(roots.Contains), root);
             var support = segments.Any(Support.Contains);
             var depth = Math.Max(1, segments.Length);
             var parentLaunch = boundedAncestry.Skip(1).Any(launchFolders.Contains);
-            var candidate = new CandidateFolder(path, direct.Select(f => new CandidateFile(f.Path, !support)).ToArray(),
+            var candidate = new CandidateFolder(path, direct.Select(f => new CandidateFile(f.Path, !support &&
+                !(architectureCopy && parentNames.Contains(Path.GetFileName(f.Path)))))
+                .Concat(architectureFiles[path].Where(f => Paths.Equals(Ancestors(f.Path).FirstOrDefault(roots.Contains), root))
+                    .Select(f => new CandidateFile(f.Path, false))).ToArray(),
                 depth, parentLaunch);
             var recognized = ApplicationDiscovery.Recognize(candidate);
             var stale = direct.Any(f => f.Stale) || boundedAncestry.Any(p => directories.TryGetValue(p, out var d) && d.Stale) ||
@@ -73,7 +86,7 @@ public static class IndexedRecognition
             var incomplete = !directories.ContainsKey(path) || issueAncestors.Contains(path) || boundedAncestry.Any(issuePaths.Contains);
             var hypotheses = recognized.ProductHypotheses.ToDictionary(h => h.EntryPoint, Paths);
             var reasons = new List<string>();
-            var executables = recognized.ExecutableHypotheses.Select(e =>
+            var executables = recognized.ExecutableHypotheses.Where(e => Paths.Equals(Path.GetDirectoryName(e.Path), path)).Select(e =>
             {
                 var evidence = hypotheses[e.Path].Evidence.ToList();
                 var role = e.Role;
@@ -107,7 +120,7 @@ public static class IndexedRecognition
                 }
                 return new IndexedExecutableEvidence(e.Path, role, evidence.ToArray());
             }).ToArray();
-            var marker = candidate.Files.Any(f => f.LaunchLocation &&
+            var marker = recognized.Status == DiscoveryStatus.Installed || candidate.Files.Any(f => f.LaunchLocation &&
                 (DiscoverySignals.IsUninstaller(f.Path) || DiscoverySignals.IsGameMarker(f.Path)));
             var localFiles = candidate.Files.DistinctBy(f => f.Path, Paths).ToDictionary(f => f.Path, Paths);
             var technical = DiscoverySignals.IsTechnicalContext(path);
@@ -136,7 +149,12 @@ public static class IndexedRecognition
                 reasons.Add("MaintenanceOnly");
             if (stale) reasons.Add("StaleEvidence");
             if (incomplete) reasons.Add("CoverageIssue");
-            var main = !stale && !incomplete && !recognized.Ambiguous && (managed || marker) &&
+            var architecturePair = recognized.MainExecutable != null &&
+                (depth == 1 || Path.GetFileName(path).EndsWith("portable", StringComparison.OrdinalIgnoreCase)) &&
+                Paths.Equals(Path.GetFileNameWithoutExtension(recognized.MainExecutable), DiscoverySignals.ProductStem(Path.GetFileName(path))) &&
+                architectureFiles[path].Any(f => Paths.Equals(Path.GetFileName(f.Path), Path.GetFileName(recognized.MainExecutable)) &&
+                Paths.Equals(Ancestors(f.Path).FirstOrDefault(roots.Contains), root));
+            var main = !stale && !incomplete && !recognized.Ambiguous && (managed || marker || architecturePair) &&
                 recognized.MainExecutable != null && !DiscoverySignals.IsAuxiliary(recognized.MainExecutable) &&
                 executables.Count(e => e.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct) == 1
                 ? recognized.MainExecutable : null;

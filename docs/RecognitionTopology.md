@@ -256,3 +256,16 @@ with its selected ID. History records the selected target for each confirmed
 catalog copy. A replacement at the same path does not inherit the previous
 copy's settings. Ambiguous discovery alone does not establish an installation
 signature or authorize actions.
+
+## Contextual maintenance recognition
+
+Recognition compares executable names with nearby candidates in the same folder.
+Bare uninstall spellings remain maintenance. A named uninstall entry requires
+a matching peer to be classified as maintenance. A product whose own name
+contains the word is retained as a candidate. An unmatched named uninstall
+entry remains uncertain.
+
+Portable folder suffixes and version segments can support a root stem match.
+An architecture copy with the same executable name is retained as a component
+hypothesis when the root copy is present. Neither the name nor the pair
+establishes ownership. Explicit catalog choices remain separate.
