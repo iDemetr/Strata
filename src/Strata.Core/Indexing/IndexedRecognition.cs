@@ -18,7 +18,6 @@ public sealed record IndexedRecognitionEvidence(string Path, IndexedRecognitionK
 public static class IndexedRecognition
 {
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
-    private static IReadOnlySet<string> Support => PluginSettings.Current.Recognition.SupportDirectories;
 
     public static IEnumerable<IndexedFileEvidence> Evidence(PathIndexDocument index, string query)
     {
@@ -39,6 +38,8 @@ public static class IndexedRecognition
     /// <summary>Explain one observed folder without opening any indexed path.</summary>
     public static LaunchRecommendation Recommend(PathIndexDocument index, string folder)
     {
+        var settings = PluginSettings.Current;
+        var supportDirectories = settings.Recognition.SupportDirectories;
         ArgumentNullException.ThrowIfNull(index);
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         if (!Path.IsPathFullyQualified(folder)) throw new ArgumentException("Expected an absolute indexed folder.");
@@ -53,14 +54,14 @@ public static class IndexedRecognition
             throw new InvalidOperationException("Coverage issue in the selected scope.");
 
         var parentPath = Path.GetDirectoryName(folder);
-        var architectureCopy = !Paths.Equals(root, folder) && DiscoverySignals.IsArchitecture(Path.GetFileName(folder));
+        var architectureCopy = !Paths.Equals(root, folder) && DiscoverySignals.IsArchitecture(Path.GetFileName(folder), settings);
         var peers = new HashSet<string>(Paths);
         var candidates = new List<CandidateFile>();
         var observed = new HashSet<string>(Paths);
         var required = new HashSet<string>(scope, Paths);
         var bin = Path.Combine(folder, "bin");
         var otherRoots = index.Roots.Where(Below).ToHashSet(Paths);
-        var support = scope.Any(p => !Paths.Equals(p, root) && Support.Contains(Path.GetFileName(p)));
+        var support = scope.Any(p => !Paths.Equals(p, root) && supportDirectories.Contains(Path.GetFileName(p)));
 
         // A null location is outside this product. False retains a component hypothesis.
         bool? Location(string directory)
@@ -69,11 +70,11 @@ public static class IndexedRecognition
             if (otherRoots.Contains(directory)) return null;
             var parent = Path.GetDirectoryName(directory);
             var name = Path.GetFileName(directory);
-            if (Paths.Equals(parent, bin) && !otherRoots.Contains(bin) && DiscoverySignals.IsArchitecture(name))
+            if (Paths.Equals(parent, bin) && !otherRoots.Contains(bin) && DiscoverySignals.IsArchitecture(name, settings))
                 return true;
             if (!Paths.Equals(parent, folder)) return null;
             if (Paths.Equals(name, "bin")) return true;
-            if (Paths.Equals(name, "ui") || DiscoverySignals.IsArchitecture(name) || Support.Contains(name))
+            if (Paths.Equals(name, "ui") || DiscoverySignals.IsArchitecture(name, settings) || supportDirectories.Contains(name))
                 return false;
             return null;
         }
@@ -132,27 +133,33 @@ public static class IndexedRecognition
     public static IndexedRecognitionEvidence[] Build(PathIndexDocument index)
     {
         ArgumentNullException.ThrowIfNull(index);
-        return Build(index, new IndexedFileEvidenceLookup(index));
+        return Build(index, new IndexedFileEvidenceLookup(index), PluginSettings.Current);
     }
 
-    internal static IndexedRecognitionEvidence[] Build(PathIndexDocument index, IndexedFileEvidenceLookup metadata)
+    internal static IndexedRecognitionEvidence[] Build(PathIndexDocument index, IndexedFileEvidenceLookup metadata) =>
+        Build(index, metadata, PluginSettings.Current);
+
+    internal static IndexedRecognitionEvidence[] Build(PathIndexDocument index, IndexedFileEvidenceLookup metadata,
+        PluginSettings settings)
     {
         ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(settings);
+        var supportDirectories = settings.Recognition.SupportDirectories;
         var roots = index.Roots.ToHashSet(Paths);
         var directories = index.Entries.Where(e => e.IsDirectory).ToDictionary(e => e.Path, Paths);
         // Only folders with a recognition signal are inspected. Keep every direct
         // file in those folders: sidecars, package names and stale files matter.
         var signalFolders = index.Entries.Where(e => !e.IsDirectory &&
                 (e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                 DiscoverySignals.IsGameMarker(e.Path) || DiscoverySignals.IsPlatformApi(e.Path) ||
-                 Path.GetFileName(e.Path).Equals("AppxManifest.xml", StringComparison.OrdinalIgnoreCase)))
+                 DiscoverySignals.IsGameMarker(e.Path, settings) || DiscoverySignals.IsPlatformApi(e.Path, settings) ||
+                 DiscoverySignals.IsPackageMarker(e.Path, settings)))
             .Select(e => Path.GetDirectoryName(e.Path)).OfType<string>().ToHashSet(Paths);
         var files = index.Entries.Where(e => !e.IsDirectory &&
                 Path.GetDirectoryName(e.Path) is string directory && signalFolders.Contains(directory))
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
         var architectureFiles = index.Entries.Where(e => !e.IsDirectory && !e.Stale &&
                 Path.GetExtension(e.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
-                Path.GetDirectoryName(e.Path) is string d && DiscoverySignals.IsArchitecture(Path.GetFileName(d)) &&
+                Path.GetDirectoryName(e.Path) is string d && DiscoverySignals.IsArchitecture(Path.GetFileName(d), settings) &&
                 Path.GetDirectoryName(d) != null)
             .ToLookup(e => Path.GetDirectoryName(Path.GetDirectoryName(e.Path)!)!, Paths);
         var filesByPath = index.Entries.Where(e => !e.IsDirectory &&
@@ -183,16 +190,16 @@ public static class IndexedRecognition
             var boundedAncestry = ancestry.TakeWhile(p => !Paths.Equals(p, root)).Append(root).ToArray();
             var direct = group.ToArray();
             if (!direct.Any(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
-                    DiscoverySignals.IsGameMarker(f.Path) || DiscoverySignals.IsPlatformApi(f.Path) ||
-                    Path.GetFileName(f.Path).Equals("AppxManifest.xml", StringComparison.OrdinalIgnoreCase))) continue;
+                    DiscoverySignals.IsGameMarker(f.Path, settings) || DiscoverySignals.IsPlatformApi(f.Path, settings) ||
+                    DiscoverySignals.IsPackageMarker(f.Path, settings))) continue;
             var relative = Path.GetRelativePath(root, path);
             var segments = relative == "." ? [] : relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var parentPath = Path.GetDirectoryName(path);
             var parentNames = files[parentPath ?? ""].Where(p => !p.Stale && Path.GetExtension(p.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
                 .Select(p => Path.GetFileName(p.Path)).ToHashSet(Paths);
-            var architectureCopy = DiscoverySignals.IsArchitecture(Path.GetFileName(path)) && parentPath != null &&
+            var architectureCopy = DiscoverySignals.IsArchitecture(Path.GetFileName(path), settings) && parentPath != null &&
                 Paths.Equals(Ancestors(parentPath).FirstOrDefault(roots.Contains), root);
-            var support = segments.Any(Support.Contains);
+            var support = segments.Any(supportDirectories.Contains);
             var depth = Math.Max(1, segments.Length);
             var parentLaunch = boundedAncestry.Skip(1).Any(launchFolders.Contains);
             var candidate = new CandidateFolder(path, direct.Select(f => new CandidateFile(f.Path, !support &&
@@ -200,7 +207,7 @@ public static class IndexedRecognition
                 .Concat(architectureFiles[path].Where(f => Paths.Equals(Ancestors(f.Path).FirstOrDefault(roots.Contains), root))
                     .Select(f => new CandidateFile(f.Path, false))).ToArray(),
                 depth, parentLaunch);
-            var recognized = ApplicationDiscovery.Recognize(candidate);
+            var recognized = ApplicationDiscovery.Recognize(candidate, settings);
             var stale = direct.Any(f => f.Stale) || boundedAncestry.Any(p => directories.TryGetValue(p, out var d) && d.Stale) ||
                 boundedAncestry.Skip(1).Any(p => files[p].Any(f => f.Stale && DiscoverySignals.IsApplicationExecutable(f.Path)));
             var incomplete = !directories.ContainsKey(path) || issueAncestors.Contains(path) || boundedAncestry.Any(issuePaths.Contains);
@@ -245,12 +252,12 @@ public static class IndexedRecognition
                 return new IndexedExecutableEvidence(e.Path, role, evidence.ToArray());
             }).ToArray();
             var marker = recognized.Status == DiscoveryStatus.Installed || candidate.Files.Any(f => f.LaunchLocation &&
-                (DiscoverySignals.IsUninstaller(f.Path) || DiscoverySignals.IsGameMarker(f.Path)));
+                (DiscoverySignals.IsUninstaller(f.Path) || DiscoverySignals.IsGameMarker(f.Path, settings)));
             var localFiles = candidate.Files.DistinctBy(f => f.Path, Paths).ToDictionary(f => f.Path, Paths);
-            var technical = DiscoverySignals.IsTechnicalContext(path);
+            var technical = DiscoverySignals.IsTechnicalContext(path, settings);
             var bundles = executables.Where(e => DiscoverySignals.HasManagedBundle(e.Path, localFiles)).ToArray();
             var managed = executables.Any(e => e.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct &&
-                DiscoverySignals.IsManagedProductCandidate(e.Path, path, localFiles));
+                DiscoverySignals.IsManagedProductCandidate(e.Path, path, localFiles, settings));
             var possible = executables.Any(e => e.Role is ExecutableRole.MainCandidate or
                 ExecutableRole.PossibleProduct or ExecutableRole.ReleaseCandidate);
             var blockedManaged = bundles.Length > 0 && !managed && !marker &&
@@ -293,7 +300,9 @@ public static class IndexedRecognition
                 !Paths.Equals(original, Path.GetFileName(e.Path))))
                 reasons.Add("PeOriginalFilenameConflict");
             if (marker) reasons.Add("IndependentProductMarker");
-            if (direct.Any(f => !f.Stale && DiscoverySignals.IsPlatformApi(f.Path))) reasons.Add("PlatformApiOnlyHint");
+            if (!stale && !incomplete && recognized.Disposition == DiscoveryDisposition.Package)
+                reasons.Add("PackageManifestSet");
+            if (direct.Any(f => !f.Stale && DiscoverySignals.IsPlatformApi(f.Path, settings))) reasons.Add("PlatformApiOnlyHint");
             if (bundles.Length > 0) reasons.Add("ManagedEntryPointSidecars");
             if (bundles.Any(e => !DiscoverySignals.ManagedMatchesFolder(e.Path, path)))
                 reasons.Add("ManagedStemMismatch");

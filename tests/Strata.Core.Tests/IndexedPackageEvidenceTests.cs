@@ -83,6 +83,26 @@ public sealed class IndexedPackageEvidenceTests
     }
 
     [Fact]
+    public void IdenticalClaimsFromDifferentSourceNamespacesDoNotAssignVersion()
+    {
+        var index = Index() with
+        {
+            Entries = [.. Index().Entries, new(Path.Combine(Folder, "Example.exe"), false, Epoch, Epoch, false)]
+        };
+        var first = Package("same", "Example", "1") with { Source = "SourceA" };
+        var second = first with { Source = "SourceB" };
+        var report = IndexedCards.Build(index, packages: [first, second]);
+        var instance = Assert.Single(report.Cards.SelectMany(c => c.Instances),
+            i => i.Path == Folder && i.State != "SourceClaim");
+        Assert.Null(instance.Version);
+        Assert.Null(instance.MainExecutable);
+        Assert.Contains(instance.Evidence, e => e.Source == "SourceA" && e.Detail.Contains("same / Example / version: 1"));
+        Assert.Contains(instance.Evidence, e => e.Source == "SourceB" && e.Detail.Contains("same / Example / version: 1"));
+        Assert.Contains(instance.Evidence, e => e.Detail.Contains("Conflicting package") &&
+            e.Detail.Contains("SourceA") && e.Detail.Contains("SourceB"));
+    }
+
+    [Fact]
     public void StandaloneKeysSurviveEpochChangesAndInputReordering()
     {
         var a = Package("same", "Example", "1", Folder, Epoch.AddDays(-10));

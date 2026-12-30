@@ -25,7 +25,7 @@ public sealed class IndexedCardTests
               "version": 1,
               "recognition": { "gameMarkers": ["Game.dll"], "platformApis": ["Platform.dll"],
                 "technicalDirectories": ["Technical"], "architectures": ["arch64"],
-                "supportDirectories": ["Support"] },
+                "supportDirectories": ["PocketSupport"] },
               "scan": { "maxScanDepth": 2, "maxDataScanDepth": 1, "maxAppIndexerDepth": 4,
                 "appLazyIndexerDepth": 3, "indexerBlacklist": ["cache"] },
               "environment": {
@@ -48,6 +48,56 @@ public sealed class IndexedCardTests
             """)!.AsObject();
         doc["legacyDetectors"] = definitions;
         return PluginSettings.Parse(Encoding.UTF8.GetBytes(doc.ToJsonString()));
+    }
+
+    [Fact]
+    public void RecognitionUsesSuppliedSettingsWithoutChangingGlobalDefaults()
+    {
+        const string root = @"Q:\Fiction";
+        const string game = root + @"\Orbit";
+        const string platform = root + @"\PlatformOnly";
+        const string package = root + @"\PackageOnly";
+        const string technical = root + @"\Technical\Editor";
+        const string support = root + @"\PocketSupport\Editor";
+        const string parent = root + @"\Viewer";
+        const string architecture = parent + @"\arch64";
+        var epoch = DateTimeOffset.UnixEpoch;
+        IndexEntry Dir(string path) => new(path, true, null, epoch, false);
+        IndexEntry File(string path) => new(path, false, epoch, epoch, false);
+        var index = new PathIndexDocument(1, [root],
+        [
+            Dir(root), Dir(game), File(game + @"\Orbit.exe"), File(game + @"\Game.dll"),
+            Dir(platform), File(platform + @"\Platform.dll"),
+            Dir(package), File(package + @"\a.xml"), File(package + @"\b.xml"),
+            Dir(root + @"\Technical"), Dir(technical), File(technical + @"\Editor.exe"),
+            File(technical + @"\Editor.dll"), File(technical + @"\Editor.runtimeconfig.json"),
+            Dir(root + @"\PocketSupport"), Dir(support), File(support + @"\Editor.exe"),
+            Dir(parent), File(parent + @"\Viewer.exe"), Dir(architecture), File(architecture + @"\Viewer.exe")
+        ], [], epoch);
+        IndexedCardInstance[] Instances(PluginSettings? settings = null) =>
+            IndexedCards.Build(index, settings: settings).Cards.SelectMany(c => c.Instances).ToArray();
+        var custom = Instances(Settings());
+        var defaults = Instances();
+        Assert.Contains(custom.Single(i => i.Path == game).Evidence,
+            e => e.Detail == "IndependentProductMarker");
+        Assert.Contains(custom.Single(i => i.Path == platform).Evidence,
+            e => e.Detail == "PlatformApiOnlyHint");
+        Assert.Contains(custom, i => i.Path == package);
+        Assert.Contains(custom.Single(i => i.Path == package).Evidence, e => e.Detail == "PackageManifestSet");
+        Assert.DoesNotContain(defaults, i => i.Path == package || i.Path == platform);
+        Assert.Contains(custom.Single(i => i.Path == technical).Evidence, e => e.Detail == "TechnicalContext");
+        Assert.Contains(custom.Single(i => i.Path == support).Evidence, e => e.Detail == "SupportLocation");
+        Assert.DoesNotContain(defaults.Single(i => i.Path == technical).Evidence, e => e.Detail == "TechnicalContext");
+        Assert.DoesNotContain(defaults.Single(i => i.Path == support).Evidence, e => e.Detail == "SupportLocation");
+        Assert.DoesNotContain(defaults.Single(i => i.Path == game).Evidence, e => e.Detail == "IndependentProductMarker");
+        Assert.Equal(ExecutableRole.PossibleComponent, Assert.Single(custom.Single(i => i.Path == architecture).Executables).Role);
+        Assert.Equal(ExecutableRole.PossibleProduct, Assert.Single(defaults.Single(i => i.Path == architecture).Executables).Role);
+        var stale = index with { Entries = index.Entries.Select(e =>
+            e.Path == package + @"\b.xml" ? e with { Stale = true } : e).ToArray() };
+        var stalePackage = IndexedCards.Build(stale, settings: Settings()).Cards.SelectMany(c => c.Instances)
+            .Single(i => i.Path == package);
+        Assert.DoesNotContain(stalePackage.Evidence, e => e.Detail == "PackageManifestSet");
+        Assert.Null(stalePackage.MainExecutable);
     }
 
     [Fact]

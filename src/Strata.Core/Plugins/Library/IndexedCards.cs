@@ -43,7 +43,7 @@ public static class IndexedCards
         var epoch = index.RefreshedUtc;
         var entries = index.Entries.ToDictionary(e => e.Path, Paths);
         var lookup = new IndexedFileEvidenceLookup(index);
-        var recognition = IndexedRecognition.Build(index, lookup);
+        var recognition = IndexedRecognition.Build(index, lookup, settings);
         var applicationFolders = settings.ApplicationRules.Select(r => r.Folder).ToHashSet(Paths);
         var inspectedFolders = recognition.Select(r => r.Path).ToHashSet(Paths);
         foreach (var directory in index.Entries.Where(e => e.IsDirectory &&
@@ -142,8 +142,10 @@ public static class IndexedCards
             var identities = matching.Select(p => p.Identity).Distinct(Paths).ToArray();
             var names = matching.Select(p => p.Name).Distinct(Paths).ToArray();
             var versions = matching.Select(p => p.Version ?? "").Distinct(Paths).ToArray();
-            bool conflict = identities.Length != 1 || names.Length != 1 || versions.Length != 1;
-            if (conflict) evidence.Add(new("Package", epoch, "Conflicting package identities, names or versions"));
+            var sources = matching.Select(p => p.Source).Distinct(Paths).Order(Paths).ToArray();
+            bool conflict = sources.Length != 1 || identities.Length != 1 || names.Length != 1 || versions.Length != 1;
+            if (conflict) evidence.Add(new("Package", epoch,
+                "Conflicting package identities, names, versions or sources: " + string.Join(", ", sources)));
             foreach (var p in matching) attachedPackages.Add(p);
             return instance with { Evidence = [.. instance.Evidence, .. evidence],
                 Version = !conflict && !string.IsNullOrWhiteSpace(versions[0]) ? versions[0] : null };

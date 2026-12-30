@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using CORE.Modules;
+using CORE.Plugins.Configuration;
 
 namespace CORE.Library;
 
@@ -123,7 +124,9 @@ public static class ApplicationDiscovery
         return new(library, entries, search, issues?.DistinctBy(issue => issue.Path, StringComparer.OrdinalIgnoreCase).ToArray() ?? [], artifacts);
     }
 
-    internal static DiscoveryEntry Recognize(CandidateFolder folder)
+    internal static DiscoveryEntry Recognize(CandidateFolder folder) => Recognize(folder, PluginSettings.Current);
+
+    internal static DiscoveryEntry Recognize(CandidateFolder folder, PluginSettings settings)
     {
         var name = new DirectoryInfo(folder.Path).Name;
         var executables = folder.Files.Where(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
@@ -184,10 +187,10 @@ public static class ApplicationDiscovery
             var role = h.Role == ExecutableRole.MainCandidate ? ExecutableRole.PossibleProduct : h.Role;
             var reasons = h.Evidence.ToList();
             if (DiscoverySignals.HasManagedBundle(h.Path, localFiles))
-                reasons.Add(DiscoverySignals.IsManagedProductCandidate(h.Path, folder.Path, localFiles)
+                reasons.Add(DiscoverySignals.IsManagedProductCandidate(h.Path, folder.Path, localFiles, settings)
                     ? "Matching managed assembly and runtime configuration corroborate this entry point; ownership is unverified."
                     : "Matching managed assembly and runtime configuration were found, but folder identity or technical context does not support product promotion.");
-            if (DiscoverySignals.IsTechnicalContext(Path.GetDirectoryName(h.Path) ?? folder.Path))
+            if (DiscoverySignals.IsTechnicalContext(Path.GetDirectoryName(h.Path) ?? folder.Path, settings))
                 reasons.Add("Technical directory context may describe a component or shared tool.");
             foreach (var sidecar in sidecars)
                 reasons.Add("Adjacent matching sidecar: " + sidecar);
@@ -201,8 +204,8 @@ public static class ApplicationDiscovery
             launch.Any(p => StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(p.Path), Path.GetDirectoryName(f.Path)) &&
                 DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)[..^"uninstall".Length]) ==
                 DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(p.Path))));
-        var game = folder.Files.Any(f => f.LaunchLocation && DiscoverySignals.IsGameMarker(f.Path));
-        var package = DiscoverySignals.HasPackage(folder.Files);
+        var game = folder.Files.Any(f => f.LaunchLocation && DiscoverySignals.IsGameMarker(f.Path, settings));
+        var package = DiscoverySignals.HasPackage(folder.Files, settings);
         var releases = folder.Files.Where(f => f.ReleasePath != null).Select(f => f.ReleasePath!)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         var components = executables.Where(f => !f.LaunchLocation || DiscoverySignals.IsUpdater(f.Path))
@@ -210,7 +213,7 @@ public static class ApplicationDiscovery
                 DiscoverySignals.IsUpdater(f.Path) ? TypeEntity.Updater : TypeEntity.Component,
                 ["Possible support component within the product folder; ownership is unverified."])).ToArray();
         var evidence = new List<string>();
-        foreach (var api in folder.Files.Where(f => f.LaunchLocation && DiscoverySignals.IsPlatformApi(f.Path)))
+        foreach (var api in folder.Files.Where(f => f.LaunchLocation && DiscoverySignals.IsPlatformApi(f.Path, settings)))
             evidence.Add("Distribution platform API observed without establishing game identity: " + api.Path);
         var candidates = viable.Select(f => f.Path).ToArray();
 
@@ -236,7 +239,7 @@ public static class ApplicationDiscovery
 
         // A nested matching filename can be an independent product or a component.
         // Names alone cannot resolve that distinction.
-        var managed = viable.Where(f => DiscoverySignals.IsManagedProductCandidate(f.Path, folder.Path, localFiles)).ToArray();
+        var managed = viable.Where(f => DiscoverySignals.IsManagedProductCandidate(f.Path, folder.Path, localFiles, settings)).ToArray();
         if (!game && !installed && managed.Length == 0 && main != null &&
             DiscoverySignals.HasManagedBundle(main.Path, localFiles))
             return Unresolved(DiscoveryDisposition.Unknown,
@@ -255,7 +258,7 @@ public static class ApplicationDiscovery
             StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(matching[0].Path), folder.Path) &&
             executables.Any(f => !f.LaunchLocation &&
                 StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileName(f.Path), Path.GetFileName(matching[0].Path)) &&
-                DiscoverySignals.IsArchitecture(Path.GetFileName(Path.GetDirectoryName(f.Path)!)));
+                DiscoverySignals.IsArchitecture(Path.GetFileName(Path.GetDirectoryName(f.Path)!), settings));
         var nestedNameOnly = folder.Depth > 1 && !independent && !coherentRelease && !portableRoot;
         if (folder.ParentHasExecutable && !portableRoot && !(independent && (matching.Length > 0 || managed.Length > 0)))
             return Unresolved(DiscoveryDisposition.Unknown,

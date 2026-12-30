@@ -26,7 +26,8 @@ internal static class DiscoverySignals
     internal static bool IsAuxiliary(string path) => Auxiliary.IsMatch(Path.GetFileName(path));
     internal static string Normalize(string value) =>
         new(value.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
-    internal static bool IsArchitecture(string name) => PluginSettings.Current.Recognition.Architectures.Contains(name);
+    internal static bool IsArchitecture(string name, PluginSettings? settings = null) =>
+        (settings ?? PluginSettings.Current).Recognition.Architectures.Contains(name);
     internal static bool IsVersion(string name) => Version.IsMatch(name);
     internal static bool IsApplicationExecutable(string path) =>
         Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
@@ -68,14 +69,19 @@ internal static class DiscoverySignals
     internal static bool IsUnresolvedMaintenanceName(string path, string folderName) =>
         Path.GetFileNameWithoutExtension(path).StartsWith("uninstall ", StringComparison.OrdinalIgnoreCase) &&
         Normalize(Path.GetFileNameWithoutExtension(path)) != Normalize(ProductStem(folderName));
-    internal static bool IsPlatformApi(string path) => PluginSettings.Current.Recognition.PlatformApis.Contains(Path.GetFileName(path));
-    internal static bool IsGameMarker(string path) => PluginSettings.Current.Recognition.GameMarkers.Contains(Path.GetFileName(path)) ||
+    internal static bool IsPlatformApi(string path, PluginSettings? settings = null) =>
+        (settings ?? PluginSettings.Current).Recognition.PlatformApis.Contains(Path.GetFileName(path));
+    internal static bool IsGameMarker(string path, PluginSettings? settings = null) =>
+        (settings ?? PluginSettings.Current).Recognition.GameMarkers.Contains(Path.GetFileName(path)) ||
         Shipping.IsMatch(Path.GetFileName(path));
-    internal static bool HasPackage(IEnumerable<CandidateFile> files)
+    internal static bool IsPackageMarker(string path, PluginSettings? settings = null) =>
+        Path.GetFileName(path.AsSpan()).Equals((settings ?? PluginSettings.Current).Artifacts.PackageFiles[0].AsSpan(),
+            StringComparison.OrdinalIgnoreCase);
+    internal static bool HasPackage(IEnumerable<CandidateFile> files, PluginSettings? settings = null)
     {
         var names = files.Where(f => f.ReleasePath == null).Select(f => Path.GetFileName(f.Path))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return PluginSettings.Current.Artifacts.PackageFiles.All(names.Contains);
+        return (settings ?? PluginSettings.Current).Artifacts.PackageFiles.All(names.Contains);
     }
 
     // Managed application sidecars corroborate an entry point without proving product ownership.
@@ -94,16 +100,16 @@ internal static class DiscoverySignals
         return sidecars.Contains(stem + ".dll") && sidecars.Contains(stem + ".runtimeconfig.json");
     }
 
-    internal static bool IsTechnicalContext(string path) =>
+    internal static bool IsTechnicalContext(string path, PluginSettings? settings = null) =>
         path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            .Any(segment => PluginSettings.Current.Recognition.TechnicalDirectories.Contains(Normalize(segment)));
+            .Any(segment => (settings ?? PluginSettings.Current).Recognition.TechnicalDirectories.Contains(Normalize(segment)));
 
     internal static bool ManagedMatchesFolder(string executable, string folder) =>
         StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileNameWithoutExtension(executable), Path.GetFileName(folder));
 
     internal static bool IsManagedProductCandidate(string executable, string folder,
-        IReadOnlyDictionary<string, CandidateFile> files) =>
-        !IsTechnicalContext(Path.GetDirectoryName(executable) ?? folder) && !IsTechnicalContext(folder) &&
+        IReadOnlyDictionary<string, CandidateFile> files, PluginSettings? settings = null) =>
+        !IsTechnicalContext(Path.GetDirectoryName(executable) ?? folder, settings) && !IsTechnicalContext(folder, settings) &&
         ManagedMatchesFolder(executable, folder) && !IsAuxiliary(executable) && !IsUpdater(executable) &&
         HasManagedBundle(executable, files);
     internal static bool HasAnchor(string name, IEnumerable<CandidateFile> files)
