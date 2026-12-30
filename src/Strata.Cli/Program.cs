@@ -12,15 +12,42 @@ const string usage = """
       snapshot <collection> <history> [--root <collection> ...] [--catalog <json>]
       trace <папка данных> <файл истории.json>
       legacy-scan <новый файл отчёта>  (архивный обход системы)
+      index watch <index> [--installers]
     """;
 try
 {
+    CORE.Plugins.Configuration.PluginSettings.Initialize();
     if (FolderLinksCommands.Run(args)) return;
     if (BrowseCommands.Run(args)) return;
     if (CatalogCommands.Run(args)) return;
     if (PluginCommands.Run(args)) return;
     if (HistoryCommands.Run(args)) return;
     if (PassportCommands.Run(args)) return;
+    if (args.Length >= 2 && args[0] == "index" && args[1] is "cards" or "inventory" or "inventory-report" or "watch")
+    {
+        var modules = CORE.Modules.ModuleRegistry.CreateBundled();
+        var remaining = new List<string>();
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] != "--disable") { remaining.Add(args[i]); continue; }
+            if (++i >= args.Length || args[i].StartsWith("--", StringComparison.Ordinal))
+                throw new ArgumentException("--disable requires a module id.");
+            if (!modules.SetEnabled(args[i], false)) throw new ArgumentException($"Unknown module: {args[i]}");
+        }
+        var required = args[1] switch
+        {
+            "watch" => new[] { CORE.Modules.ModuleRegistry.IndexMonitorModuleId },
+            "cards" => new[] { CORE.Modules.ModuleRegistry.IndexedCardsModuleId },
+            _ => new[] { CORE.Modules.ModuleRegistry.InventoryModuleId, CORE.Modules.ModuleRegistry.IndexedCardsModuleId }
+        };
+        foreach (var id in required)
+            if (modules.Inspect(id)?.Enabled != true)
+                throw new InvalidOperationException($"Module is disabled: {id}");
+        var commandArgs = remaining.ToArray();
+        if (IndexedCardCommands.Run(commandArgs, modules)) return;
+        if (InventoryCommands.Run(commandArgs, modules)) return;
+        if (MonitorCommands.Run(commandArgs, modules)) return;
+    }
     if (IndexCommands.Run(args)) return;
 
     switch (args)
@@ -34,6 +61,8 @@ try
             Console.WriteLine(HistoryCommands.Help);
             Console.WriteLine(PassportCommands.Help);
             Console.WriteLine(IndexCommands.Help);
+            Console.WriteLine(IndexedCardCommands.Help);
+            Console.WriteLine(InventoryCommands.Help);
             Console.WriteLine(IndexChangeCommands.Help);
             Console.WriteLine(IndexJournalCommands.Help);
             Console.WriteLine(ReviewCommands.Help);
@@ -116,7 +145,7 @@ try
             break;
     }
 }
-catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException
     or InvalidDataException or InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)
 {
     Console.Error.WriteLine(ex.Message);
@@ -161,11 +190,8 @@ static void PrintRoles(FolderReport report)
 static void RunLegacyScan(string output)
 {
     var conf = new Config();
-    conf.SetCustomPath(ESourceType.ProgramsDir, "C:\\Programs");
-    conf.SetCustomPath(ESourceType.ProgramsDir, "D:\\Programs");
-    conf.SetCustomPath(ESourceType.ProgramsDir, "D:\\Programs\\portables");
-    conf.SetCustomPath(ESourceType.GameDir, "C:\\Game");
-    conf.SetCustomPath(ESourceType.GameDir, "D:\\Game");
+    foreach (var root in CORE.Plugins.Configuration.PluginSettings.Current.LegacyScanRoots)
+        conf.SetCustomPath(root.Type, root.Path);
 
     var env = new SystemEnvironment(conf);
     var watcher = new SystemWatcher(conf, env);
