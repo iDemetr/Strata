@@ -13,9 +13,17 @@ public sealed record FolderAssociation(string InstallationId, string ProductName
     string FolderPath, string Role, DateTimeOffset FirstSeenUtc, DateTimeOffset LastSeenUtc, bool InLatestSnapshot);
 public sealed record InstallationTimeline(string Id, string? CatalogId, string Name, string LastPath,
     DateTimeOffset FirstSeenUtc, DateTimeOffset LastSeenUtc, string State, bool IdentityUncertain, bool Ambiguous);
+public sealed record ReviewObservationSnapshot(DateTimeOffset CapturedAtUtc, InstallationObservation[] Installations);
 
 public static partial class CollectionHistory
 {
+    /// <summary>Read the latest successful observations, including tentative hypotheses, without probing paths.</summary>
+    public static ReviewObservationSnapshot LatestReviewObservations(string historyPath)
+    {
+        var latest = Read(Path.GetFullPath(historyPath), null, false).Snapshots[^1];
+        return new(latest.CapturedAtUtc, latest.Installations ?? []);
+    }
+
     private static bool IsWithin(string root, string path)
     {
         var relative = Path.GetRelativePath(root, path);

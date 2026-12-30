@@ -1,0 +1,53 @@
+# Directory review
+
+The directory review groups saved index entries for inspection. It never opens
+paths recorded in the index or history. Keep the review file private because
+it contains local paths and catalog choices.
+
+## Build and query
+
+Use an existing path index and, optionally, a history file. The examples use
+fictional paths and should be tried only with disposable data in isolation.
+
+```powershell
+dotnet run --project src/Strata.Cli -- index review build "review.json" "index.json" --history "history.json"
+dotnet run --project src/Strata.Cli -- index review status "review.json"
+dotnet run --project src/Strata.Cli -- index review owners "review.json"
+dotnet run --project src/Strata.Cli -- index review query "review.json" "InkPad" --unresolved
+dotnet run --project src/Strata.Cli -- index review query "review.json" "" --reason NestedExecutable
+dotnet run --project src/Strata.Cli -- index review query "review.json" "" --installation <installation-id>
+```
+
+Omit `--history` to review the index without installation evidence. With
+history, the latest successful snapshot supplies catalog choices and tentative
+discovery observations. The index and history may have different capture
+times. Check both timestamps before interpreting a match. Rebuild the review
+after updating either input. A review does not refresh the index or history.
+
+## Read the reasons
+
+| Reason | Meaning |
+| --- | --- |
+| `InstallationScope` | The path is within a catalog copy's recorded installation directory. |
+| `ExplicitFolder` | The catalog explicitly links this exact directory to a copy. |
+| `FolderScope` | The path is beneath an explicitly linked directory. The choice applies to the recorded directory. |
+| `TentativeInstallationScope` | Discovery suggested an installation here without a confirmed catalog identity. |
+| `NameHint` | A path segment matches a product name. An archive or unrelated document tree can have the same name. |
+| `Unknown` | No catalog scope supports this directory. |
+| `Shared` | Multiple catalog copies explicitly link the same directory. |
+| `Ambiguous` | Multiple scopes or uncertain identity evidence compete. |
+| `ExecutableHint` | The directory contains an indexed executable filename. Its contents and purpose are unverified. |
+| `NestedExecutable` | An executable occurs below a recorded installation directory. It may be a component or another product. |
+| `AmbiguousExecutable` | Multiple executable filenames occur in the directory. |
+| `Stale`, `StaleEvidence` | The directory or executable evidence was retained from an earlier observation. |
+| `CoverageIssue`, `Unobserved` | A coverage issue affects this path, or the issue location has no observed directory entry. |
+| `ScopeNotIndexed` | A recorded scope has no directory entry in this index, possibly because it lies outside the selected roots. |
+| `ExecutableNotIndexed`, `ExecutableNotRecorded` | The catalog's selected executable is absent from the index or the snapshot lacks a usable executable path. |
+
+`--unresolved` selects unknown, tentative, competing, shared, stale and
+coverage-limited entries, including nested or competing executable hints.
+`--reason` narrows the results to a reason. The installation filter accepts
+an ID from `owners`, including a tentative observation ID. Scope matches
+describe paths and explicit choices. They do not prove ownership or authorize
+cleanup. An unindexed linked folder can still appear in the owner's recorded
+scopes without a claim that the folder exists.
