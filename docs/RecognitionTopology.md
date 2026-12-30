@@ -1,5 +1,8 @@
 # Recognition topology
 
+The [recognition decision specification](RecognitionSpecification.md) records
+the agreed behavior and acceptance cases for future implementation.
+
 ## Scope and evidence
 
 This study examines how a product directory relates to collection roots,
