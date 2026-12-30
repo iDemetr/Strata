@@ -118,13 +118,17 @@ public static class IndexedRecognition
         var observation = ApplicationDiscovery.Recognize(new(folder, candidates, Math.Max(1, scope.Count - 1)));
         var ranking = LaunchRanking.Explain(observation);
         var lookup = new IndexedFileEvidenceLookup(index);
-        return ranking with
+        var metadata = new Dictionary<string, ExecutableMetadata>(Paths);
+        foreach (var alternative in ranking.Alternatives)
+            if (lookup.CurrentPe(alternative.Path) is { } pe) metadata[alternative.Path] = pe;
+        var explained = ranking with
         {
             Alternatives = ranking.Alternatives.Select(a => a with
             {
                 Reasons = [.. a.Reasons, .. lookup.ForExecutable(a.Path, observation.Name)]
             }).ToArray()
         };
+        return PeLaunchRanking.Apply(observation, explained, metadata);
     }
 
     public static IndexedRecognitionEvidence[] Build(PathIndexDocument index)

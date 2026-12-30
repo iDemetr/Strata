@@ -1,3 +1,5 @@
+using CORE.Library;
+
 namespace CORE.Indexing;
 
 public sealed record IndexedFileEvidence(string Path, string Status, string[] Reasons);
@@ -33,6 +35,11 @@ internal sealed class IndexedFileEvidenceLookup
             if (blocked.Contains(p)) return false;
         return true;
     }
+
+    internal ExecutableMetadata? CurrentPe(string path) =>
+        executables.TryGetValue(path, out var entry) && Current(entry) &&
+        entry.Metadata?.Pe is { IsValid: true } pe && IndexMetadata.Valid(entry.Path, entry.Metadata)
+            ? pe : null;
 
     internal IEnumerable<string> ForExecutable(string path, string folderName)
     {

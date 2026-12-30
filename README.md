@@ -193,12 +193,17 @@ a game. A matching adjacent executable manifest is filename evidence only.
 
 The optional `--pe` reads version resources from the displayed executable
 candidates. Product, company, versions and original filename are self-reported.
-They can help explain a renamed executable and never change the score.
+Matching product and original filename fields can corroborate an eligible
+candidate (+4) without resolving baseline ties or crossing a higher score
+boundary. A distinctive trailing product stem can qualify a direct unresolved
+candidate at score 10. Technical and maintenance candidates remain excluded.
 `index recommend` reads only the saved index. Supply an absolute folder from
 that index. It considers direct files and conventional nested locations such
 as `bin`, `ui` and architecture folders. Missing coverage or stale launch
 evidence can prevent a recommendation. No PE resources or shortcut targets
-are read from indexed paths.
+are read from indexed paths. Current saved PE fields follow the same ranking
+rules. Shortcut references and conflicts are displayed as evidence only and
+never change scores.
 
 Artifact kinds include `WindowsPackage`, `PackageArchive`, `Plugin`,
 `Extension` and `NuGetPackage`. Artifact results are separate from products.

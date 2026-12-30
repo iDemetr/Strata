@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace CORE.Library;
 
-/// <summary>Self-reported PE resource values. Never used to bind copies or break a ranking tie.</summary>
+/// <summary>Self-reported PE resource values. Never used to bind copies or break a positive-score tie.</summary>
 public sealed record ExecutableMetadata(string? Product, string? Company, string? OriginalFilename,
     string? FileVersion, string? ProductVersion)
 {
@@ -31,6 +31,9 @@ public sealed record ExecutableMetadata(string? Product, string? Company, string
     internal bool IsValid => !IsEmpty && new[] { Product, Company, OriginalFilename, FileVersion, ProductVersion }
         .All(value => value == null || value == Clean(value));
 
+    private ExecutableMetadata Sanitized() => new(Clean(Product), Clean(Company), Clean(OriginalFilename),
+        Clean(FileVersion), Clean(ProductVersion));
+
     public static LaunchRecommendation ExplainWithVersions(DiscoveryEntry entry) =>
         ExplainWithVersions(entry, path =>
         {
@@ -41,12 +44,18 @@ public sealed record ExecutableMetadata(string? Product, string? Company, string
     internal static LaunchRecommendation ExplainWithVersions(DiscoveryEntry entry, Func<string, ExecutableMetadata> read)
     {
         var result = LaunchRanking.Explain(entry);
-        return result with
+        var metadata = new Dictionary<string, ExecutableMetadata>(StringComparer.OrdinalIgnoreCase);
+        var explained = result with
         {
             Alternatives = result.Alternatives.Select(option =>
             {
                 string reason;
-                try { reason = read(option.Path).Describe(entry.Name, option.Path); }
+                try
+                {
+                    var pe = read(option.Path).Sanitized();
+                    if (pe.IsValid) metadata[option.Path] = pe;
+                    reason = pe.Describe(entry.Name, option.Path);
+                }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
                     or System.ComponentModel.Win32Exception or NotSupportedException)
                 {
@@ -55,6 +64,7 @@ public sealed record ExecutableMetadata(string? Product, string? Company, string
                 return option with { Reasons = [.. option.Reasons, reason] };
             }).ToArray()
         };
+        return PeLaunchRanking.Apply(entry, explained, metadata);
     }
 
     internal string Describe(string folder, string path)
@@ -77,7 +87,7 @@ public sealed record ExecutableMetadata(string? Product, string? Company, string
             values.Add("product matches folder");
         if (!string.IsNullOrWhiteSpace(OriginalFilename))
             values.Add(StringComparer.OrdinalIgnoreCase.Equals(OriginalFilename, Path.GetFileName(path))
-                ? "original filename matches" : "original filename differs");
+                ? "original filename matches" : "original filename differs literally");
         return "PE version resource (unverified): " + string.Join(", ", values);
     }
 }

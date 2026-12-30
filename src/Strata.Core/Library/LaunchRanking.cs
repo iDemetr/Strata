@@ -31,14 +31,12 @@ public static class LaunchRanking
         var client = words.Length > 1 && words[^1].Length >= 4 ? words[^1] + "CLIENT" : null;
         var competingShells = stems.Contains(product + "BASH") && stems.Contains(product + "CMD");
         var evidence = entry.ProductHypotheses.ToDictionary(h => h.EntryPoint, h => h.Evidence, Paths);
-        var ranked = entry.ExecutableHypotheses
+        var ranked = Order(entry.ExecutableHypotheses
             .Select(h => h with { Evidence = evidence.GetValueOrDefault(h.Path, h.Evidence) })
-            .Select(h => Rank(entry, product, h, shortName, client, competingShells))
-            .OrderByDescending(a => a.Score).ThenBy(a => a.Path, Paths)
-            .ThenBy(a => a.Path, StringComparer.Ordinal).ToArray();
+            .Select(h => Rank(entry, product, h, shortName, client, competingShells)));
         var leading = ranked.FirstOrDefault();
-        var tied = leading is { Score: > 0 } && ranked.Length > 1 && ranked[1].Score == leading.Score;
-        var target = !tied && leading is { Score: > 0 } ? leading.Path : null;
+        var result = Complete(ranked, null);
+        var target = result.RecommendedTarget;
 
         // A service may be the principal process even when a separate UI is recommended.
         // A launcher name alone cannot identify the process behind it.
@@ -46,10 +44,36 @@ public static class LaunchRanking
             (Stem(a.Path) == product || Stem(a.Path) == product + "SERVICE")).ToArray();
         var principal = services.Length == 1 ? services[0].Path :
             services.Length == 0 && leading is { Context: "Application", Score: >= 300 } ? target : null;
+        return result with { PrincipalProcess = principal };
+    }
+
+    internal static RankedExecutable[] Order(IEnumerable<RankedExecutable> alternatives) =>
+        alternatives.OrderByDescending(a => a.Score).ThenBy(a => a.Path, Paths)
+            .ThenBy(a => a.Path, StringComparer.Ordinal).ToArray();
+
+    internal static LaunchRecommendation Complete(RankedExecutable[] ranked, string? principal)
+    {
+        var leading = ranked.FirstOrDefault();
+        var tied = leading is { Score: > 0 } && ranked.Length > 1 && ranked[1].Score == leading.Score;
+        var target = !tied && leading is { Score: > 0 } ? leading.Path : null;
         return new(target, principal, tied, tied ? "Equal leading evidence. Path order is for display only." :
             target == null ? "No supported user entry point matches the product." :
             "Unique leading candidate. An explicit selection is still required.", ranked);
     }
+
+    internal static string WithoutArchitecture(string stem)
+    {
+        var suffix = Architectures.FirstOrDefault(a => stem.EndsWith(a, StringComparison.Ordinal));
+        return suffix == null ? stem : stem[..^suffix.Length];
+    }
+
+    internal static bool IsSupportStem(string stem) => IsSupportRoleStem(WithoutArchitecture(stem));
+
+    internal static bool IsSupportRoleStem(string roleStem) =>
+        SupportSuffixes.Any(s => roleStem.EndsWith(s, StringComparison.Ordinal));
+
+    internal static bool StartsWithSupportName(string stem) =>
+        SupportSuffixes.Any(s => stem.StartsWith(s, StringComparison.Ordinal));
 
     private static string Stem(string path) => DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(path));
 
@@ -79,7 +103,7 @@ public static class LaunchRanking
         if (roleStem.EndsWith("SERVICE", StringComparison.Ordinal) || (serviceProduct && stem == product) ||
             Paths.Equals(parent, "service"))
             return Result("Service", 0, "Possible service process. No evidence of an interactive entry point.");
-        if (SupportSuffixes.Any(s => roleStem.EndsWith(s, StringComparison.Ordinal)) ||
+        if (IsSupportRoleStem(roleStem) ||
             DiscoverySignals.IsAuxiliary(path) && !DiscoverySignals.IsLauncher(path) && stem != product)
             return Result("Support", 0, "Supporting process name. No independent user entry point evidence.");
         if (hypothesis.Role == ExecutableRole.PossibleComponent &&

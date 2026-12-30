@@ -75,9 +75,15 @@ path. `TargetNotIndexed` can mean a target is outside the chosen roots.
 Stale or incomplete observations are flagged separately. When local and
 relative paths disagree, `ShortcutConflict` shows both candidates and the
 coverage for each. Even a single indexed candidate leaves that conflict
-unresolved. Network paths and unsupported formats yield no target. A folder recommendation
-and directory review include available evidence without changing scores,
-catalog choices or ownership. All three views work offline.
+unresolved. Network paths and unsupported formats yield no target.
+`index recommend` uses current saved PE fields to corroborate eligible
+candidates under the same rules as `browse --explain --pe`. Matching product
+and original filename fields can add four points without resolving baseline
+ties or crossing a higher score boundary. A distinctive trailing product stem
+can qualify a direct unresolved candidate at score 10. Technical and
+maintenance candidates remain excluded. Shortcut references and conflicts
+are evidence only and never change scores, catalog choices or ownership.
+All three views work offline.
 
 Repeat `--metadata` on each enriched refresh. Plain builds omit optional
 fields on freshly listed files. Imported modify and move events invalidate
