@@ -9,12 +9,12 @@ Use fictional paths and a disposable index in an isolated environment for these
 examples. The selected journal roots must be within the index roots.
 
 ```powershell
-dotnet run --project src/Strata.Cli -- index journal configure "index.json" 48 "D:\ExampleApps\InkPad"
-dotnet run --project src/Strata.Cli -- index journal status "index.json"
-dotnet run --project src/Strata.Cli -- index apply "index.json" "events.json"
-dotnet run --project src/Strata.Cli -- index journal list "index.json"
-dotnet run --project src/Strata.Cli -- index journal prune "index.json"
-dotnet run --project src/Strata.Cli -- index journal disable "index.json" --confirm
+dotnet run --project src/Strata.Cli -- index journal configure "index.sqlite" 48 "D:\ExampleApps\InkPad"
+dotnet run --project src/Strata.Cli -- index journal status "index.sqlite"
+dotnet run --project src/Strata.Cli -- index apply "index.sqlite" "events.json"
+dotnet run --project src/Strata.Cli -- index journal list "index.sqlite"
+dotnet run --project src/Strata.Cli -- index journal prune "index.sqlite"
+dotnet run --project src/Strata.Cli -- index journal disable "index.sqlite" --confirm
 ```
 
 Configure accepts a positive whole number of hours and additional roots with

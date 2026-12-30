@@ -102,10 +102,8 @@ public static partial class PathIndex
         path = Full(path);
         EnsurePlainParent(path);
         EnsurePlainFile(path);
-        var original = File.ReadAllBytes(path);
-        var result = change(Decode(original));
-        SaveCore(path, result, original, true);
-        return result;
+        var index = OpenForUpdate(path, out var original);
+        return SaveCore(path, change(index), original, true, index);
     }
 
     public static PathIndexDocument ConfigureJournalFile(string path, IEnumerable<string> roots, TimeSpan retention) =>

@@ -6,12 +6,36 @@ namespace CORE.Library;
 public sealed record ExecutableMetadata(string? Product, string? Company, string? OriginalFilename,
     string? FileVersion, string? ProductVersion)
 {
+    internal const int MaxFieldLength = 160;
+
+    internal static string? Clean(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var chars = value.Take(MaxFieldLength).Select(c => char.IsControl(c) ||
+            char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ? ' ' : c).ToArray();
+        var cleaned = new string(chars).Trim();
+        if (cleaned.Length > 0 && char.IsHighSurrogate(cleaned[^1])) cleaned = cleaned[..^1].TrimEnd();
+        return cleaned.Length == 0 ? null : cleaned;
+    }
+
+    internal static ExecutableMetadata Read(string path)
+    {
+        var info = FileVersionInfo.GetVersionInfo(path);
+        return new(Clean(info.ProductName), Clean(info.CompanyName), Clean(info.OriginalFilename),
+            Clean(info.FileVersion), Clean(info.ProductVersion));
+    }
+
+    internal bool IsEmpty => Product == null && Company == null && OriginalFilename == null &&
+        FileVersion == null && ProductVersion == null;
+
+    internal bool IsValid => !IsEmpty && new[] { Product, Company, OriginalFilename, FileVersion, ProductVersion }
+        .All(value => value == null || value == Clean(value));
+
     public static LaunchRecommendation ExplainWithVersions(DiscoveryEntry entry) =>
         ExplainWithVersions(entry, path =>
         {
             var relative = CatalogStore.ValidateExecutable(entry.Path, Path.GetRelativePath(entry.Path, path));
-            var info = FileVersionInfo.GetVersionInfo(Path.Combine(entry.Path, relative));
-            return new(info.ProductName, info.CompanyName, info.OriginalFilename, info.FileVersion, info.ProductVersion);
+            return Read(Path.Combine(entry.Path, relative));
         });
 
     internal static LaunchRecommendation ExplainWithVersions(DiscoveryEntry entry, Func<string, ExecutableMetadata> read)
@@ -33,13 +57,13 @@ public sealed record ExecutableMetadata(string? Product, string? Company, string
         };
     }
 
-    private string Describe(string folder, string path)
+    internal string Describe(string folder, string path)
     {
         var values = new List<string>();
         void Add(string name, string? value)
         {
-            if (string.IsNullOrWhiteSpace(value)) return;
-            var safe = new string(value.Take(160).Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+            var safe = Clean(value);
+            if (safe == null) return;
             values.Add($"{name}={safe}");
         }
         Add("product", Product);

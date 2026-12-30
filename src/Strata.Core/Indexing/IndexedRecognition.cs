@@ -23,6 +23,22 @@ public static class IndexedRecognition
         "redist", "runtimes", "drivers", "services"
     };
 
+    public static IEnumerable<IndexedFileEvidence> Evidence(PathIndexDocument index, string query)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(query);
+        var lookup = new IndexedFileEvidenceLookup(index);
+        foreach (var entry in index.Entries.Where(e => !e.IsDirectory &&
+            (e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+             e.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))))
+        {
+            var item = lookup.Describe(entry);
+            if (item.Path.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                item.Reasons.Any(r => r.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                yield return item;
+        }
+    }
+
     /// <summary>Explain one observed folder without opening any indexed path.</summary>
     public static LaunchRecommendation Recommend(PathIndexDocument index, string folder)
     {
@@ -100,13 +116,22 @@ public static class IndexedRecognition
                     peers.Contains(Path.GetFileName(candidates[i].Path)))
                     candidates[i] = candidates[i] with { LaunchLocation = false };
         var observation = ApplicationDiscovery.Recognize(new(folder, candidates, Math.Max(1, scope.Count - 1)));
-        return LaunchRanking.Explain(observation);
+        var ranking = LaunchRanking.Explain(observation);
+        var lookup = new IndexedFileEvidenceLookup(index);
+        return ranking with
+        {
+            Alternatives = ranking.Alternatives.Select(a => a with
+            {
+                Reasons = [.. a.Reasons, .. lookup.ForExecutable(a.Path, observation.Name)]
+            }).ToArray()
+        };
     }
 
     public static IndexedRecognitionEvidence[] Build(PathIndexDocument index)
     {
         ArgumentNullException.ThrowIfNull(index);
         var roots = index.Roots.ToHashSet(Paths);
+        var metadata = new IndexedFileEvidenceLookup(index);
         var directories = index.Entries.Where(e => e.IsDirectory).ToDictionary(e => e.Path, Paths);
         var files = index.Entries.Where(e => !e.IsDirectory && Path.GetDirectoryName(e.Path) != null)
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
@@ -169,6 +194,7 @@ public static class IndexedRecognition
             var executables = recognized.ExecutableHypotheses.Where(e => Paths.Equals(Path.GetDirectoryName(e.Path), path)).Select(e =>
             {
                 var evidence = hypotheses[e.Path].Evidence.ToList();
+                evidence.AddRange(metadata.ForExecutable(e.Path, Path.GetFileName(path)));
                 var role = e.Role;
                 if (filesByPath.TryGetValue(e.Path + ".manifest", out var manifest) && !manifest.Stale &&
                     filesByPath.TryGetValue(e.Path + ".config", out var config) && !config.Stale)

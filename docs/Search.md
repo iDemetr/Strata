@@ -4,13 +4,28 @@ The index stores names, paths, logical file sizes and modification times from ex
 roots. It is a point-in-time view. It does not start a watcher or infer ownership.
 Keep the index private because paths can disclose local information.
 
+## Import a legacy index
+
+New indexes use SQLite regardless of the filename extension. Strata recognizes
+existing indexes by content. Legacy JSON remains readable. To update an older
+index, import it into a new file first.
+
+```powershell
+dotnet run --project src/Strata.Cli -- index import "index.json" "index.sqlite"
+```
+
+Import validates the snapshot, applies journal retention and leaves the input
+untouched. It refuses to overwrite a destination. It never opens indexed paths
+and cannot add metadata that the old snapshot lacks. The catalog, history,
+event batches and directory review still use their own JSON formats.
+
 ## Build and refresh
 
 Use these fictional paths only with disposable data in an isolated environment.
 
 ```powershell
-dotnet run --project src/Strata.Cli -- index build "index.json" "D:\ExampleApps" --root "E:\ExampleApps"
-dotnet run --project src/Strata.Cli -- index status "index.json"
+dotnet run --project src/Strata.Cli -- index build "index.sqlite" "D:\ExampleApps" --root "E:\ExampleApps"
+dotnet run --project src/Strata.Cli -- index status "index.sqlite"
 ```
 
 The build command refreshes the specified index file. Select only roots you
@@ -20,22 +35,67 @@ changes. A failed directory read reports a coverage issue and retains previously
 observed descendants as stale when available. A successful listing can remove
 entries no longer observed. Absence from the index does not prove deletion.
 
-An explicit `index build <json> --all-volumes` selects the enumerated volume
+An explicit `index build <database> --all-volumes` selects the enumerated volume
 roots. Previously selected volumes that disappear remain in the index as
 unavailable, with their prior entries marked stale. Use this option only in an
 authorized isolated environment with disposable volumes. An explicit-root build
 replaces the selected root set.
 
+## Executable and shortcut evidence
+
+Use `--metadata` only with selected program roots. Include an authorized
+shortcut folder as another root if needed. The all-volume command does not
+accept this option.
+
+```powershell
+dotnet run --project src/Strata.Cli -- index build "index.sqlite" "D:\ExampleApps" --root "D:\ExampleLinks" --metadata
+dotnet run --project src/Strata.Cli -- index evidence "index.sqlite" "InkPad"
+dotnet run --project src/Strata.Cli -- index recommend "index.sqlite" "D:\ExampleApps\InkPad"
+```
+
+The opt-in refresh reads EXE version resources and parses local Windows
+shortcuts up to 1 MiB. It records the product, company, original filename,
+file and product versions when available. It skips shortcut arguments and
+never activates the shell or opens a shortcut target through the link.
+Target paths can disclose locations outside the selected roots. Keep the
+database and derived reports private.
+
+To collect metadata for individual indexed files, supply their absolute paths
+explicitly. This command checks size and modification time against the saved
+observation. It rejects missing, stale or changed inputs without committing a
+partial batch. It leaves the overall scan timestamp unchanged.
+
+```powershell
+dotnet run --project src/Strata.Cli -- index enrich "index.sqlite" "D:\ExampleApps\InkPad\InkPad.exe" "D:\ExampleLinks\InkPad.lnk"
+```
+
+Evidence queries match paths and explanations, including product names.
+`IndexedPathMatch` means a shortcut names an observed executable by full
+path. `TargetNotIndexed` can mean a target is outside the chosen roots.
+Stale or incomplete observations are flagged separately. When local and
+relative paths disagree, `ShortcutConflict` shows both candidates and the
+coverage for each. Even a single indexed candidate leaves that conflict
+unresolved. Network paths and unsupported formats yield no target. A folder recommendation
+and directory review include available evidence without changing scores,
+catalog choices or ownership. All three views work offline.
+
+Repeat `--metadata` on each enriched refresh. Plain builds omit optional
+fields on freshly listed files. Imported modify and move events invalidate
+the affected fields. An offline event retains observations as stale.
+
 ## Search
 
 ```powershell
-dotnet run --project src/Strata.Cli -- index search "index.json" "InkPad" --name
-dotnet run --project src/Strata.Cli -- index search "index.json" "InkPad" --path
-dotnet run --project src/Strata.Cli -- index search "index.json" "settings" --name --installation "D:\ExampleApps\InkPad"
+dotnet run --project src/Strata.Cli -- index search "index.sqlite" "InkPad" --name
+dotnet run --project src/Strata.Cli -- index search "index.sqlite" "InkPad" --path
+dotnet run --project src/Strata.Cli -- index search "index.sqlite" "settings" --name --installation "D:\ExampleApps\InkPad"
 ```
 
 Search reads the saved index without probing recorded paths. Name search is the
-default. The installation option restricts results to the selected path and its
+default. General search and status query SQLite directly. Substring searches
+can scan rows. Installation filtering, review, storage analysis and updates
+still materialize the snapshot in memory. The installation option restricts
+results to the selected path and its
 descendants through the same index used for general search. Path containment
 does not establish that the installation owns a result.
 
@@ -47,9 +107,9 @@ incomplete or old index. Refresh and inspect status to evaluate coverage.
 ## Storage map
 
 ```powershell
-dotnet run --project src/Strata.Cli -- index map "index.json"
-dotnet run --project src/Strata.Cli -- index map "index.json" --installation "D:\ExampleApps\InkPad"
-dotnet run --project src/Strata.Cli -- index applications "index.json" "history.json"
+dotnet run --project src/Strata.Cli -- index map "index.sqlite"
+dotnet run --project src/Strata.Cli -- index map "index.sqlite" --installation "D:\ExampleApps\InkPad"
+dotnet run --project src/Strata.Cli -- index applications "index.sqlite" "history.json"
 ```
 
 The map reports recursive logical file sizes by directory and extension.

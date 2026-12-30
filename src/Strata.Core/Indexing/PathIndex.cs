@@ -2,7 +2,11 @@ namespace CORE.Indexing;
 
 public enum IndexSearchMode { Name, Path }
 public sealed record IndexEntry(string Path, bool IsDirectory, DateTimeOffset? LastWriteUtc,
-    DateTimeOffset LastSeenUtc, bool Stale, long? SizeBytes = null);
+    DateTimeOffset LastSeenUtc, bool Stale, long? SizeBytes = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IndexMetadata? Metadata { get; init; }
+}
 public sealed record IndexNode(string Path, bool IsDirectory, DateTimeOffset? LastWriteUtc, bool IsRedirect = false,
     long? SizeBytes = null);
 public sealed record IndexIssue(string Path, string Reason);
@@ -180,7 +184,9 @@ public static partial class PathIndex
     private static bool Excluded(string path, string? output)
     {
         if (output == null) return false;
-        if (Paths.Equals(path, output) || Paths.Equals(path, output + ".lock")) return true;
+        if (Paths.Equals(path, output) || Paths.Equals(path, output + ".lock") ||
+            Paths.Equals(path, output + "-journal") || Paths.Equals(path, output + "-wal") ||
+            Paths.Equals(path, output + "-shm")) return true;
         var prefix = output + ".";
         return path.Length == prefix.Length + 32 + 4 &&
             path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) &&

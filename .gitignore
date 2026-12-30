@@ -378,6 +378,11 @@ FodyWeavers.xsd
 /docs/archive/notes/InstallDir templates.txt
 *.bundle
 
+# Local path indexes and SQLite sidecars
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 # Private recognition reports
 /docs/reports/
 /tools/RecognitionReport/.local/

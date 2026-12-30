@@ -182,7 +182,7 @@ target or change a selection.
 ```powershell
 dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --search InkPad --explain
 dotnet run --project src/Strata.Cli -- browse --root "D:\Apps" --search InkPad --explain --pe
-dotnet run --project src/Strata.Cli -- index recommend "index.json" "D:\Apps\InkPad"
+dotnet run --project src/Strata.Cli -- index recommend "index.sqlite" "D:\Apps\InkPad"
 ```
 
 Higher scores reflect stronger name and location matches. Zero keeps an
@@ -466,9 +466,12 @@ identity on rescan. A tentative identity may change and produce a new passport.
 
 ### Search the local index
 
-The [index guide](docs/Search.md) explains explicit root selection, refresh,
-search and coverage diagnostics. Search reads the saved index without scanning
-the selected roots. Installation-scoped results describe path containment only.
+New path indexes use SQLite. The [index guide](docs/Search.md) covers import
+from legacy JSON, refresh and coverage diagnostics. Use
+[`--metadata` and `index evidence`](docs/Search.md#executable-and-shortcut-evidence)
+to inspect version resources and shortcut references. Search reads the saved
+index without scanning the selected roots. Installation-scoped results
+describe path containment only.
 
 Without arguments the CLI prints help.
 Do not run `legacy-scan` on the real PC. The separate `legacy-scan <new report file>` command can read the user profile and

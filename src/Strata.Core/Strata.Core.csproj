@@ -8,5 +8,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Strata.Core.Tests" />
     <PackageReference Include="System.Management" Version="10.0.5" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
   </ItemGroup>
 </Project>

@@ -10,7 +10,7 @@ Use an existing path index and, optionally, a history file. The examples use
 fictional paths and should be tried only with disposable data in isolation.
 
 ```powershell
-dotnet run --project src/Strata.Cli -- index review build "review.json" "index.json" --history "history.json"
+dotnet run --project src/Strata.Cli -- index review build "review.json" "index.sqlite" --history "history.json"
 dotnet run --project src/Strata.Cli -- index review status "review.json"
 dotnet run --project src/Strata.Cli -- index review owners "review.json"
 dotnet run --project src/Strata.Cli -- index review query "review.json" "InkPad" --unresolved

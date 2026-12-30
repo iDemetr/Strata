@@ -6,7 +6,7 @@ selected index file is updated. Use fictional paths and a disposable isolated
 index when exercising the examples.
 
 ```powershell
-dotnet run --project src/Strata.Cli -- index apply "index.json" "events.json"
+dotnet run --project src/Strata.Cli -- index apply "index.sqlite" "events.json"
 ```
 
 The events file is a JSON array. Paths must be absolute, canonical and inside

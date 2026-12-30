@@ -6,13 +6,16 @@ using System.Text.Json;
 internal static class IndexCommands
 {
     internal const string Help = """
-      index build <json> <root> [--root <root> ...]
-      index build <json> --all-volumes
-      index search <json> <query> [--name|--path] [--installation <folder>]
-      index status <json>
-      index recommend <json> <indexed-folder>
-      index map <json> [--installation <folder>]
-      index applications <json> <history>
+      index build <database> <root> [--root <root> ...] [--metadata]
+      index build <database> --all-volumes
+      index import <legacy-json> <new-database>
+      index enrich <database> <absolute-exe-or-lnk> [...]
+      index search <index> <query> [--name|--path] [--installation <folder>]
+      index status <index>
+      index evidence <index> <query>
+      index recommend <index> <indexed-folder>
+      index map <index> [--installation <folder>]
+      index applications <index> <history>
     """;
 
     internal static bool Run(string[] args)
@@ -23,6 +26,21 @@ internal static class IndexCommands
         if (ReviewCommands.Run(args)) return true;
         switch (args)
         {
+            case ["index", "enrich", var file, .. var inputs]:
+                PrintStatus(PathIndex.EnrichFiles(file, inputs));
+                break;
+            case ["index", "import", var source, var destination]:
+                PrintStatus(PathIndex.ImportJson(source, destination));
+                break;
+            case ["index", "evidence", var file, var query]:
+                var evidence = PathIndex.FileEvidence(file, query, out var coverage);
+                foreach (var item in evidence)
+                {
+                    Console.WriteLine($"{item.Path} | {item.Status}");
+                    foreach (var reason in item.Reasons) Console.WriteLine($"  {reason}");
+                }
+                PrintIssues(coverage);
+                break;
             case ["index", "recommend", var file, var folder]:
                 BrowseCommands.PrintRanking(Console.Out, IndexedRecognition.Recommend(PathIndex.Load(file), folder));
                 break;
@@ -32,14 +50,16 @@ internal static class IndexCommands
             case ["index", "build", var file, var root, .. var options]:
                 if (root.StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException(Help);
                 var roots = new List<string> { root };
-                for (var i = 0; i < options.Length; i += 2)
+                var metadata = false;
+                for (var i = 0; i < options.Length; i++)
                 {
+                    if (options[i] == "--metadata" && !metadata) { metadata = true; continue; }
                     if (options[i] != "--root" || i + 1 >= options.Length ||
                         options[i + 1].StartsWith("--", StringComparison.Ordinal))
                         throw new ArgumentException(Help);
-                    roots.Add(options[i + 1]);
+                    roots.Add(options[++i]);
                 }
-                PrintStatus(PathIndex.Refresh(file, roots));
+                PrintStatus(PathIndex.Refresh(file, roots, metadata));
                 break;
             case ["index", "search", var file, var query, .. var options]:
                 var mode = IndexSearchMode.Name;
@@ -57,22 +77,22 @@ internal static class IndexCommands
                         installation = options[++i];
                     else throw new ArgumentException(Help);
                 }
-                var index = PathIndex.Load(file);
                 if (installation == null)
                 {
-                    PrintEntries(PathIndex.Search(index, query, mode));
-                    PrintIssues(index.Issues);
+                    PrintEntries(PathIndex.SearchFile(file, query, mode, out var issues));
+                    PrintIssues(issues);
                 }
                 else
                 {
-                    var result = LibraryIndex.SearchInstallation(index, installation, query, mode);
+                    var result = LibraryIndex.SearchInstallation(PathIndex.Load(file), installation, query, mode);
                     Console.WriteLine($"Scope: {result.Scope} | Covered by selected root: {result.CoveredByRoot}");
                     PrintEntries(result.Entries);
                     PrintIssues(result.Issues);
                 }
                 break;
             case ["index", "status", var file]:
-                PrintStatus(PathIndex.Load(file));
+                var status = PathIndex.Status(file);
+                PrintStatus(status.Header, status.Count, status.Stale);
                 break;
             case ["index", "map", _] or ["index", "map", _, "--installation", _]:
                 var report = StorageMap.Build(PathIndex.Load(args[2]), args.Length == 5 ? args[4] : null);
@@ -89,10 +109,10 @@ internal static class IndexCommands
         return true;
     }
 
-    private static void PrintStatus(PathIndexDocument index)
+    private static void PrintStatus(PathIndexDocument index, long? count = null, long? stale = null)
     {
-        Console.WriteLine($"Refreshed: {index.RefreshedUtc:O} | Entries: {index.Entries.Length} | " +
-                          $"Stale: {index.Entries.Count(e => e.Stale)} | All volumes: {index.AllVolumes}");
+        Console.WriteLine($"Refreshed: {index.RefreshedUtc:O} | Entries: {count ?? index.Entries.Length} | " +
+                          $"Stale: {stale ?? index.Entries.Count(e => e.Stale)} | All volumes: {index.AllVolumes}");
         foreach (var root in index.Roots) Console.WriteLine($"Root: {root}");
         PrintIssues(index.Issues);
     }

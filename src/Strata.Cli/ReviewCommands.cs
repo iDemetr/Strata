@@ -4,7 +4,7 @@ using CORE.Indexing;
 internal static class ReviewCommands
 {
     internal const string Help = """
-      index review build <review-json> <index-json> [--history <history-json>]
+      index review build <review-json> <index> [--history <history-json>]
       index review query <review-json> <text> [--installation <id>] [--unresolved] [--reason <reason>]
       index review status <review-json>
       index review owners <review-json>

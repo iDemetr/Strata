@@ -103,7 +103,7 @@ public static partial class PathIndex
                     if (!entries.TryGetValue(path, out var old) || old.IsDirectory != modified.IsDirectory)
                         throw new InvalidOperationException("Modification requires a known path of the same kind.");
                     entries[path] = old with { LastWriteUtc = modified.LastWriteUtc, LastSeenUtc = timestamp,
-                        SizeBytes = modified.SizeBytes };
+                        SizeBytes = modified.SizeBytes, Metadata = null };
                     break;
                 case IndexChangeKind.Delete:
                     if (!entries.TryGetValue(path, out var deleted)) throw new InvalidOperationException("Unknown path.");
@@ -127,7 +127,8 @@ public static partial class PathIndex
                     if (moved.IsDirectory) RequireCompleteTree(path);
                     RequireParent(destination);
                     var moving = moved.IsDirectory ? entries.Values.Where(e => Within(e.Path, path)).ToArray() : [moved];
-                    var rebased = moving.Select(e => e with { Path = destination + e.Path[path.Length..] }).ToArray();
+                    // A relative shortcut can resolve differently after a move. Re-observe before reuse.
+                    var rebased = moving.Select(e => e with { Path = destination + e.Path[path.Length..], Metadata = null }).ToArray();
                     var movingPaths = moving.Select(e => e.Path).ToHashSet(Paths);
                     if (rebased.Any(e => entries.ContainsKey(e.Path) && !movingPaths.Contains(e.Path)) ||
                         rebased.Select(e => e.Path).Distinct(Paths).Count() != rebased.Length)
@@ -154,15 +155,13 @@ public static partial class PathIndex
         if (Paths.Equals(indexPath, eventsPath)) throw new ArgumentException("Select a separate events file.");
         EnsurePlainParent(indexPath);
         EnsurePlainFile(indexPath);
-        var original = File.ReadAllBytes(indexPath);
-        var index = Decode(original);
+        var index = OpenForUpdate(indexPath, out var original);
         EnsurePlainParent(eventsPath);
         EnsurePlainFile(eventsPath);
         IndexChange[]? events;
         try { events = JsonSerializer.Deserialize<IndexChange[]>(File.ReadAllBytes(eventsPath), EventJson); }
         catch (JsonException ex) { throw new InvalidDataException("Invalid index changes JSON.", ex); }
         var result = Apply(index, events ?? throw new InvalidDataException("Missing index changes."));
-        SaveCore(indexPath, result, original, true);
-        return result;
+        return SaveCore(indexPath, result, original, true, index);
     }
 }

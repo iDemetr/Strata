@@ -100,3 +100,18 @@ snapshots or files. This preserves independent histories and prevents replay fro
 recreating a deleted passport. Tentative continuity can change, so a later
 observation may receive a new identity. The history file grows with observations
 that change and must be kept private. These records never authorize actions.
+
+## D10 Use SQLite for the shared path index
+
+The operator selected SQLite for the [path index](../../../docs/Search.md)
+to support direct queries and transactional row changes. The
+[store](../../../src/Strata.Core/Indexing/SqliteIndex.cs) keeps one row per path
+and checks a revision before committing changes. General search and status
+can run without constructing the full collection. Substring matching still
+scans rows and refresh still needs a complete snapshot in memory. The database
+uses a Strata collation for Windows path comparisons and requires a SQLite runtime.
+
+Import into a separate file preserves legacy JSON. Optional file evidence
+requires explicit roots because version resources and shortcut paths disclose
+more information than directory listings. See the [storage tests](../../../tests/Strata.Core.Tests/SqliteIndexTests.cs)
+and [evidence workflow](../../../tests/Strata.Core.Tests/EnrichedIndexTests.cs).
