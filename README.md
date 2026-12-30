@@ -92,7 +92,9 @@ Each dated run is stored under `docs/reports/runs/<UTC-id>/` as
 `report.html`, `report.md`, `report.json` and `topology.jsonl`.
 These files are private and ignored by Git. See
 [recognition topology](docs/RecognitionTopology.md) for the evidence model and
-limitations. Archived research remains reference material.
+limitations. The [recognition specification](docs/RecognitionSpecification.md)
+records the agreed cases, and the [engineering plan](docs/RecognitionPlan.md)
+links their planned implementation. Archived research remains reference material.
 
 To refresh both the report and its private topology study, run this PowerShell
 block from the repository root. A partial scan can publish a new latest report
@@ -316,15 +318,34 @@ Load an explicitly selected JSON pack with `--pack` on `plugins` or `analyze`.
 Repeat `--pack` for multiple files. Use the pack ID with `--disable` to disable
 it for one invocation, in either option order.
 
-```powershell
-dotnet run --project src/Strata.Cli -- plugins --pack examples/star-voyage.json
-dotnet run --project src/Strata.Cli -- analyze "D:\Data\Star Voyage\Profiles" --pack examples/star-voyage.json
-dotnet run --project src/Strata.Cli -- analyze "D:\Data\Star Voyage\Profiles" --disable star-voyage --pack examples/star-voyage.json
+For example, save this fictional pack as `example-pack.json` in an isolated
+workspace.
+
+```json
+{
+  "id": "example-orbit",
+  "apiVersion": 1,
+  "rules": [
+    {
+      "id": "profiles",
+      "folder": "Profiles",
+      "file": "*.profile",
+      "role": "UserData",
+      "owner": "Example Orbit"
+    }
+  ]
+}
 ```
 
-The [Star Voyage example](examples/star-voyage.json) uses a literal folder name
-in `folder` and a filename pattern in `file`. The pattern supports `*` and `?`
-wildcards. Each rule requires an ID and a role. `owner` is optional.
+The `folder` value is a literal folder name. The `file` pattern supports
+`*` and `?` wildcards. Each rule requires an ID and a role. `owner` is optional.
+Use a fictional folder with matching metadata for the following commands.
+
+```powershell
+dotnet run --project src/Strata.Cli -- plugins --pack example-pack.json
+dotnet run --project src/Strata.Cli -- analyze "ExampleData/Orbit/Profiles" --pack example-pack.json
+dotnet run --project src/Strata.Cli -- analyze "ExampleData/Orbit/Profiles" --disable example-orbit --pack example-pack.json
+```
 
 The report identifies the pack and rule, proposed role and owner, supporting
 evidence and conflicts. A pack provides hints only and cannot authorize changes
