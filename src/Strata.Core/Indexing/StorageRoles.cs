@@ -105,6 +105,16 @@ public static class StorageRoles
 
     internal static bool IsLog(string name) => LogName.IsMatch(name);
 
+    // Protective context is independent of the selected role, including resource hints.
+    internal static bool HasPersonalContext(string path, bool isDirectory)
+    {
+        var segments = path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        var folders = isDirectory ? segments : segments.Take(Math.Max(0, segments.Length - 1));
+        return folders.Any(s => PersonalFolders.Contains(s) || SaveFolders.Contains(s)) ||
+            !isDirectory && segments.Length > 0 && segments[^1].Split('.').Skip(1)
+                .Any(part => PersonalExtensions.Contains("." + part) || SaveExtensions.Contains("." + part));
+    }
+
     // Keep the map's historical candidate rules independent of the descriptive role.
     internal static bool IsProtected(string path, string name)
     {
