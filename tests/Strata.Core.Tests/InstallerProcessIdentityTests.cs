@@ -117,4 +117,46 @@ public sealed class InstallerProcessIdentityTests
         Assert.Equal("Stopped", report.Status);
         Assert.Empty(report.Gaps);
     }
+
+    [Theory]
+    [InlineData("before parent creation")]
+    [InlineData("after event timestamp")]
+    [InlineData("duplicate active sequence")]
+    [InlineData("duplicate retired sequence")]
+    public void ImpossibleCreationOrReusedSequenceDiscardsTheEntireReport(string failure)
+    {
+        var r = new Replay();
+        r.StartChild(11, 10, 101, 100, 5, 8);
+        switch (failure)
+        {
+            case "before parent creation": r.StartChild(12, 11, 102, 101, 4, 9); break;
+            case "after event timestamp": r.StartChild(12, 11, 102, 101, 11, 9); break;
+            case "duplicate active sequence": r.StartChild(12, 10, 101, 100, 6, 9); break;
+            case "duplicate retired sequence":
+                r.Stop(11, 101, 9);
+                r.StartChild(12, 10, 101, 100, 10, 11);
+                break;
+        }
+        Assert.True(r.State.HasFailed);
+        var report = r.Finish();
+        Assert.Equal("Partial", report.Status);
+        Assert.NotEmpty(report.Gaps);
+        Assert.Empty(report.Files);
+        Assert.Empty(report.Processes!);
+    }
+
+    [Fact]
+    public void GrandchildMayBeCreatedBeforeDelayedParentEvent()
+    {
+        var r = new Replay();
+        r.StartChild(11, 10, 101, 100, 2, 8);
+        r.StartChild(12, 11, 102, 101, 4, 9);
+        r.Stop(12, 102, 10);
+        r.Stop(11, 101, 11);
+        r.Stop(10, 100, 12);
+        var report = r.Finish();
+        Assert.Equal("Stopped", report.Status);
+        Assert.Empty(report.Gaps);
+        Assert.Equal(3, report.Processes!.Count);
+    }
 }
