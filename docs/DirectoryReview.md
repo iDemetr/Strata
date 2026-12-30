@@ -73,6 +73,11 @@ not become a confirmed catalog copy or acquire ownership through recognition.
 
 Use `--reason IndexedProductCandidate`, `--reason IndexedPossibleProduct` or
 `--reason IndexedComponent` with `index review query` to inspect each level.
+For example, query saved review evidence with
+`index review query "review.json" "" --reason TechnicalContext`.
+This reason describes a directory segment, independent of catalog membership.
+Pass `--history` when building the review to include catalog IDs and explicit
+folder links. A technical-context hint does not link a folder to a catalog copy.
 `IndexedRecognitionUnresolved` identifies cases without a resolved role.
 Review the listed executable roles and reasons alongside coverage and freshness.
 An independent game or uninstall marker can support a product candidate when

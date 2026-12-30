@@ -260,6 +260,31 @@ Use `--hidden` to include hidden entries. Catalog-only browsing is also availabl
 with `browse --catalog catalog.json`. Filters include `--category`, `--tag`,
 `--favorites` and `--search`.
 
+#### Shared folder example
+
+In an isolated fictional collection, suppose `ExampleApps/Suite` contains
+`Editor.exe`, `EditorAlt.exe` and `Player.exe`, and `ExampleData/Common` contains
+shared settings. Create a new catalog and retain the distinct IDs printed by
+the two adds.
+
+```powershell
+dotnet run --project src/Strata.Cli -- catalog init "example-catalog.json"
+$editor = ((dotnet run --project src/Strata.Cli -- catalog add "example-catalog.json" "ExampleApps/Suite" "Editor.exe" | Select-Object -First 1) -split ' \| ')[0]
+$player = ((dotnet run --project src/Strata.Cli -- catalog add "example-catalog.json" "ExampleApps/Suite" "Player.exe" | Select-Object -First 1) -split ' \| ')[0]
+dotnet run --project src/Strata.Cli -- catalog link "example-catalog.json" $editor "ExampleData/Common" "Settings"
+dotnet run --project src/Strata.Cli -- catalog link "example-catalog.json" $player "ExampleData/Common" "Settings"
+dotnet run --project src/Strata.Cli -- catalog target-add "example-catalog.json" $editor "EditorAlt.exe"
+dotnet run --project src/Strata.Cli -- catalog edit "example-catalog.json" $editor --exe "EditorAlt.exe"
+dotnet run --project src/Strata.Cli -- catalog list "example-catalog.json"
+dotnet run --project src/Strata.Cli -- browse --catalog "example-catalog.json"
+dotnet run --project src/Strata.Cli -- inspect "ExampleData/Common" --catalog "example-catalog.json"
+```
+
+In the list and browse output, check both IDs, the selected executable and
+the linked folder and role for each copy. Inspection prints both explicit
+links. The editor retains `Editor.exe` as an alternate until removed with
+`catalog target-remove`. These links record choices and do not authorize cleanup.
+
 ### Bundled plugins
 
 List the bundled modules and their enabled state, or analyze a folder with evidence
