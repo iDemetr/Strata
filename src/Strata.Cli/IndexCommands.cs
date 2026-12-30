@@ -22,6 +22,8 @@ internal static class IndexCommands
       index page <index> <absolute-directory> [--query text] [--limit N] [--offset N]
       index unknown <index> <absolute-directory> [--limit <positive-integer>]
       index applications <index> <history>
+      index data <index> <absolute-path> <evidence-json>
+      index continuity <index> <absolute-directory> <observations-json>
     """;
 
     internal static bool Run(string[] args)
@@ -31,6 +33,8 @@ internal static class IndexCommands
         if (IndexChangeCommands.Run(args)) return true;
         if (IndexJournalCommands.Run(args)) return true;
         if (ReviewCommands.Run(args)) return true;
+        if (ProductDataCommands.Run(args)) return true;
+        if (ContinuityCommands.Run(args)) return true;
         switch (args)
         {
             case ["index", "coverage", _] or ["index", "coverage", _, "--path", _]:

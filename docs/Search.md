@@ -240,3 +240,8 @@ They still materialize the matching entries or subtree for projection.
 Unscoped map and other snapshot-based views can materialize the full index.
 Legacy JSON must be decoded in full even for scoped reads. Paging bounds the
 returned entries, not all work needed for counts and coverage.
+
+## Offline reports
+
+Use [offline product data and continuity reports](OfflineReports.md) to examine
+saved evidence and supplied observations without opening indexed paths.
