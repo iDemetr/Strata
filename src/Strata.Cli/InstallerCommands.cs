@@ -25,7 +25,7 @@ internal static class InstallerCommands
     }
 
     // The ordinary index watch owns this scope. No backend means no extended observation.
-    internal static IDisposable RunWatch(bool enabled, IInstallerTrackingBackend? backend = null)
+    internal static IDisposable RunWatch(bool enabled, CancellationToken cancellation, IInstallerTrackingBackend? backend = null)
     {
         if (!enabled) return new WatchScope();
         bool redirected = Console.IsInputRedirected;
@@ -37,60 +37,69 @@ internal static class InstallerCommands
         }
         backend ??= new WindowsInstallerTrackingBackend(report =>
             Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(report)));
-        return new WatchScope(backend);
+        return StartWatch(cancellation, new WindowsInstallerLaunchSource(), backend,
+            () => Console.KeyAvailable ? Console.ReadKey(intercept: true) : null,
+            Console.Error, DateTimeOffset.UtcNow);
     }
+
+    internal static IDisposable StartWatch(CancellationToken cancellation, IInstallerLaunchSource source,
+        IInstallerTrackingBackend backend, Func<ConsoleKeyInfo?> readKey, TextWriter error, DateTimeOffset start) =>
+        new WatchScope(cancellation, source, backend, readKey, error, start);
 
     private sealed class WatchScope : IDisposable
     {
-        private readonly CancellationTokenSource stop = new();
+        private readonly CancellationTokenSource? stop;
         private readonly Task? worker;
 
         internal WatchScope() { }
 
-        internal WatchScope(IInstallerTrackingBackend backend)
+        internal WatchScope(CancellationToken cancellation, IInstallerLaunchSource source,
+            IInstallerTrackingBackend backend, Func<ConsoleKeyInfo?> readKey, TextWriter error, DateTimeOffset start)
         {
-            var start = DateTimeOffset.UtcNow;
-            worker = Task.Run(() => RunAsync(backend, start, stop.Token));
+            stop = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            worker = Task.Run(() => RunAsync(source, backend, readKey, error, start, stop.Token));
         }
 
-        private static async Task RunAsync(IInstallerTrackingBackend backend, DateTimeOffset start, CancellationToken token)
+        private static async Task RunAsync(IInstallerLaunchSource source, IInstallerTrackingBackend backend,
+            Func<ConsoleKeyInfo?> readKey, TextWriter error, DateTimeOffset start, CancellationToken token)
         {
             try
             {
-                var source = new WindowsInstallerLaunchSource();
                 using var consent = new InstallerConsent(source, backend, start);
                 var line = new System.Text.StringBuilder();
                 while (!token.IsCancellationRequested)
                 {
-                    foreach (var prompt in consent.Poll())
+                    var prompts = consent.Poll();
+                    token.ThrowIfCancellationRequested();
+                    foreach (var prompt in prompts)
                     {
-                        Console.Error.WriteLine($"Installer candidate {prompt.Launch.Name}, PID {prompt.Launch.ProcessId}, started {prompt.Launch.StartedUtc:O}. " +
+                        token.ThrowIfCancellationRequested();
+                        error.WriteLine($"Installer candidate {prompt.Launch.Name}, PID {prompt.Launch.ProcessId}, started {prompt.Launch.StartedUtc:O}. " +
                             $"Type yes {prompt.Id} to enable extended tracking for this launch only, or no {prompt.Id} to decline.");
                     }
-                    while (!token.IsCancellationRequested && Console.KeyAvailable)
+                    while (!token.IsCancellationRequested && readKey() is { } key)
                     {
-                        var key = Console.ReadKey(intercept: true);
                         if (token.IsCancellationRequested) break;
                         if (key.Key == ConsoleKey.Enter)
                         {
-                            Console.Error.WriteLine();
+                            error.WriteLine();
                             var response = line.ToString();
                             line.Clear();
                             if (TryParseResponse(response, out var id, out var accepted))
                             {
-                                if (!token.IsCancellationRequested && consent.Respond(id, accepted, DateTimeOffset.UtcNow))
-                                    Console.Error.WriteLine("Consent recorded for this launch.");
+                                if (consent.Respond(id, accepted, DateTimeOffset.UtcNow, token) && !token.IsCancellationRequested)
+                                    error.WriteLine("Consent recorded for this launch.");
                             }
                         }
                         else if (key.Key == ConsoleKey.Backspace && line.Length > 0)
                         {
                             line.Length--;
-                            Console.Error.Write("\b \b");
+                            error.Write("\b \b");
                         }
                         else if (!char.IsControl(key.KeyChar) && line.Length < 100)
                         {
                             line.Append(key.KeyChar);
-                            Console.Error.Write(key.KeyChar);
+                            error.Write(key.KeyChar);
                         }
                     }
                     await Task.Delay(TimeSpan.FromMilliseconds(500), token);
@@ -99,7 +108,7 @@ internal static class InstallerCommands
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
-                Console.Error.WriteLine($"Extended installer tracking stopped: {ex.Message}. Ordinary monitoring continues.");
+                error.WriteLine($"Extended installer tracking stopped: {ex.Message}. Ordinary monitoring continues.");
             }
         }
 
@@ -107,10 +116,10 @@ internal static class InstallerCommands
         {
             try
             {
-                stop.Cancel();
+                stop?.Cancel();
                 worker?.GetAwaiter().GetResult();
             }
-            finally { stop.Dispose(); }
+            finally { stop?.Dispose(); }
         }
     }
 }

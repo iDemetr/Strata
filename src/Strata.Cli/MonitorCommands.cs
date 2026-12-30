@@ -30,7 +30,7 @@ internal static class MonitorCommands
         try
         {
             using var monitor = modules.OpenIndexMonitor(options.Index, options.Metadata);
-            using var installers = InstallerCommands.RunWatch(options.Installers);
+            using var installers = InstallerCommands.RunWatch(options.Installers, cancellation.Token);
             Console.Error.WriteLine("Monitoring saved index roots. Press Ctrl+C to stop.");
             monitor.Run(cancellation.Token, n => Console.Error.WriteLine($"{n.Status}: {n.Root}"));
         }

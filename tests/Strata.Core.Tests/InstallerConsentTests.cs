@@ -10,24 +10,31 @@ public sealed class InstallerConsentTests
     private sealed class Source : IInstallerLaunchSource
     {
         public readonly List<InstallerLaunch> Running = new();
+        public Action? OnCheck;
         public IReadOnlyList<InstallerLaunch> FindCandidates() => Running.ToArray();
-        public bool IsRunning(InstallerLaunch launch) => Running.Any(p =>
-            p.ProcessId == launch.ProcessId && p.StartedUtc == launch.StartedUtc);
+        public bool IsRunning(InstallerLaunch launch)
+        {
+            OnCheck?.Invoke();
+            return Running.Any(p => p.ProcessId == launch.ProcessId && p.StartedUtc == launch.StartedUtc);
+        }
     }
 
     private sealed class Tracking : IDisposable
     {
         public bool Stopped;
-        public void Dispose() => Stopped = true;
+        public int DisposeCount;
+        public void Dispose() { Stopped = true; DisposeCount++; }
     }
 
     private sealed class Backend : IInstallerTrackingBackend
     {
         public readonly List<(InstallerLaunch Launch, DateTimeOffset Time, Tracking Tracking)> Sessions = new();
+        public Action? OnStart;
         public IDisposable Start(InstallerLaunch launch, DateTimeOffset consentUtc)
         {
             var tracking = new Tracking();
             Sessions.Add((launch, consentUtc, tracking));
+            OnStart?.Invoke();
             return tracking;
         }
     }
@@ -44,6 +51,40 @@ public sealed class InstallerConsentTests
     {
         public readonly Lifetime Session = new();
         public IDisposable Start(InstallerLaunch launch, DateTimeOffset consentUtc) => Session;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CancellationBeforeOrDuringIdentityCheckDoesNotStartTracking(bool cancelBefore)
+    {
+        var source = new Source();
+        var backend = new Backend();
+        using var cancellation = new CancellationTokenSource();
+        using var consent = new InstallerConsent(source, backend, Start);
+        source.Running.Add(new(10, Start.AddSeconds(1), "setup"));
+        var prompt = Assert.Single(consent.Poll());
+        if (cancelBefore) cancellation.Cancel();
+        else source.OnCheck = cancellation.Cancel;
+        Assert.False(consent.Respond(prompt.Id, true, Start.AddSeconds(2), cancellation.Token));
+        Assert.Empty(backend.Sessions);
+    }
+
+    [Fact]
+    public void CancellationDuringStartDisposesWithoutActivatingTracking()
+    {
+        var source = new Source();
+        var backend = new Backend();
+        using var cancellation = new CancellationTokenSource();
+        backend.OnStart = cancellation.Cancel;
+        using var consent = new InstallerConsent(source, backend, Start);
+        source.Running.Add(new(10, Start.AddSeconds(1), "setup"));
+        var prompt = Assert.Single(consent.Poll());
+        Assert.False(consent.Respond(prompt.Id, true, Start.AddSeconds(2), cancellation.Token));
+        var tracking = Assert.Single(backend.Sessions).Tracking;
+        Assert.Equal(1, tracking.DisposeCount);
+        consent.Dispose();
+        Assert.Equal(1, tracking.DisposeCount);
     }
 
     [Fact]

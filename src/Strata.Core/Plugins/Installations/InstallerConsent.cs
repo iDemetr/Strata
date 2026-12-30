@@ -115,12 +115,18 @@ public sealed class InstallerConsent : IDisposable
     }
 
     public bool Respond(Guid promptId, bool consent, DateTimeOffset now)
+        => Respond(promptId, consent, now, CancellationToken.None);
+
+    public bool Respond(Guid promptId, bool consent, DateTimeOffset now, CancellationToken cancellationToken)
     {
         if (disposed || !pending.Remove(promptId, out var launch)) return false;
-        if (!consent || now < launch.StartedUtc || !source.IsRunning(launch)) return false;
-        var tracking = backend.Start(launch, now);
-        active.Add((launch.ProcessId, launch.StartedUtc), tracking);
-        return true;
+        if (cancellationToken.IsCancellationRequested || !consent || now < launch.StartedUtc ||
+            !source.IsRunning(launch) || cancellationToken.IsCancellationRequested) return false;
+        var key = (launch.ProcessId, launch.StartedUtc);
+        active.Add(key, backend.Start(launch, now));
+        if (!cancellationToken.IsCancellationRequested) return true;
+        Retire(key, complete: false);
+        return false;
     }
 
     public void Dispose()
