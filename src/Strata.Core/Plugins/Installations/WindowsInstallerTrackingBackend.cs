@@ -32,9 +32,7 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
         private readonly InstallerTraceEvidence evidence;
         private readonly Action<InstallerTraceReport> completed;
         private readonly string name = "Strata-Installer-" + Guid.NewGuid().ToString("N");
-        private readonly Dictionary<ulong, string> paths = new();
-        private readonly Dictionary<ulong, (ulong Object, string Path)> opens = new();
-        private readonly HashSet<ulong> requests = new();
+        private readonly InstallerEventDecoder decoder;
         private readonly Native.RecordCallback callback;
         private readonly Native.BufferCallback bufferCallback;
         private ulong controller, consumer = ulong.MaxValue;
@@ -42,7 +40,6 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
         private IntPtr logfile;
         private bool owned, stopped, partial, discard, completedNormally;
         private readonly DateTimeOffset traceStartedUtc;
-        private DateTimeOffset lastEventUtc;
         private DateTimeOffset? cutoff;
         private uint lost, lostBuffers;
         private DateTimeOffset lastQuery;
@@ -53,6 +50,7 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
         {
             this.evidence = evidence;
             this.completed = completed;
+            decoder = new InstallerEventDecoder(evidence, Gap);
             callback = OnEvent;
             bufferCallback = OnBuffer;
             try
@@ -106,9 +104,7 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
             // Loss can be reported after affected events have been consumed.
             // No earlier attribution from this session can then be guaranteed.
             discard = true;
-            paths.Clear();
-            opens.Clear();
-            requests.Clear();
+            decoder.Clear();
             evidence.Gap(reason, DateTimeOffset.UtcNow);
         }
 
@@ -150,82 +146,8 @@ public sealed class WindowsInstallerTrackingBackend(Action<InstallerTraceReport>
                 try
                 {
                     var record = Marshal.PtrToStructure<Native.EventRecord>(pointer);
-                    var h = record.Header;
-                    if (discard || (h.Provider != Native.ProcessProvider && h.Provider != Native.FileProvider)) return;
-                    if (h.Timestamp <= 0) return;
-                    var time = new DateTimeOffset(DateTime.FromFileTimeUtc(h.Timestamp));
-                    if (cutoff is { } end && time >= end) return;
-                    if (time < traceStartedUtc) return;
-                    if (time < lastEventUtc) { Gap("Events out of order"); return; }
-                    lastEventUtc = time;
-                    if (h.Provider == Native.ProcessProvider)
-                    {
-                        if (h.Id == 1 || h.Id == 2)
-                        {
-                            int pid = checked((int)Native.Number(pointer, "ProcessID"));
-                            if (h.Id == 1)
-                                evidence.ProcessStart(pid, checked((int)Native.Number(pointer, "ParentProcessID")), time);
-                            else evidence.ProcessStop(pid, time);
-                        }
-                        return;
-                    }
-                    if (h.Provider != Native.FileProvider) return;
-                    if (h.Id == 24)
-                    {
-                        ulong irp = Native.Number(pointer, "Irp");
-                        requests.Remove(irp);
-                        int status = unchecked((int)Native.Number(pointer, "Status"));
-                        ulong info = Native.Number(pointer, "ExtraInformation");
-                        if (opens.Remove(irp, out var open) && status >= 0 && info is 0 or 1 or 2 or 3 or 4 or 5)
-                        {
-                            if (paths.Count >= 100000) { Gap("File object limit reached"); return; }
-                            paths[open.Object] = open.Path;
-                        }
-                        evidence.FileEnd(irp, time, status, info);
-                        return;
-                    }
-                    if (h.Id == 14)
-                    {
-                        paths.Remove(Native.Number(pointer, "FileObject"));
-                        return;
-                    }
-                    // A reused IRP must not complete an earlier scoped request.
-                    if (h.Id is >= 12 and <= 23 or >= 25 and <= 34)
-                    {
-                        ulong irp = Native.Number(pointer, "Irp");
-                        if (requests.Contains(irp)) { Gap("Ambiguous file request"); return; }
-                    }
-                    int processId = unchecked((int)h.ProcessId);
-                    if (!evidence.IsTracked(processId, time)) return;
-                    if (h.Id is 12 or 16)
-                    {
-                        ulong tid = Native.Number(pointer, h.Event.Version == 0 ? "ThreadId" : "IssuingThreadId");
-                        if (tid != h.ThreadId) { Gap("Issuing thread cannot be confirmed"); return; }
-                    }
-                    if (h.Id == 12)
-                    {
-                        ulong irp = Native.Number(pointer, "Irp");
-                        ulong obj = Native.Number(pointer, "FileObject");
-                        string path = Native.String(pointer, "FileName");
-                        if (irp == 0 || obj == 0 || string.IsNullOrWhiteSpace(path)) return;
-                        if (opens.Count >= 100000) { Gap("Pending operation limit reached"); return; }
-                        opens[irp] = (obj, path);
-                        requests.Add(irp);
-                        bool directory = (Native.Number(pointer, "CreateOptions") & 1) != 0;
-                        evidence.FileBegin(irp, processId, time, path, true, directory);
-                    }
-                    else if (h.Id == 16)
-                    {
-                        ulong obj = Native.Number(pointer, "FileObject");
-                        if (!paths.TryGetValue(obj, out var path))
-                        {
-                            if (!partial) { partial = true; evidence.Gap("Write path unavailable", time); }
-                            return;
-                        }
-                        ulong irp = Native.Number(pointer, "Irp");
-                        requests.Add(irp);
-                        evidence.FileBegin(irp, processId, time, path, false);
-                    }
+                    decoder.Decode(record.Header, traceStartedUtc, cutoff,
+                        name => Native.Number(pointer, name), name => Native.String(pointer, name));
                 }
                 catch (Exception ex) when (ex is Win32Exception or ArgumentException or OverflowException or InvalidOperationException)
                 {

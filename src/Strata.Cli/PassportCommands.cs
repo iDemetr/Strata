@@ -13,7 +13,9 @@ internal static class PassportCommands
       passport delete <history> <id> --confirm
     """;
 
-    public static bool Run(string[] args)
+    public static bool Run(string[] args) => Run(args, Console.In);
+
+    internal static bool Run(string[] args, TextReader input)
     {
         if (args.Length == 0 || args[0] != "passport") return false;
         switch (args)
@@ -52,7 +54,7 @@ internal static class PassportCommands
                 Console.WriteLine("Association recorded.");
                 break;
             case ["passport", "installer", var history, var id, "--confirm"]:
-                var report = ReadInstallerReport(Console.In);
+                var report = ReadInstallerReport(input);
                 CollectionHistory.AddPassportInstallerEvidence(history, ParseId(id), report, confirmed: true);
                 Console.WriteLine("Operator supplied installer evidence recorded.");
                 break;
