@@ -12,7 +12,8 @@ This is the target contract for interpreting index coverage. The current
 [search documentation](../guides/Search.md) describes the implemented commands and their
 limits. The selected-collection work in
 [#54](https://github.com/iDemetr/Strata/issues/54) is an incremental step toward
-this contract. It does not establish whole-namespace coverage or continuous monitoring.
+this contract. Explicit all-volume inventory and monitoring still report access
+failures, skipped boundaries and continuity gaps.
 
 ## COV-1 Scope
 
@@ -91,6 +92,12 @@ For example, a plain scan may list an executable without its product name.
 An authorized enrichment can add that name, but a subsequent changed file must
 not retain the old evidence as current.
 
+Inventory may collect bounded manifest evidence from fresh indexed entries.
+Registry and package observations require separate opt-ins. Record source and
+observation time, report unavailable sources and retain contradictions. Saved
+observations must not cause recorded paths to be opened during reporting.
+See [inventory and monitoring](../guides/IndexMonitoring.md).
+
 ## COV-6 History and reconciliation
 
 Keep application and folder snapshots by default. Detailed file journaling is
@@ -98,6 +105,13 @@ selective and time-limited. Continuous monitoring and event continuity are
 separate from stored journal configuration. Extended installer tracking requires
 consent for each launch and attribution only to the installer and demonstrably
 related processes. Do not start a watcher as a side effect of search or coverage.
+
+An explicit monitor verifies notifications against fresh listings and reconciles
+after gaps. A successful reconciliation updates current observations without
+inventing events in the gap. A reused mount must not inherit another volume's
+observations. Attaching an operator-supplied installer report requires explicit
+confirmation and a currently observed confirmed catalog copy. The report remains
+unauthenticated evidence and cannot authorize actions.
 
 **Selected collection.** A failed root read must preserve the last successful
 snapshot. Compare a resumed collection with that snapshot. Do not mark an

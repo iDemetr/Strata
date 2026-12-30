@@ -27,6 +27,10 @@ Discovery hypotheses and explicit catalog identity have separate boundaries unde
 | How does history handle missing paths? | [CollectionHistory.Update and Trace](../../src/Strata.Core/History/CollectionHistory.cs) |
 | How does the legacy system scan work? | [SystemWatcher.Refresh](../../src/Strata.Core/SystemWatcher/SystemWatcher.cs), [FileSystemScanner](../../src/Strata.Core/Logic/Scanners/FSScanner/FileSystemScanner.cs) and [DetectionRules](../../src/Strata.Core/Configuration/DetectionRules.cs) |
 | Where does an index query go? | [IndexCommands.Run](../../src/Strata.Cli/IndexCommands.cs), [PathIndex.SearchFile](../../src/Strata.Core/Indexing/PathIndexStorage.cs) or [SearchInstallation](../../src/Strata.Core/Indexing/ScopedPage.cs) |
+| How are plugins configured and selected? | [PluginSettings](../../src/Strata.Core/Plugins/Configuration/PluginSettings.cs), [ModuleRegistry](../../src/Strata.Core/Plugins/Contracts/ModuleRegistry.cs) |
+| How does inventory become cards? | [InventorySources](../../src/Strata.Core/Plugins/Sources/InventorySources.cs), [IndexedCards](../../src/Strata.Core/Plugins/Library/IndexedCards.cs), [CLI inventory](../../src/Strata.Cli/InventoryCommands.cs) |
+| How does monitoring recover? | [IndexMonitor](../../src/Strata.Core/Plugins/Monitoring/IndexMonitor.cs), [monitor sources](../../src/Strata.Core/Plugins/Monitoring/MonitorSource.cs) |
+| How is installer evidence attached? | [InstallerConsent](../../src/Strata.Core/Plugins/Installations/InstallerConsent.cs), [passport evidence](../../src/Strata.Core/History/InstallerPassport.cs) |
 | How does indexed evidence affect recommendations? | [IndexedRecognition.Evidence and Recommend](../../src/Strata.Core/Indexing/IndexedRecognition.cs) |
 
 For contracts and investigation context, see the

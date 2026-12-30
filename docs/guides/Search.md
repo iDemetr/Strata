@@ -74,11 +74,11 @@ remains `Unknown` without settings context. `Settings\options.json` suggests
 `Temporary` and `Cache` where evidence supports them. A role does not identify
 an owner or establish that a file is safe to remove. Unknown is a valid result.
 
-Coverage reports journal configuration and retention. Its monitoring field is
-`NotAssessed`. A configured journal records explicitly imported changes only,
-within its selected roots and retention window. It does not start a watcher or
-recover missed events. See [the journal](IndexJournal.md) and
-[explicit changes](IndexChanges.md) for boundaries and commands.
+Coverage reports journal configuration and retention. A configured journal alone
+does not start a watcher or recover missed events. Use
+[explicit monitoring](IndexMonitoring.md) to watch saved roots. See
+[the journal](IndexJournal.md) and [explicit changes](IndexChanges.md) for
+boundaries and commands.
 
 ## Executable and shortcut evidence
 

@@ -77,6 +77,26 @@ relying on it. No passport evidence authorizes launch, cleanup or restoration.
 Passports remain in the history after an installation stops appearing, regardless
 of any detailed file journal.
 
+## Attach an installer report
+
+Extended installer tracking is available only through explicit
+`index watch <index> --installers` in an isolated VM. See
+[monitoring and inventory](IndexMonitoring.md). Consent is requested for each
+new installer candidate and starts observation only after acceptance. A stopped
+report can be associated manually with a currently observed confirmed catalog
+copy whose saved executable identity is available.
+
+```powershell
+Get-Content -Raw "report.json" | dotnet run --project src/Strata.Cli -- passport installer "history.json" <passport-id> --confirm
+```
+
+The command reads the report from standard input. It rejects incomplete reports
+with gaps, invalid timestamps or unsupported file operations, and prevents reuse
+of the same session. The report is operator supplied and its origin is not
+authenticated. Association records the saved catalog executable and hash
+without opening any recorded path. It does not establish ownership or authorize
+cleanup. Keep reports and history private.
+
 ## Relationships between copies
 
 `history relationships` lists directed observations across snapshots.

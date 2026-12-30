@@ -77,3 +77,28 @@ The report identifies the pack and rule, proposed role and owner, supporting
 evidence and conflicts. A pack provides hints only and cannot authorize changes
 to files. Unsupported API versions and invalid packs are rejected. Packs are read
 only when explicitly supplied. The bundled outcome remains separate from pack hints.
+
+## Plugin settings
+
+Bundled C# modules are registered by capability in
+[ModuleRegistry](../../src/Strata.Core/Plugins/Contracts/ModuleRegistry.cs).
+The registry does not load external assemblies. The shipped
+[defaults.json](../../src/Strata.Core/Plugins/Configuration/defaults.json)
+is copied under `Plugins/Configuration` beside the application. It contains scan
+limits, environment variable names, folder and artifact signals, profiles, legacy
+detectors, and declarative application and artifact rules.
+
+Settings are loaded once at startup and validated. Missing or invalid settings
+stop initialization. Preserve the version and schema when editing the deployed
+file, then restart the application to load changes. Keep a copy of the defaults
+when experimenting in an isolated installation. Scan depth limits and exclusion
+patterns affect discovery and cannot establish complete volume coverage.
+Configured application rules appear as the `configured-applications` pack.
+Artifact rules describe candidate artifacts, not installation identities.
+
+Explicit packs remain separate from the shipped settings. Folder patterns in
+profiles are regular expressions, while application rule file patterns use
+wildcards. The loader bounds sizes and rejects duplicate or unknown JSON
+properties. See [PluginSettings](../../src/Strata.Core/Plugins/Configuration/PluginSettings.cs)
+for validation and [module contracts](../../src/Strata.Core/Plugins/Contracts/ModuleContracts.cs)
+for the capability hierarchy.

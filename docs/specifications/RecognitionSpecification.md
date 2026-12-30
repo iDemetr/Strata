@@ -48,6 +48,11 @@ replacement. Record evidence and its source when presenting a relationship.
 
 ## Relationships and state
 
+The indexed card view must preserve separate installation instances and their
+evidence. Conflicting manifest, registry, package or executable claims remain
+visible. Reporting from saved evidence must not open indexed paths or authorize
+actions. See [inventory and cards](../guides/IndexMonitoring.md).
+
 The recognition model must expose a graph of typed relationships. Storage and
 serialization are implementation choices. Every edge must retain its source,
 observation date, evidence and confirmation status.

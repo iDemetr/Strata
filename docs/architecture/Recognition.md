@@ -16,7 +16,7 @@ See the [contract](../specifications/RecognitionSpecification.md) and the
 This page describes the implementation separately from the topology study.
 Its hypotheses are not independent labels for the study.
 
-[CollectionFolderSource](../../src/Strata.Core/Library/CollectionFolderSource.cs) examines a bounded number of levels and conventional
+[CollectionFolderSource](../../src/Strata.Core/Plugins/Sources/CollectionFolderSource.cs) examines a bounded number of levels and conventional
 launch locations. It probes immediate children of an anchored top-level
 folder because a suite can contain independent products. It does not recursively
 promote arbitrary descendants of an anchored product. Known collection containers
@@ -41,8 +41,17 @@ a hint, not a persistent identity or permission to launch. Version-shaped direct
 associated as possible releases of their parent and their targets remain
 separate. Package manifests identify a package candidate without establishing
 its contained product or module identities. Filename and directory evidence
-cannot establish ownership. CORE does not inspect PE metadata or the registry
-for these decisions.
+cannot establish ownership. The bounded collection detector uses structural
+signals. The separate [indexed card view](../../src/Strata.Core/Plugins/Library/IndexedCards.cs)
+can incorporate saved PE and shortcut metadata, manifest observations and
+explicitly requested registry or package evidence. These sources remain
+attributed and cannot establish ownership.
+
+The [plugin settings](../../src/Strata.Core/Plugins/Configuration/PluginSettings.cs)
+load validated declarative rules and scan limits at startup. The
+[module registry](../../src/Strata.Core/Plugins/Contracts/ModuleRegistry.cs)
+selects compiled capabilities. External rule packs add hypotheses and conflicts
+without changing the bundled detector outcome.
 
 [ApplicationDiscovery](../../src/Strata.Core/Library/ApplicationDiscovery.cs) keeps directory keys for compatibility. Product
 hypotheses retain distinct executable entry points within that directory.

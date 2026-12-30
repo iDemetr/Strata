@@ -48,7 +48,7 @@ Research records observations and limits. Decisions record accepted trade-offs.
 | Search or inspect storage | [Search](guides/Search.md), [storage views](guides/StorageViews.md), [folder links](guides/FolderLinks.md) |
 | Review evidence and uncertain directories | [Corroboration](guides/Corroboration.md), [directory review](guides/DirectoryReview.md) |
 | Inspect history and offline evidence | [Installation history](guides/InstallationHistory.md), [offline reports](guides/OfflineReports.md) |
-| Inspect changes and selective recording | [Index changes](guides/IndexChanges.md), [index journal](guides/IndexJournal.md) |
+| Inspect changes and selective recording | [Index changes](guides/IndexChanges.md), [index journal](guides/IndexJournal.md), [inventory and monitoring](guides/IndexMonitoring.md) |
 | Inspect recognition reports or extend behavior | [Recognition reports](guides/RecognitionReports.md), [plugins](guides/Plugins.md) |
 
 ## Record discussion outcomes
