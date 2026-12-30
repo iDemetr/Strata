@@ -8,6 +8,8 @@ public sealed class IndexMonitor : IDisposable
 {
     private readonly string path;
     private readonly IMonitorSource source;
+    private readonly Func<PathIndexDocument, IndexEntry, IndexMetadata>? readMetadata;
+    private bool metadataRefreshRequired = true;
     private string[] roots;
     private readonly bool allVolumes;
     private string? topologySignature;
@@ -24,12 +26,19 @@ public sealed class IndexMonitor : IDisposable
     private bool started;
     private string[] rebound = [];
 
-    public IndexMonitor(string path) : this(path, new WindowsMonitorSource(PathIndex.Status(path).Header)) { }
+    public IndexMonitor(string path) : this(path, false) { }
 
-    public IndexMonitor(string path, IMonitorSource source)
+    public IndexMonitor(string path, bool metadata) : this(path,
+        new WindowsMonitorSource(PathIndex.Status(path).Header), metadata ? PathIndex.MonitorReadMetadata : null) { }
+
+    public IndexMonitor(string path, IMonitorSource source) : this(path, source, null) { }
+
+    public IndexMonitor(string path, IMonitorSource source,
+        Func<PathIndexDocument, IndexEntry, IndexMetadata>? readMetadata)
     {
         this.path = Path.GetFullPath(path);
         this.source = source;
+        this.readMetadata = readMetadata;
         var index = PathIndex.Status(path).Header;
         scope = PathIndex.MonitorScope(index);
         roots = index.Roots;
@@ -86,6 +95,7 @@ public sealed class IndexMonitor : IDisposable
         bool reconcile = false;
         if (rebound.Length > 0)
         {
+            metadataRefreshRequired = true;
             foreach (var root in rebound) Gap(root, lastCheckpoint, now, "SourceRebound");
             rebound = [];
             reconcile = true;
@@ -124,12 +134,14 @@ public sealed class IndexMonitor : IDisposable
             }
             else if (unavailable.Remove(notice.Root, out var from))
             {
+                metadataRefreshRequired = true;
                 Gap(notice.Root, from, now, "SourceUnavailable");
                 reconcile = true;
             }
         }
         if (Interlocked.Exchange(ref lost, 0) != 0)
         {
+            metadataRefreshRequired = true;
             foreach (var root in roots) Gap(root, lastCheckpoint, now, "EventOverflow");
             reconcile = true;
         }
@@ -137,7 +149,7 @@ public sealed class IndexMonitor : IDisposable
         while (hints.TryDequeue(out var hint))
         {
             Interlocked.Decrement(ref queued);
-            if (hint.Path == null) { reconcile = true; continue; }
+            if (hint.Path == null) { metadataRefreshRequired = true; reconcile = true; continue; }
             if (!roots.Any(r => PathIndex.MonitorWithin(hint.Path, r)) ||
                 PathIndex.MonitorExcluded(hint.Path, path)) continue;
             void Invalidate(string candidate)
@@ -188,7 +200,7 @@ public sealed class IndexMonitor : IDisposable
                 {
                     var header = PathIndex.MonitorReconcileVolumes(path, observation,
                         new CancellableSource(volumes.VerifiedSource(observation), cancellation), now, scope, cancellation,
-                        metadataInvalidations);
+                        metadataInvalidations, readMetadata, metadataRefreshRequired);
                     scope = PathIndex.MonitorScope(header);
                     if (!roots.SequenceEqual(header.Roots, StringComparer.OrdinalIgnoreCase))
                     {
@@ -204,18 +216,20 @@ public sealed class IndexMonitor : IDisposable
                     // A reused mount or journal boundary cannot inherit the old index.
                     foreach (var root in roots) Gap(root, lastCheckpoint, now, "TopologyUnresolved");
                     PathIndex.MonitorReconcile(path, new CancellableSource(source, cancellation), now, scope, cancellation,
-                        metadataInvalidations);
+                        metadataInvalidations, readMetadata, metadataRefreshRequired);
                 }
             }
             else PathIndex.MonitorReconcile(path, new CancellableSource(source, cancellation), now, scope, cancellation,
-                metadataInvalidations);
+                metadataInvalidations, readMetadata, metadataRefreshRequired);
             lastReconcile = now;
+            metadataRefreshRequired = false;
         }
         metadataInvalidations.Clear();
         // A watcher can overflow while the listing is being rebuilt. Preserve the
         // uncertainty through this checkpoint and require another reconciliation.
         if (Interlocked.Exchange(ref lost, 0) != 0)
         {
+            metadataRefreshRequired = true;
             foreach (var root in roots) Gap(root, lastCheckpoint, now, "EventOverflow");
             Interlocked.Exchange(ref lost, 1);
         }
@@ -246,7 +260,8 @@ public sealed class IndexMonitor : IDisposable
                 moveNode == null || moveNode.IsDirectory || moveNode.IsRedirect ||
                 moveNode.LastWriteUtc != moveOld.LastWriteUtc || moveNode.SizeBytes != moveOld.SizeBytes) return false;
             cancellation.ThrowIfCancellationRequested();
-            PathIndex.ApplyDatabase(path, [new(IndexChangeKind.Move, item, Destination: target)], now, moveRevision);
+            PathIndex.ApplyDatabase(path, [new(IndexChangeKind.Move, item, Destination: target)], now, moveRevision,
+                readMetadata, cancellation);
             return true;
         }
         if (!listings.TryGetValue(parent, out var listing))
@@ -270,16 +285,21 @@ public sealed class IndexMonitor : IDisposable
         {
             if (node.IsDirectory || old?.IsDirectory == true || old?.Stale == true) return false;
             // Equal stat values cannot establish that cached content evidence is unchanged.
-            if (old != null && old.LastWriteUtc == node.LastWriteUtc && old.SizeBytes == node.SizeBytes)
+            if (old != null && old.LastWriteUtc == node.LastWriteUtc && old.SizeBytes == node.SizeBytes &&
+                !(readMetadata != null && IsMetadataCandidate(item)))
                 return old.Metadata == null;
             if (old == null && hint.Kind != IndexChangeKind.Create ||
                 old != null && hint.Kind != IndexChangeKind.Modify) return false;
             change = new(old == null ? IndexChangeKind.Create : IndexChangeKind.Modify, item, node);
         }
         cancellation.ThrowIfCancellationRequested();
-        PathIndex.ApplyDatabase(path, [change], now, revision);
+        PathIndex.ApplyDatabase(path, [change], now, revision, readMetadata, cancellation);
         return true;
     }
+
+    private static bool IsMetadataCandidate(string path) =>
+        path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
 
     private static bool ValidListing(IReadOnlyList<IndexNode> listing, string parent) =>
         !listing.Any(n => n == null || !PathIndex.MonitorWithin(n.Path, parent) ||

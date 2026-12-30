@@ -21,7 +21,8 @@ public static partial class PathIndex
 
     internal static PathIndexDocument MonitorReconcileVolumes(string path, VolumeEnumeration observation,
         IPathIndexSource source, DateTimeOffset now, string scope, CancellationToken cancellation,
-        IReadOnlySet<string>? metadataInvalidations = null)
+        IReadOnlySet<string>? metadataInvalidations = null,
+        Func<PathIndexDocument, IndexEntry, IndexMetadata>? readMetadata = null, bool refreshAllMetadata = false)
     {
         var progress = new IndexBuildProgress(null, cancellation);
         progress.Check();
@@ -32,6 +33,7 @@ public static partial class PathIndex
         rebuilt = RestoreMonitorMetadata(previous, rebuilt, true, progress, metadataInvalidations) with {
             MonitorGaps = previous.MonitorGaps, MonitorCheckpointUtc = previous.MonitorCheckpointUtc
         };
+        rebuilt = RefreshMonitorMetadata(rebuilt, readMetadata, refreshAllMetadata, progress);
         progress.Check();
         SaveCore(path, rebuilt, revision, true, previous, progress);
         return rebuilt;
@@ -115,7 +117,8 @@ public static partial class PathIndex
     }
 
     internal static void MonitorReconcile(string path, IPathIndexSource source, DateTimeOffset now, string scope,
-        CancellationToken cancellation, IReadOnlySet<string>? metadataInvalidations = null)
+        CancellationToken cancellation, IReadOnlySet<string>? metadataInvalidations = null,
+        Func<PathIndexDocument, IndexEntry, IndexMetadata>? readMetadata = null, bool refreshAllMetadata = false)
     {
         var progress = new IndexBuildProgress(null, cancellation);
         progress.Check();
@@ -127,7 +130,59 @@ public static partial class PathIndex
             BuildCore(previous.Roots, source, previous, now, path, null, progress) with
             { AllVolumes = previous.AllVolumes, Topology = previous.Topology };
         rebuilt = RestoreMonitorMetadata(previous, rebuilt, false, progress, metadataInvalidations);
+        rebuilt = RefreshMonitorMetadata(rebuilt, readMetadata, refreshAllMetadata, progress);
         progress.Check();
         SaveCore(path, rebuilt, revision, true, previous, progress);
+    }
+
+    private static PathIndexDocument RefreshMonitorMetadata(PathIndexDocument index,
+        Func<PathIndexDocument, IndexEntry, IndexMetadata>? readMetadata, bool refreshAll, IndexBuildProgress progress)
+    {
+        if (readMetadata == null) return index;
+        var blocked = index.Issues.Select(i => i.Path)
+            .Concat(index.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToHashSet(Paths);
+        IndexEntry[]? entries = null;
+        for (var i = 0; i < index.Entries.Length; i++)
+        {
+            progress.Check();
+            var entry = index.Entries[i];
+            if (!MonitorMetadataEligible(index, entry, blocked) || !refreshAll && entry.Metadata != null &&
+                entry.Metadata.Issue is not ("ChangedDuringRead" or "PeUnavailable" or "ShortcutUnavailable")) continue;
+            var metadata = readMetadata(index, entry);
+            progress.Check();
+            if (metadata == null || !IndexMetadata.Valid(entry.Path, metadata))
+                throw new InvalidDataException("Invalid observed index metadata.");
+            entries ??= (IndexEntry[])index.Entries.Clone();
+            entries[i] = entry with { Metadata = metadata };
+        }
+        return entries == null ? index : index with { Entries = entries };
+    }
+
+    private static bool MonitorMetadataEligible(PathIndexDocument index, IndexEntry entry, HashSet<string> blocked)
+    {
+        if (entry.IsDirectory || entry.Stale || entry.SizeBytes == null ||
+            !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+              entry.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))) return false;
+        for (string? p = entry.Path; p != null; p = Path.GetDirectoryName(p))
+            if (blocked.Contains(p)) return false;
+        return !index.AllVolumes || MonitorVolume(index, entry.Path) != null;
+    }
+
+    private static (IndexedVolume Volume, string Mount)? MonitorVolume(PathIndexDocument index, string path)
+    {
+        (IndexedVolume Volume, string Mount)? best = null;
+        bool ambiguous = false;
+        foreach (var volume in index.Topology?.Volumes ?? [])
+            foreach (var mount in volume.Mounts)
+            {
+                if (!Within(path, mount)) continue;
+                if (best == null || mount.Length > best.Value.Mount.Length)
+                {
+                    best = (volume, mount);
+                    ambiguous = false;
+                }
+                else if (mount.Length == best.Value.Mount.Length) ambiguous = true;
+            }
+        return !ambiguous && best.HasValue && best.Value.Volume.Available ? best : null;
     }
 }

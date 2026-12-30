@@ -55,8 +55,10 @@ public static partial class PathIndex
     }
 
     internal static IndexUpdateSummary ApplyDatabase(string path, IndexChange[] changes,
-        DateTimeOffset? now = null, string? expectedRevision = null)
+        DateTimeOffset? now = null, string? expectedRevision = null,
+        Func<PathIndexDocument, IndexEntry, IndexMetadata>? readMetadata = null, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(changes);
         path = Full(path);
         if (!IsDatabase(path)) throw new InvalidDataException("Expected a Strata SQLite index.");
@@ -74,8 +76,37 @@ public static partial class PathIndex
             var original = ReadChangeSlice(connection, transaction, changes);
             // The same validation and event rules govern both storage representations.
             var result = Apply(header with { Entries = original }, changes, now);
+            cancellation.ThrowIfCancellationRequested();
             if (result.Entries.Any(e => Excluded(e.Path, path)))
                 throw new InvalidDataException("An index cannot contain its own database files.");
+            if (readMetadata != null)
+            {
+                // A watcher can report a change without a change in observed file statistics.
+                // Re-read its metadata, but do not journal an unconfirmed modification.
+                if (changes is [{ Kind: IndexChangeKind.Modify } change] &&
+                    original.FirstOrDefault(e => Paths.Equals(e.Path, change.Path)) is { } prior &&
+                    prior.LastWriteUtc == change.Node?.LastWriteUtc && prior.SizeBytes == change.Node?.SizeBytes)
+                    result = result with { Journal = Pruned(header.Journal, result.RefreshedUtc) };
+                var exact = changes.Where(c => c.Kind is IndexChangeKind.Create or IndexChangeKind.Modify)
+                    .Select(c => c.Path).ToHashSet(Paths);
+                var destinations = changes.Where(c => c.Kind == IndexChangeKind.Move && c.Destination != null)
+                    .Select(c => c.Destination!).ToArray();
+                var blocked = result.Issues.Select(i => i.Path)
+                    .Concat(result.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToHashSet(Paths);
+                var entries = result.Entries;
+                for (var i = 0; i < entries.Length; i++)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    var entry = entries[i];
+                    if (!(exact.Contains(entry.Path) || destinations.Any(p => Within(entry.Path, p))) ||
+                        !MonitorMetadataEligible(result, entry, blocked)) continue;
+                    var metadata = readMetadata(result, entry);
+                    cancellation.ThrowIfCancellationRequested();
+                    if (metadata == null || !IndexMetadata.Valid(entry.Path, metadata))
+                        throw new InvalidDataException("Invalid observed index metadata.");
+                    entries[i] = entry with { Metadata = metadata };
+                }
+            }
             var before = original.ToDictionary(e => e.Path, Paths);
             var after = result.Entries.ToDictionary(e => e.Path, Paths);
             using var command = connection.CreateCommand();
@@ -85,6 +116,7 @@ public static partial class PathIndex
             command.Prepare();
             foreach (var old in before.Values)
             {
+                cancellation.ThrowIfCancellationRequested();
                 if (after.TryGetValue(old.Path, out var updated) && old == updated) continue;
                 key.Value = old.Path;
                 command.ExecuteNonQuery();
@@ -99,6 +131,7 @@ public static partial class PathIndex
             command.Prepare();
             foreach (var entry in after.Values)
             {
+                cancellation.ThrowIfCancellationRequested();
                 if (before.TryGetValue(entry.Path, out var old) && old == entry) continue;
                 command.Parameters["$path"].Value = entry.Path;
                 command.Parameters["$directory"].Value = entry.IsDirectory ? 1 : 0;
@@ -116,6 +149,7 @@ public static partial class PathIndex
             command.Parameters.AddWithValue("$document", JsonSerializer.Serialize(result with { Entries = [] }, Json));
             command.Parameters.AddWithValue("$previous", revision);
             if (command.ExecuteNonQuery() != 1) throw new IOException("Index changed during the update.");
+            cancellation.ThrowIfCancellationRequested();
             transaction.Commit();
             return new(changes.Length, result.Issues.Length, nextRevision);
         }

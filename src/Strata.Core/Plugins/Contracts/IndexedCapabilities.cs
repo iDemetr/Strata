@@ -9,7 +9,7 @@ namespace CORE.Modules;
 
 internal interface IIndexMonitorModule : IStrataModule
 {
-    IndexMonitor Open(string path);
+    IndexMonitor Open(string path, bool metadata);
 }
 
 internal interface IInventoryModule : IStrataModule
@@ -31,7 +31,7 @@ internal interface IIndexedCardsModule : IStrataModule
 internal sealed class IndexMonitorModule() : StrataModule(ModuleRegistry.IndexMonitorModuleId,
     "Index monitor", ModuleKind.Monitoring, "Monitors explicitly selected index roots on request."), IIndexMonitorModule, IMonitoringModule
 {
-    public IndexMonitor Open(string path) => new(path);
+    public IndexMonitor Open(string path, bool metadata) => new(path, metadata);
     public ModuleSource[] Sources() => [new(Id, "index-events", "Selected index roots")];
 }
 
@@ -65,7 +65,9 @@ public sealed partial class ModuleRegistry
     private T Require<T>() where T : IStrataModule =>
         Active<T>().SingleOrDefault() ?? throw new InvalidOperationException($"No {typeof(T).Name} capability is enabled.");
 
-    public IndexMonitor OpenIndexMonitor(string path) => Require<IIndexMonitorModule>().Open(path);
+    public IndexMonitor OpenIndexMonitor(string path) => OpenIndexMonitor(path, false);
+
+    public IndexMonitor OpenIndexMonitor(string path, bool metadata) => Require<IIndexMonitorModule>().Open(path, metadata);
 
     public (PathIndexDocument Index, InventoryObservation Observation) RefreshInventory(string database,
         IEnumerable<string>? roots, bool registry = false, bool packages = false, Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default) =>

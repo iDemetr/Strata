@@ -321,9 +321,10 @@ public static partial class PathIndex
     {
         bool Unchanged()
         {
+            if (verified?.Invoke(path) == false) return false;
             EnsurePlainParent(path);
             var file = new FileInfo(path);
-            return (verified?.Invoke(path) ?? true) && file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+            return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
                 file.LastWriteTimeUtc == entry.LastWriteUtc && file.Length == entry.SizeBytes;
         }
         try
@@ -332,6 +333,19 @@ public static partial class PathIndex
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return new(null, null, "ChangedDuringRead");
+    }
+
+    // Both monitor callers must exclude stale entries and blocked coverage before calling.
+    internal static IndexMetadata MonitorReadMetadata(PathIndexDocument index, IndexEntry entry)
+    {
+        if (entry.IsDirectory || entry.Stale || entry.SizeBytes == null || !Canonical(entry.Path) ||
+            !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+              entry.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Metadata requires a fresh, complete file observation.");
+        var volume = MonitorVolume(index, entry.Path);
+        bool Verified(string path) => !index.AllVolumes || volume.HasValue &&
+            WindowsVolumeTopologySource.Matches(volume.Value.Mount, volume.Value.Volume.Identity);
+        return ObserveFile(entry.Path, entry, Verified);
     }
 
     internal static string ReadFreshManifest(IndexEntry entry, Func<string, bool> verified, int limit)

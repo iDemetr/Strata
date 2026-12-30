@@ -1,0 +1,259 @@
+using CORE.Indexing;
+using CORE.Plugins.Monitoring;
+using Xunit;
+
+namespace Strata.Core.Tests;
+
+public sealed class MonitorMetadataRefreshTests
+{
+    private static readonly DateTimeOffset Time = DateTimeOffset.UtcNow.AddMinutes(-20);
+
+    private sealed class Source(string root) : IMonitorSource
+    {
+        public readonly List<IndexNode> Nodes = [];
+        public Action<MonitorHint>? Notify;
+        public bool Offline;
+        public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> notify)
+        {
+            Notify = notify;
+            return [new(root, Offline ? "Unavailable" : "Watching")];
+        }
+        public IReadOnlyList<IndexNode> ReadDirectory(string path)
+        {
+            if (Offline) throw new DriveNotFoundException();
+            if (path != root) throw new DirectoryNotFoundException();
+            return Nodes.ToArray();
+        }
+        public void Dispose() { }
+    }
+
+    private sealed class Volumes : IVolumeMonitorSource
+    {
+        public readonly Dictionary<string, IndexNode[]> Listings = new(StringComparer.OrdinalIgnoreCase);
+        public VolumeEnumeration Enumerate(DateTimeOffset observedUtc) => new([new("fictional", [@"Q:\"])], []);
+        public IPathIndexSource VerifiedSource(VolumeEnumeration observation) => this;
+        public void Bind(PathIndexDocument header) { }
+        public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> notify) =>
+            roots.Select(r => new MonitorNotice(r, "Watching")).ToArray();
+        public IReadOnlyList<IndexNode> ReadDirectory(string path) => Listings.TryGetValue(path, out var nodes) ? nodes : [];
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public void VolumeStartupRefreshesOnlyEligibleEntries()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("volumes.sqlite");
+        var source = new Volumes();
+        source.Listings[@"Q:\"] = [new(@"Q:\app.exe", false, Time, SizeBytes: 4),
+            new(@"Q:\app.lnk", false, Time, SizeBytes: 4), new(@"Q:\notes.txt", false, Time, SizeBytes: 4)];
+        var index = PathIndex.BuildAllVolumes(source, source, now: Time);
+        PathIndex.WriteDatabase(db, index, null);
+        var reads = new List<string>();
+        using var monitor = new IndexMonitor(db, source, (_, entry) =>
+        {
+            reads.Add(entry.Path);
+            return entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                ? new(null, null, "PeEmpty") : new(null, @"Q:\app.exe", null);
+        });
+        monitor.Tick(Time.AddSeconds(1));
+        Assert.Equal(2, reads.Count);
+        Assert.Contains(@"Q:\app.exe", reads);
+        Assert.Contains(@"Q:\app.lnk", reads);
+        Assert.DoesNotContain(@"Q:\notes.txt", reads);
+    }
+
+    [Fact]
+    public void StartupHintsMoveAndOverflowRefreshEvidenceWithoutReadingOtherFiles()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("monitor.sqlite");
+        var root = fixture.PathFor("fictional");
+        var exe = Path.Combine(root, "app.exe");
+        var link = Path.Combine(root, "app.lnk");
+        var moved = Path.Combine(root, "moved.lnk");
+        var other = Path.Combine(root, "notes.txt");
+        var source = new Source(root);
+        source.Nodes.AddRange([new(exe, false, Time, SizeBytes: 4), new(link, false, Time, SizeBytes: 4),
+            new(other, false, Time, SizeBytes: 4)]);
+        var index = PathIndex.Build([root], source, now: Time);
+        index = index with { Entries = index.Entries.Select(e => e.Path == exe
+            ? e with { Metadata = new(null, null, "PeEmpty") } : e).ToArray() };
+        index = PathIndex.ConfigureJournal(index, [root], TimeSpan.FromDays(1), Time);
+        PathIndex.WriteDatabase(db, index, null);
+        var reads = new List<string>();
+        var generation = 0;
+        IndexMetadata Read(PathIndexDocument _, IndexEntry entry)
+        {
+            reads.Add(entry.Path);
+            return entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                ? new(null, null, generation == 0 ? "PeEmpty" : "PeUnavailable")
+                : new(null, generation == 0 ? @"Q:\Apps\first.exe" : @"Q:\Apps\second.exe", null);
+        }
+        using var monitor = new IndexMonitor(db, source, Read);
+        monitor.Tick(Time.AddSeconds(1));
+        Assert.Equal(2, reads.Count);
+        Assert.DoesNotContain(other, reads);
+        reads.Clear();
+        generation++;
+        source.Notify!(new(exe, IndexChangeKind.Modify));
+        source.Notify!(new(link, IndexChangeKind.Modify));
+        monitor.Tick(Time.AddSeconds(2));
+        Assert.Equal(2, reads.Count);
+        var saved = PathIndex.Load(db);
+        Assert.Equal("PeUnavailable", saved.Entries.Single(e => e.Path == exe).Metadata?.Issue);
+        Assert.Equal(@"Q:\Apps\second.exe", saved.Entries.Single(e => e.Path == link).Metadata?.ShortcutTarget);
+        Assert.Empty(PathIndex.ReadJournal(saved, Time.AddSeconds(2)));
+        source.Nodes[0] = new(exe, false, Time.AddSeconds(1), SizeBytes: 5);
+        source.Notify!(new(exe, IndexChangeKind.Modify));
+        monitor.Tick(Time.AddSeconds(3));
+        Assert.Single(PathIndex.ReadJournal(PathIndex.Load(db), Time.AddSeconds(3)));
+        reads.Clear();
+        source.Nodes[1] = new(moved, false, Time, SizeBytes: 4);
+        source.Notify!(new(link, IndexChangeKind.Move, moved));
+        monitor.Tick(Time.AddSeconds(4));
+        Assert.Contains(moved, reads);
+        Assert.NotNull(saved.Entries.Single(e => e.Path == link).Metadata);
+        Assert.NotNull(PathIndex.Load(db).Entries.Single(e => e.Path == moved).Metadata);
+        reads.Clear();
+        source.Notify!(new(null, IndexChangeKind.Offline));
+        monitor.Tick(Time.AddSeconds(5));
+        Assert.Equal(2, reads.Count);
+        Assert.DoesNotContain(other, reads);
+        reads.Clear();
+        source.Offline = true;
+        monitor.Tick(Time.AddSeconds(6));
+        Assert.Empty(reads);
+        Assert.True(PathIndex.Load(db).Entries.Single(e => e.Path == exe).Stale);
+        source.Offline = false;
+        monitor.Tick(Time.AddSeconds(7));
+        Assert.Equal(2, reads.Count);
+    }
+
+    [Fact]
+    public void PeriodicReconciliationRetriesTransientMetadataWithoutRereadingSuccess()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("retry.sqlite");
+        var root = fixture.PathFor("fictional");
+        var changed = Path.Combine(root, "changed.exe");
+        var unavailable = Path.Combine(root, "unavailable.exe");
+        var shortcut = Path.Combine(root, "unavailable.lnk");
+        var good = Path.Combine(root, "good.lnk");
+        var source = new Source(root);
+        source.Nodes.AddRange([new(changed, false, Time, SizeBytes: 4), new(unavailable, false, Time, SizeBytes: 4),
+            new(shortcut, false, Time, SizeBytes: 4), new(good, false, Time, SizeBytes: 4)]);
+        PathIndex.WriteDatabase(db, PathIndex.Build([root], source, now: Time), null);
+        var reads = new List<string>();
+        var recovered = false;
+        using var monitor = new IndexMonitor(db, source, (_, entry) =>
+        {
+            reads.Add(entry.Path);
+            if (entry.Path == good) return new(null, @"Q:\Apps\good.exe", null);
+            if (!recovered)
+                return new(null, null, entry.Path == changed ? "ChangedDuringRead" :
+                    entry.Path == unavailable ? "PeUnavailable" : "ShortcutUnavailable");
+            return entry.Path == shortcut ? new(null, @"Q:\Apps\recovered.exe", null) : new(null, null, "PeEmpty");
+        });
+        monitor.Tick(Time.AddSeconds(1));
+        Assert.Equal(4, reads.Count);
+        reads.Clear();
+        recovered = true;
+        monitor.Tick(Time.AddMinutes(6));
+        Assert.Equal(3, reads.Count);
+        Assert.Contains(changed, reads);
+        Assert.Contains(unavailable, reads);
+        Assert.Contains(shortcut, reads);
+        Assert.DoesNotContain(good, reads);
+        var saved = PathIndex.Load(db);
+        Assert.Equal("PeEmpty", saved.Entries.Single(e => e.Path == changed).Metadata?.Issue);
+        Assert.Equal("PeEmpty", saved.Entries.Single(e => e.Path == unavailable).Metadata?.Issue);
+        Assert.Equal(@"Q:\Apps\recovered.exe", saved.Entries.Single(e => e.Path == shortcut).Metadata?.ShortcutTarget);
+        Assert.Equal(@"Q:\Apps\good.exe", saved.Entries.Single(e => e.Path == good).Metadata?.ShortcutTarget);
+    }
+
+    [Fact]
+    public void CancelledIncrementalReadKeepsStatMetadataAndJournalAtomic()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("incremental-cancel.sqlite");
+        var root = fixture.PathFor("fictional");
+        var exe = Path.Combine(root, "app.exe");
+        var source = new Source(root);
+        source.Nodes.Add(new(exe, false, Time, SizeBytes: 4));
+        var index = PathIndex.ConfigureJournal(PathIndex.Build([root], source, now: Time), [root], TimeSpan.FromDays(1), Time);
+        PathIndex.WriteDatabase(db, index, null);
+        using var cancellation = new CancellationTokenSource();
+        var cancel = false;
+        var updated = false;
+        using var monitor = new IndexMonitor(db, source, (_, _) =>
+        {
+            if (cancel) cancellation.Cancel();
+            return new(null, null, updated ? "PeUnavailable" : "PeEmpty");
+        });
+        monitor.Tick(Time.AddSeconds(1));
+        updated = true;
+        source.Nodes[0] = new(exe, false, Time.AddSeconds(2), SizeBytes: 5);
+        source.Notify!(new(exe, IndexChangeKind.Modify));
+        cancel = true;
+        Assert.Throws<OperationCanceledException>(() => monitor.Tick(Time.AddSeconds(3), cancellation.Token));
+        var saved = PathIndex.Load(db);
+        var old = saved.Entries.Single(e => e.Path == exe);
+        Assert.Equal(Time, old.LastWriteUtc);
+        Assert.Equal(4L, old.SizeBytes);
+        Assert.Equal("PeEmpty", old.Metadata?.Issue);
+        Assert.Empty(PathIndex.ReadJournal(saved, Time.AddSeconds(3)));
+        cancel = false;
+        monitor.Tick(Time.AddSeconds(4));
+        var afterRetry = PathIndex.Load(db);
+        var retried = afterRetry.Entries.Single(e => e.Path == exe);
+        Assert.Equal(Time.AddSeconds(2), retried.LastWriteUtc);
+        Assert.Equal(5L, retried.SizeBytes);
+        Assert.Equal("PeUnavailable", retried.Metadata?.Issue);
+        // The lost hint is recovered by reconciliation, which does not invent journal events.
+        Assert.Empty(PathIndex.ReadJournal(afterRetry, Time.AddSeconds(4)));
+    }
+
+    [Fact]
+    public void CancellationDuringMetadataReadDoesNotCommitAndRetryRefreshes()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("cancel.sqlite");
+        var root = fixture.PathFor("fictional");
+        var exe = Path.Combine(root, "app.exe");
+        var source = new Source(root);
+        source.Nodes.Add(new(exe, false, Time, SizeBytes: 4));
+        PathIndex.WriteDatabase(db, PathIndex.Build([root], source, now: Time), null);
+        using var cancellation = new CancellationTokenSource();
+        var cancel = true;
+        using var monitor = new IndexMonitor(db, source, (_, _) =>
+        {
+            if (cancel) cancellation.Cancel();
+            return new(null, null, "PeEmpty");
+        });
+        Assert.Throws<OperationCanceledException>(() => monitor.Tick(Time.AddSeconds(1), cancellation.Token));
+        var saved = PathIndex.Load(db);
+        Assert.Null(saved.Entries.Single(e => e.Path == exe).Metadata);
+        Assert.Null(saved.MonitorCheckpointUtc);
+        cancel = false;
+        monitor.Tick(Time.AddSeconds(2));
+        Assert.Equal("PeEmpty", PathIndex.Load(db).Entries.Single(e => e.Path == exe).Metadata?.Issue);
+    }
+
+    [Fact]
+    public void DisabledMonitoringDoesNotAddMetadata()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("disabled.sqlite");
+        var root = fixture.PathFor("fictional");
+        var exe = Path.Combine(root, "app.exe");
+        var source = new Source(root);
+        source.Nodes.Add(new(exe, false, Time, SizeBytes: 4));
+        PathIndex.WriteDatabase(db, PathIndex.Build([root], source, now: Time), null);
+        using var monitor = new IndexMonitor(db, source);
+        monitor.Tick(Time.AddSeconds(1));
+        source.Notify!(new(exe, IndexChangeKind.Modify));
+        monitor.Tick(Time.AddSeconds(2));
+        Assert.Null(PathIndex.Load(db).Entries.Single(e => e.Path == exe).Metadata);
+    }
+}
