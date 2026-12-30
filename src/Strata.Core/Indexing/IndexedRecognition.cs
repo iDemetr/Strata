@@ -260,6 +260,38 @@ public static class IndexedRecognition
                     ? IndexedRecognitionKind.ProductCandidate :
                 possible ? IndexedRecognitionKind.PossibleProduct :
                 executables.Length > 0 ? IndexedRecognitionKind.Component : IndexedRecognitionKind.Unresolved;
+            // These independent observations explain a possible product only. They
+            // cannot establish installation identity or authorize a launch.
+            if (kind == IndexedRecognitionKind.PossibleProduct && !technical && !support &&
+                !DiscoverySignals.IsVersion(Path.GetFileName(path)))
+            {
+                var plausible = executables.Where(e => e.Role is ExecutableRole.MainCandidate or
+                    ExecutableRole.PossibleProduct or ExecutableRole.ReleaseCandidate).ToArray();
+                if (plausible.Length == 1)
+                {
+                    var exe = plausible[0].Path;
+                    var pe = metadata.CurrentPe(exe);
+                    var product = DiscoverySignals.Normalize(DiscoverySignals.ProductStem(Path.GetFileName(path)));
+                    if (Paths.Equals(Path.GetDirectoryName(exe), path) &&
+                        DiscoverySignals.IsApplicationExecutable(exe) && !DiscoverySignals.IsAuxiliary(exe) &&
+                        !DiscoverySignals.IsUpdater(exe) &&
+                        !DiscoverySignals.IsUnresolvedMaintenanceName(exe, Path.GetFileName(path)) &&
+                        product.Length > 0 && pe?.Product is { } name &&
+                        DiscoverySignals.Normalize(name) == product &&
+                        !string.IsNullOrWhiteSpace(pe.Company) &&
+                        (!string.IsNullOrWhiteSpace(pe.ProductVersion) || !string.IsNullOrWhiteSpace(pe.FileVersion)) &&
+                        (pe.OriginalFilename == null || Paths.Equals(pe.OriginalFilename, Path.GetFileName(exe))))
+                    {
+                        reasons.Add("PeProductMatchesFolder");
+                        reasons.Add("PeCompanyAndVersion");
+                        if (metadata.CurrentShortcuts(exe).Length > 0)
+                            reasons.Add("CurrentShortcutReferencesExecutable");
+                    }
+                }
+            }
+            if (executables.Any(e => metadata.CurrentPe(e.Path)?.OriginalFilename is { } original &&
+                !Paths.Equals(original, Path.GetFileName(e.Path))))
+                reasons.Add("PeOriginalFilenameConflict");
             if (marker) reasons.Add("IndependentProductMarker");
             if (direct.Any(f => !f.Stale && DiscoverySignals.IsPlatformApi(f.Path))) reasons.Add("PlatformApiOnlyHint");
             if (bundles.Length > 0) reasons.Add("ManagedEntryPointSidecars");

@@ -130,21 +130,29 @@ public static class IndexedCards
         var packageClaims = (packages ?? []).Where(p => p != null && !string.IsNullOrWhiteSpace(p.Identity)
             && !string.IsNullOrWhiteSpace(p.Name) && !string.IsNullOrWhiteSpace(p.Source)
             && !string.IsNullOrWhiteSpace(p.InstallDirectory)
-            && p.ObservedUtc == epoch && Current(p.InstallDirectory!))
+            && p.ObservedUtc == epoch && Current(p.InstallDirectory!) && entries[p.InstallDirectory!].IsDirectory)
             .ToLookup(p => p.InstallDirectory!, Paths);
+        IndexedCardInstance AttachPackages(IndexedCardInstance instance)
+        {
+            var matching = packageClaims[instance.Path].ToArray();
+            if (matching.Length == 0) return instance;
+            var evidence = matching.SelectMany(p => (p.Evidence ?? []).Select(e =>
+                new CardEvidence(p.Source, p.ObservedUtc, e)).Prepend(
+                    new(p.Source, p.ObservedUtc, $"Package identity claim: {p.Identity} / {p.Name} / version: {p.Version ?? "unknown"}"))).ToList();
+            var identities = matching.Select(p => p.Identity).Distinct(Paths).ToArray();
+            var names = matching.Select(p => p.Name).Distinct(Paths).ToArray();
+            var versions = matching.Select(p => p.Version ?? "").Distinct(Paths).ToArray();
+            bool conflict = identities.Length != 1 || names.Length != 1 || versions.Length != 1;
+            if (conflict) evidence.Add(new("Package", epoch, "Conflicting package identities, names or versions"));
+            foreach (var p in matching) attachedPackages.Add(p);
+            return instance with { Evidence = [.. instance.Evidence, .. evidence],
+                Version = !conflict && !string.IsNullOrWhiteSpace(versions[0]) ? versions[0] : null };
+        }
         for (int i = 0; i < cards.Count; i++)
         {
             var card = cards[i];
-            var instance = card.Instances[0];
-            var matching = packageClaims[instance.Path].ToArray();
-            if (matching.Length == 0) continue;
-            var evidence = matching.SelectMany(p => (p.Evidence ?? []).Select(e =>
-                new CardEvidence(p.Source, p.ObservedUtc, e)).Prepend(
-                    new(p.Source, p.ObservedUtc, "Package identity claim: " + p.Identity))).ToArray();
-            var versions = matching.Select(p => p.Version).Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(Paths).ToArray();
-            cards[i] = card with { Instances = [instance with
-                { Evidence = [.. instance.Evidence, .. evidence], Version = versions.Length == 1 ? versions[0] : null }] };
-            foreach (var p in matching) attachedPackages.Add(p);
+            if (!packageClaims.Contains(card.Instances[0].Path)) continue;
+            cards[i] = card with { Instances = [AttachPackages(card.Instances[0])] };
         }
 
         // Source claims can group presentation only when a current, nonconflicting source
@@ -181,7 +189,7 @@ public static class IndexedCards
                 "DirectoryClaim", null, [], evidence);
             var names = group.Select(c => c.Name).Distinct(Paths).ToArray();
             cards.Add(new(instance.Key, names.Length == 1 ? names[0] : Path.GetFileName(group.Key),
-                names.Length == 1 ? "ApplicationCandidate" : "Unresolved", [instance], []));
+                names.Length == 1 ? "ApplicationCandidate" : "Unresolved", [AttachPackages(instance)], []));
         }
 
         // Configured application rules are hints even when a folder has no executable.
@@ -290,16 +298,46 @@ public static class IndexedCards
             cards.Add(new(instance.Key, p.Name, "Passport", [instance], []));
         }
 
+        var standalone = new List<IndexedPackageRecord>();
         foreach (var package in (packages ?? []).Where(p => !attachedPackages.Contains(p)))
         {
             if (package == null || string.IsNullOrWhiteSpace(package.Identity) || string.IsNullOrWhiteSpace(package.Name) ||
                 string.IsNullOrWhiteSpace(package.Source) || package.ObservedUtc == default)
             { rejected.Add("InvalidPackage"); continue; }
-            var evidence = (package.Evidence ?? []).Select(e => new CardEvidence(package.Source, package.ObservedUtc, e))
-                .Prepend(new(package.Source, package.ObservedUtc, "Package identity claim: " + package.Identity)).ToArray();
-            var instance = new IndexedCardInstance("package:" + package.Source + ":" + package.Identity,
-                package.InstallDirectory ?? "", "SourceClaim", null, [], evidence) { Version = package.Version };
-            cards.Add(new(instance.Key, package.Name, "Package", [instance], evidence));
+            standalone.Add(package);
+        }
+        static string PackageKey(IndexedPackageRecord p) => "package:" + p.Source + ":" + p.Identity;
+        var packageGroups = standalone.GroupBy(PackageKey, Paths).ToArray();
+        var reservedKeys = packageGroups.Select(g => g.Key).ToHashSet(Paths);
+        foreach (var group in packageGroups.OrderBy(g => g.Key, Paths).ThenBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var groupCount = group.Count();
+            static string Digest<T>(T value) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value)));
+            var keyed = group.Select(p => (Package: p, Digest: groupCount == 1 ? "" :
+                Digest(new { p.Source, p.Identity, p.InstallDirectory, p.Name, p.Version })))
+                .OrderBy(x => x.Digest, StringComparer.Ordinal)
+                .ThenBy(x => x.Package.ObservedUtc)
+                .ThenBy(x => groupCount == 1 ? "" : Digest(x.Package.Evidence), StringComparer.Ordinal).ToArray();
+            var baseKey = group.Select(PackageKey).Order(StringComparer.Ordinal).First();
+            var suffixes = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var (package, digest) in keyed)
+            {
+                var key = baseKey;
+                if (keyed.Length > 1)
+                {
+                    var prefix = baseKey + ":" + digest;
+                    suffixes.TryGetValue(prefix, out var suffix);
+                    do { key = prefix + ":" + ++suffix; } while (!reservedKeys.Add(key));
+                    suffixes[prefix] = suffix;
+                }
+                var evidence = (package.Evidence ?? []).Select(e => new CardEvidence(package.Source, package.ObservedUtc, e))
+                    .Prepend(new(package.Source, package.ObservedUtc,
+                        $"Package identity claim: {package.Identity} / {package.Name} / version: {package.Version ?? "unknown"}")).ToArray();
+                var instance = new IndexedCardInstance(key,
+                    package.InstallDirectory ?? "", "SourceClaim", null, [], evidence) { Version = package.Version };
+                cards.Add(new(instance.Key, package.Name, "Package", [instance], evidence));
+            }
         }
 
         var artifactSettings = settings.Artifacts;
