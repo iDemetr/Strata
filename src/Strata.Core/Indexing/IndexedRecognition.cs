@@ -102,7 +102,7 @@ public static class IndexedRecognition
             {
                 required.Add(directory);
                 if (Paths.Equals(Path.GetDirectoryName(directory), bin)) required.Add(bin);
-                if (launch || entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                if (launch || DiscoverySignals.IsNonLaunchEvidence(entry.Path, settings))
                     candidates.Add(new(entry.Path, launch && !support));
             }
         }
@@ -202,9 +202,16 @@ public static class IndexedRecognition
             var support = segments.Any(supportDirectories.Contains);
             var depth = Math.Max(1, segments.Length);
             var parentLaunch = boundedAncestry.Skip(1).Any(launchFolders.Contains);
+            // Only architecture directories with an executable can corroborate a parent.
+            // Include their artifact names so recognition can distinguish nested components.
+            var architectureDirectories = architectureFiles[path]
+                .Where(f => Paths.Equals(Ancestors(f.Path).FirstOrDefault(roots.Contains), root))
+                .Select(f => Path.GetDirectoryName(f.Path)!).Distinct(Paths).ToArray();
+            var architectureEvidence = architectureDirectories.SelectMany(d => files[d])
+                .Where(f => DiscoverySignals.IsNonLaunchEvidence(f.Path, settings)).ToArray();
             var candidate = new CandidateFolder(path, direct.Select(f => new CandidateFile(f.Path, !support &&
                 !(architectureCopy && parentNames.Contains(Path.GetFileName(f.Path)))))
-                .Concat(architectureFiles[path].Where(f => Paths.Equals(Ancestors(f.Path).FirstOrDefault(roots.Contains), root))
+                .Concat(architectureEvidence
                     .Select(f => new CandidateFile(f.Path, false))).ToArray(),
                 depth, parentLaunch);
             var recognized = ApplicationDiscovery.Recognize(candidate, settings);
@@ -321,8 +328,12 @@ public static class IndexedRecognition
             var architecturePair = recognized.MainExecutable != null &&
                 (depth == 1 || Path.GetFileName(path).EndsWith("portable", StringComparison.OrdinalIgnoreCase)) &&
                 Paths.Equals(Path.GetFileNameWithoutExtension(recognized.MainExecutable), DiscoverySignals.ProductStem(Path.GetFileName(path))) &&
-                architectureFiles[path].Any(f => Paths.Equals(Path.GetFileName(f.Path), Path.GetFileName(recognized.MainExecutable)) &&
-                Paths.Equals(Ancestors(f.Path).FirstOrDefault(roots.Contains), root));
+                recognized.ExecutableHypotheses.Any(h => !h.NestedArtifact &&
+                    Paths.Equals(Path.GetFileName(h.Path), Path.GetFileName(recognized.MainExecutable)) &&
+                    architectureDirectories.Contains(Path.GetDirectoryName(h.Path)!, Paths) &&
+                    directories.TryGetValue(Path.GetDirectoryName(h.Path)!, out var architectureDirectory) &&
+                    !architectureDirectory.Stale && !issueAncestors.Contains(Path.GetDirectoryName(h.Path)!) &&
+                    !architectureEvidence.Any(f => f.Stale && Paths.Equals(Path.GetDirectoryName(f.Path), Path.GetDirectoryName(h.Path))));
             var main = !stale && !incomplete && !recognized.Ambiguous && !recognized.ExtensionLaunchConflict && (managed || marker || architecturePair) &&
                 recognized.MainExecutable != null && !DiscoverySignals.IsAuxiliary(recognized.MainExecutable, settings) &&
                 executables.Count(e => e.Role is ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct) == 1

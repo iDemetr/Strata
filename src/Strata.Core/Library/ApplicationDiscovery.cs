@@ -272,7 +272,7 @@ public static class ApplicationDiscovery
                 "Distinct executable stems may represent independent products or components. A single product identity is unconfirmed.", true);
         var portableRoot = name.EndsWith("portable", StringComparison.OrdinalIgnoreCase) && matching.Length == 1 &&
             StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(matching[0].Path), folder.Path) &&
-            executables.Any(f => !f.LaunchLocation &&
+            executables.Any(f => !f.LaunchLocation && !InNestedArtifact(f) &&
                 StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileName(f.Path), Path.GetFileName(matching[0].Path)) &&
                 DiscoverySignals.IsArchitecture(Path.GetFileName(Path.GetDirectoryName(f.Path)!), settings));
         var nestedNameOnly = folder.Depth > 1 && !independent && !coherentRelease && !portableRoot;

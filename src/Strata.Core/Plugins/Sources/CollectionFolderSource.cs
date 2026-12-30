@@ -92,7 +92,8 @@ internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.Can
             // Surface UI alternatives alongside bin without attributing child manifests to the parent.
             else if (sub.Name.Equals("ui", StringComparison.OrdinalIgnoreCase))
             {
-                var targets = Read(sub, () => sub.EnumerateFiles("*.exe", LocalOnly), issues);
+                var targets = Read(sub, () => sub.EnumerateFiles("*", LocalOnly)
+                    .Where(file => DiscoverySignals.IsNonLaunchEvidence(file.Name)), issues);
                 if (targets is null) return false;
                 foreach (var target in targets) files.Add(new(target.FullName, false, release));
             }

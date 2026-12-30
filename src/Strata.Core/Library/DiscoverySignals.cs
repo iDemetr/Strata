@@ -64,6 +64,23 @@ internal static class DiscoverySignals
     internal static bool IsPackageMarker(string path, PluginSettings? settings = null) =>
         Path.GetFileName(path.AsSpan()).Equals((settings ?? PluginSettings.Current).Artifacts.PackageFiles[0].AsSpan(),
             StringComparison.OrdinalIgnoreCase);
+    private static bool IsExtensionCompanion(ReadOnlySpan<char> name, PluginSettings settings) =>
+        !name.Equals(settings.Artifacts.ExtensionManifest.AsSpan(), StringComparison.OrdinalIgnoreCase) &&
+        (name.Equals(settings.Artifacts.ExtensionContentTypes.AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+         Path.GetExtension(name).Equals(settings.Artifacts.AssemblyExtension.AsSpan(), StringComparison.OrdinalIgnoreCase));
+
+    // Non-launch locations still contribute artifact names used to detect nested packages and extensions.
+    internal static bool IsNonLaunchEvidence(string path, PluginSettings? settings = null)
+    {
+        settings ??= PluginSettings.Current;
+        var name = Path.GetFileName(path.AsSpan());
+        if (Path.GetExtension(name).Equals(".exe".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+            name.Equals(settings.Artifacts.ExtensionManifest.AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+            IsExtensionCompanion(name, settings)) return true;
+        foreach (var file in settings.Artifacts.PackageFiles)
+            if (name.Equals(file.AsSpan(), StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
     internal static bool HasPackage(string directory, IEnumerable<CandidateFile> files, PluginSettings? settings = null)
     {
         directory = Path.TrimEndingDirectorySeparator(directory);
@@ -86,9 +103,7 @@ internal static class DiscoverySignals
             var path = file.Path.AsSpan();
             var name = Path.GetFileName(path);
             var isManifest = name.Equals(artifacts.ExtensionManifest.AsSpan(), StringComparison.OrdinalIgnoreCase);
-            var isCompanion = !isManifest &&
-                (name.Equals(artifacts.ExtensionContentTypes.AsSpan(), StringComparison.OrdinalIgnoreCase) ||
-                 Path.GetExtension(name).Equals(artifacts.AssemblyExtension.AsSpan(), StringComparison.OrdinalIgnoreCase));
+            var isCompanion = IsExtensionCompanion(name, settings);
             if ((!isManifest && !isCompanion) ||
                 !Path.GetDirectoryName(path).Equals(directoryPath, StringComparison.OrdinalIgnoreCase)) continue;
             manifest |= isManifest;
@@ -123,10 +138,7 @@ internal static class DiscoverySignals
             var path = file.Path.AsSpan();
             var name = Path.GetFileName(path);
             var package = packages != null && name.Equals(artifacts.PackageFiles[1].AsSpan(), StringComparison.OrdinalIgnoreCase);
-            var extension = extensions != null &&
-                !name.Equals(artifacts.ExtensionManifest.AsSpan(), StringComparison.OrdinalIgnoreCase) &&
-                (name.Equals(artifacts.ExtensionContentTypes.AsSpan(), StringComparison.OrdinalIgnoreCase) ||
-                 Path.GetExtension(name).Equals(artifacts.AssemblyExtension.AsSpan(), StringComparison.OrdinalIgnoreCase));
+            var extension = extensions != null && IsExtensionCompanion(name, settings);
             if (!package && !extension) continue;
             var directory = Path.GetDirectoryName(path).ToString();
             if (package && packages!.Contains(directory) || extension && extensions!.Contains(directory))
