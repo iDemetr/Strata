@@ -146,6 +146,7 @@ public static class InventorySources
                 var identity = XDocument.Load(reader).Root!.Elements().Single(e => e.Name.LocalName == "Identity");
                 content = new XElement("Package", new XElement("Identity",
                     new XAttribute("Name", (string)identity.Attribute("Name")!),
+                    candidate.Version is { } version ? new XAttribute("Version", version) : null,
                     identity.Attribute("Publisher") is { } publisher ? new XAttribute("Publisher", publisher.Value) : null)).ToString();
             }
             else
@@ -199,7 +200,7 @@ internal sealed class WindowsInventoryNativeSource : IInventoryNativeSource
                         const RegistryValueOptions noExpand = RegistryValueOptions.DoNotExpandEnvironmentNames;
                         var name = item.GetValue("DisplayName", null, noExpand) as string;
                         var location = item.GetValue("InstallLocation", null, noExpand) as string;
-                        var version = item.GetValue("DisplayVersion", null, noExpand) as string;
+                        var version = UnconventionalEvidence.VersionEvidence(item.GetValue("DisplayVersion", null, noExpand) as string);
                         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(location)) continue;
                         var prefix = hive == RegistryHive.LocalMachine ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER";
                         // Registry views may expose the same key. Keep distinct observations in memory

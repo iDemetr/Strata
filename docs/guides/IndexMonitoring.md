@@ -56,6 +56,11 @@ evidence. A source claim or shared name does not authorize actions or establish
 exclusive ownership. This offline view never verifies catalog executables,
 launches programs or opens indexed paths.
 
+AppX manifest and registry display versions are retained as source observations
+with their source and observation time. Cards keep these in `SourceVersions`
+separately from user-entered catalog versions. Conflicting source observations
+remain evidence for review and do not overwrite user choices.
+
 ## Monitoring
 
 ```powershell
@@ -78,5 +83,9 @@ demonstrably related processes. Extended trace reports are written to stdout.
 Diagnostics are written to stderr. `TraceStartedUtc` records when tracing
 started. Reports may contain sensitive paths. See
 [manual passport association](InstallationHistory.md#attach-an-installer-report).
+Stopping before tracked processes finish or canceling before completion can
+produce a partial report. Event loss may be reported late, so a trace with
+loss discards file attribution and records the coverage gap. No missing
+activity is reconstructed.
 Native watcher, registry, package and installer behavior requires isolated VM
 verification. Source-level tests alone do not verify those integrations.

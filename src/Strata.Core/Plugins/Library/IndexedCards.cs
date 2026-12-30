@@ -12,12 +12,15 @@ public sealed record IndexedPackageRecord(string Identity, string Name, string? 
 /// <summary>Caller-supplied hash observation for one indexed executable at the index epoch.</summary>
 public sealed record IndexedIdentityProof(string ExecutablePath, string Sha256, DateTimeOffset ObservedUtc);
 public sealed record CardEvidence(string Source, DateTimeOffset ObservedUtc, string Detail, bool Confirmed = false);
+/// <summary>Untrusted source version, independent of user version and catalog identity.</summary>
+public sealed record CardVersionEvidence(string Source, string ProductId, string Version, DateTimeOffset ObservedUtc);
 public sealed record IndexedCardInstance(string Key, string Path, string State, string? MainExecutable,
     IndexedExecutableEvidence[] Executables, CardEvidence[] Evidence)
 {
     public Guid? CatalogId { get; init; }
     public Guid? PassportId { get; init; }
     public string? Version { get; init; }
+    public CardVersionEvidence[] SourceVersions { get; init; } = [];
     public InstallationPassport? Passport { get; init; }
 }
 public sealed record IndexedLibraryCard(string Key, string Name, string Kind, IndexedCardInstance[] Instances,
@@ -59,22 +62,6 @@ public static class IndexedCards
             : new UnconventionalReport(index.Roots, index.Issues, [], [], []);
         // A current source can identify a directory even when no executable is indexed.
         // Keep that claim separate from launch evidence.
-        var sourceRecords = (sources ?? []).Where(s => s != null)
-            .ToLookup(s => s.SourcePath, Paths);
-        bool CurrentDirectoryClaim(UnconventionalCandidate c)
-        {
-            if (c.State == UnconventionalState.Observed) return true;
-            if (c.State != UnconventionalState.Incomplete || !Current(c.Directory) ||
-                !entries[c.Directory].IsDirectory || !index.Roots.Any(root => IsWithin(c.Directory, root)))
-                return false;
-            return sourceRecords[c.SourcePath].Any(s => s.Kind == c.Kind && s.ObservedUtc == epoch &&
-                s.ObservedUtc <= DateTimeOffset.UtcNow && (s.Kind == UnconventionalSourceKind.Registry ||
-                Current(s.SourcePath) && !entries[s.SourcePath].IsDirectory && s.SourceLastWriteUtc != null &&
-                entries[s.SourcePath].LastWriteUtc == s.SourceLastWriteUtc));
-        }
-        bool IsWithin(string path, string root) => Paths.Equals(path, root) ||
-            path.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
-                StringComparison.OrdinalIgnoreCase);
         var claims = external.Candidates.ToLookup(c => c.Directory, Paths);
         var cards = new List<IndexedLibraryCard>();
         var rejected = external.Rejected.ToList();
@@ -87,6 +74,10 @@ public static class IndexedCards
                 if (blocked.Contains(p)) return false;
             return true;
         }
+        CardVersionEvidence[] Versions(IEnumerable<UnconventionalCandidate> candidates) =>
+            candidates.Where(c => c.CurrentSourceAndDirectory && c.Version != null)
+                .Select(c => new CardVersionEvidence(c.SourcePath, c.ProductId, c.Version!, c.ObservedUtc))
+                .Distinct().ToArray();
 
         foreach (var r in recognition)
         {
@@ -94,7 +85,7 @@ public static class IndexedCards
             foreach (var c in claims[r.Path])
             {
                 evidence.Add(new(c.SourcePath, c.ObservedUtc,
-                    $"{c.Kind}: {c.ProductId} / {c.Name} ({c.State})"));
+                    $"{c.Kind}: {c.ProductId} / {c.Name} ({c.State}); version: {c.Version ?? "unknown"}"));
                 foreach (var conflict in c.Conflicts) evidence.Add(new(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict));
             }
             if (modules != null)
@@ -120,7 +111,7 @@ public static class IndexedCards
                     evidence.Add(new("Shortcut: " + shortcut, epoch, "References " + exe.Path));
             }
             var instance = new IndexedCardInstance("observation:" + r.Path, r.Path, r.Classification.ToString(),
-                r.MainExecutable, r.Executables, evidence.ToArray());
+                r.MainExecutable, r.Executables, evidence.ToArray()) { SourceVersions = Versions(claims[r.Path]) };
             var kind = r.Classification == IndexedRecognitionKind.Component ? "Component" :
                 r.Classification == IndexedRecognitionKind.Unresolved ? "Unresolved" : "ApplicationCandidate";
             cards.Add(new(instance.Key, Path.GetFileName(r.Path), kind, [instance], []));
@@ -161,9 +152,10 @@ public static class IndexedCards
         // identifies the observed directory. Copies retain their independent keys.
         var byPath = cards.ToDictionary(c => c.Instances[0].Path, Paths);
         var groups = new Dictionary<string, List<IndexedLibraryCard>>(Paths);
-        foreach (var group in external.Candidates.Where(c => c.State == UnconventionalState.Observed &&
-                     c.Conflicts.Length == 0).GroupBy(c => c.Directory, Paths))
+        foreach (var group in external.Candidates.Where(c => c.State == UnconventionalState.Observed)
+                     .GroupBy(c => c.Directory, Paths))
         {
+            if (group.Any(c => c.Conflicts.Length != 0)) continue;
             var distinct = group.Select(c => (c.Kind, c.ProductId, c.Name)).Distinct().ToArray();
             if (distinct.Length != 1 || !byPath.TryGetValue(group.Key, out var card)) continue;
             var claim = distinct[0];
@@ -180,15 +172,15 @@ public static class IndexedCards
                 group.Value.SelectMany(c => c.Instances).OrderBy(i => i.Path, Paths).ToArray(), []));
         }
 
-        foreach (var group in external.Candidates.Where(CurrentDirectoryClaim).GroupBy(c => c.Directory, Paths))
+        foreach (var group in external.Candidates.Where(c => c.CurrentSourceAndDirectory).GroupBy(c => c.Directory, Paths))
         {
             if (byPath.ContainsKey(group.Key)) continue;
             var evidence = group.SelectMany(c => new[] { new CardEvidence(c.SourcePath, c.ObservedUtc,
-                    $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim; no launch evidence)") }
+                    $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim; no launch evidence); version: {c.Version ?? "unknown"}") }
                 .Concat(c.Conflicts.Select(conflict => new CardEvidence(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict))))
                 .Distinct().ToArray();
             var instance = new IndexedCardInstance("observation:" + group.Key, group.Key,
-                "DirectoryClaim", null, [], evidence);
+                "DirectoryClaim", null, [], evidence) { SourceVersions = Versions(group) };
             var names = group.Select(c => c.Name).Distinct(Paths).ToArray();
             cards.Add(new(instance.Key, names.Length == 1 ? names[0] : Path.GetFileName(group.Key),
                 names.Length == 1 ? "ApplicationCandidate" : "Unresolved", [AttachPackages(instance)], []));
@@ -259,9 +251,10 @@ public static class IndexedCards
                 if (verified) verifiedExecutables[executable] = e.Id;
                 var observed = verified ? observations[executable].ToArray() : [];
                 var evidence = observed.SelectMany(x => x.Card.Evidence.Concat(x.Instance.Evidence))
-                    .Concat(verified ? external.Candidates.Where(c => CurrentDirectoryClaim(c) &&
-                        Paths.Equals(c.Directory, e.Path)).Select(c => new CardEvidence(c.SourcePath, c.ObservedUtc,
-                            $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim)")) : [])
+                    .Concat(verified ? external.Candidates.Where(c => c.CurrentSourceAndDirectory &&
+                        Paths.Equals(c.Directory, e.Path)).SelectMany(c => new[] { new CardEvidence(c.SourcePath, c.ObservedUtc,
+                            $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim); version: {c.Version ?? "unknown"}") }
+                        .Concat(c.Conflicts.Select(conflict => new CardEvidence(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict)))) : [])
                     .Prepend(new("UserCatalog", default, "User-confirmed catalog copy", true)).Distinct().ToArray();
                 if (matchingPassports.Length > 0 && ps == null)
                     evidence = [.. evidence, new("Passport", default, "Conflicting passport identity records")];
@@ -270,7 +263,8 @@ public static class IndexedCards
                         .DistinctBy(x => x.Path, Paths).ToArray(),
                     evidence)
                 {
-                    CatalogId = e.Id, PassportId = ps?.Id, Passport = ps, Version = e.UserVersion
+                    CatalogId = e.Id, PassportId = ps?.Id, Passport = ps, Version = e.UserVersion,
+                    SourceVersions = verified ? Versions(external.Candidates.Where(c => Paths.Equals(c.Directory, e.Path))) : []
                 };
             }
             var grouped = catalog.Entries.Where(e => e.ProductId.HasValue).ToLookup(e => e.ProductId!.Value);

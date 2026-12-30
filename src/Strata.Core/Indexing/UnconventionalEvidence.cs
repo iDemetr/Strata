@@ -18,7 +18,11 @@ public sealed record UnconventionalSource([property: JsonRequired] Unconventiona
 
 public sealed record UnconventionalCandidate(string ProductId, string Name, string Directory,
     UnconventionalSourceKind Kind, string SourcePath, DateTimeOffset ObservedUtc,
-    UnconventionalState State, string[] Conflicts, string[] Executables);
+    UnconventionalState State, string[] Conflicts, string[] Executables)
+{
+    public string? Version { get; init; }
+    public bool CurrentSourceAndDirectory { get; init; }
+}
 
 public sealed record IndexedExecutableObservation(string Path, UnconventionalState State);
 
@@ -32,7 +36,7 @@ public static class UnconventionalEvidence
     public const int MaxContentChars = 1_048_576;
     public const int MaxSources = 4096;
 
-    private sealed record Parsed(string Id, string Name, string Directory);
+    private sealed record Parsed(string Id, string Name, string Directory, string? Version = null);
     private sealed record RegistryRecord(string DisplayName, string InstallLocation, string? DisplayVersion);
 
     public static UnconventionalReport Evaluate(PathIndexDocument index,
@@ -106,25 +110,36 @@ public static class UnconventionalEvidence
                 }
                 var executables = currentExecutables[dir].Concat(currentExecutables[Path.Combine(dir, "bin")])
                     .Select(e => e.Path).Order(Paths).ToArray();
+                bool currentSourceAndDirectory = state == UnconventionalState.Observed;
                 if (state == UnconventionalState.Observed && executables.Length == 0)
                     state = UnconventionalState.Incomplete;
                 result.Add(new(parsed.Id, parsed.Name, dir, source.Kind, source.SourcePath,
-                    source.ObservedUtc, state, [], executables));
+                    source.ObservedUtc, state, [], executables)
+                    { Version = VersionEvidence(parsed.Version), CurrentSourceAndDirectory = currentSourceAndDirectory });
             }
             catch (Exception ex) when (ex is FormatException or JsonException or XmlException or ArgumentException or
                 NotSupportedException or IOException or InvalidOperationException)
             { rejected.Add("InvalidSource: " + source.SourcePath); }
         }
         // Keep each source and path independent. Different product claims on one directory conflict.
+        static bool IsConflict(UnconventionalCandidate a, UnconventionalCandidate b)
+        {
+            bool sameDirectory = Paths.Equals(a.Directory, b.Directory);
+            bool sameSource = a.Kind == b.Kind && Paths.Equals(a.SourcePath, b.SourcePath);
+            bool sameProduct = Paths.Equals(a.ProductId, b.ProductId);
+            if (a.State == UnconventionalState.Observed && b.State == UnconventionalState.Observed &&
+                (sameDirectory || sameSource) &&
+                (!sameDirectory || !sameProduct || !Paths.Equals(a.Name, b.Name)))
+                return true;
+            if (!a.CurrentSourceAndDirectory || !b.CurrentSourceAndDirectory ||
+                !sameDirectory || !sameSource || !sameProduct || a.ObservedUtc != b.ObservedUtc)
+                return false;
+            return a.Version != null && b.Version != null && !StringComparer.Ordinal.Equals(a.Version, b.Version);
+        }
         var candidates = result.Select(c => c with
         {
-            Conflicts = c.State != UnconventionalState.Observed ? [] : LimitConflicts(result.Where(other =>
-                    other.State == UnconventionalState.Observed &&
-                    ((Paths.Equals(other.Directory, c.Directory) ||
-                      other.Kind == c.Kind && Paths.Equals(other.SourcePath, c.SourcePath)) &&
-                     (!Paths.Equals(other.Directory, c.Directory) ||
-                      !Paths.Equals(other.ProductId, c.ProductId) || !Paths.Equals(other.Name, c.Name))))
-                .Select(other => other.ProductId + " @ " + other.Directory + " (" + other.Name + ")")
+            Conflicts = LimitConflicts(result.Where(other => IsConflict(c, other))
+                .Select(other => other.ProductId + " @ " + other.Directory + " (" + other.Name + "; version: " + (other.Version ?? "unknown") + ")")
                 .Distinct(Paths).Take(9).Order(Paths))
         }).OrderBy(c => c.Directory, Paths).ThenBy(c => c.SourcePath, Paths).ToArray();
         var executableObservations = !includeExecutableObservations ? [] : executableFiles.Where(e => index.Roots.Any(root => Within(e.Path, root)))
@@ -136,6 +151,10 @@ public static class UnconventionalEvidence
 
     private static bool Canonical(string? path) => !string.IsNullOrWhiteSpace(path) &&
         Path.IsPathFullyQualified(path) && Paths.Equals(path, Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+
+    // Untrusted display evidence only. Discard invalid values rather than truncating distinct versions.
+    internal static string? VersionEvidence(string? value) => value is { Length: > 0 and <= 128 } &&
+        !string.IsNullOrWhiteSpace(value) && !value.Any(char.IsControl) ? value : null;
 
     private static string[] LimitConflicts(IEnumerable<string> conflicts)
     {
@@ -167,7 +186,7 @@ public static class UnconventionalEvidence
         });
         if (record == null || string.IsNullOrWhiteSpace(record.DisplayName) ||
             string.IsNullOrWhiteSpace(record.InstallLocation)) throw new FormatException();
-        return new("registry:" + key, record.DisplayName, record.InstallLocation);
+        return new("registry:" + key, record.DisplayName, record.InstallLocation, record.DisplayVersion);
     }
 
     private static Parsed ParseAppx(UnconventionalSource source)
@@ -184,7 +203,8 @@ public static class UnconventionalEvidence
         var publisher = (string?)identities[0].Attribute("Publisher");
         var id = string.IsNullOrWhiteSpace(publisher) ? "appx:" + name :
             "appx-publisher:" + name.Length + ":" + name + ":" + publisher;
-        return new(id, name, Path.GetDirectoryName(source.SourcePath) ?? throw new FormatException());
+        return new(id, name, Path.GetDirectoryName(source.SourcePath) ?? throw new FormatException(),
+            (string?)identities[0].Attribute("Version"));
     }
 
     private static Parsed ParseSteam(UnconventionalSource source)
