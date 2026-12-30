@@ -10,9 +10,11 @@ public sealed record CatalogEntry(Guid Id, string Path, string Executable, strin
 {
     public CatalogFolder[] Folders { get; init; } = [];
     public string[] Exclusions { get; init; } = [];
+    public CatalogTarget[] Targets { get; init; } = [];
 }
 
 public sealed record CatalogFolder(string Path, string Role);
+public sealed record CatalogTarget(string Executable, string Sha256);
 
 public sealed record CatalogEdit(string? DisplayName = null, string? Category = null, string[]? Tags = null,
     bool? Favorite = null, bool ToggleFavorite = false, bool? Hidden = null, string? Executable = null);
@@ -51,8 +53,7 @@ public static partial class CatalogStore
         CatalogEntry? added = null;
         Change(path, entries =>
         {
-            if (entries.Any(e => Paths.Equals(e.Path, folder) && Check(e) == CatalogStatus.Available))
-                throw new InvalidOperationException("This copy is already in the catalog.");
+            EnsureTargetFree(entries, Guid.Empty, folder, relative, hash);
             added = new(Guid.NewGuid(), folder, relative, hash, name, null, null, [], false, false);
             return [.. entries, added];
         });
@@ -75,6 +76,13 @@ public static partial class CatalogStore
                 throw new ArgumentException("Choose a favorite value or toggle.");
             var exe = edit.Executable == null ? current.Executable : ValidateExecutable(current.Path, edit.Executable);
             var hash = edit.Executable == null ? current.Sha256 : Hash(Path.Combine(current.Path, exe));
+            if (edit.Executable != null)
+            {
+                EnsureTargetFree(entries, id, current.Path, exe, hash);
+                var existing = current.Targets.FirstOrDefault(t => Paths.Equals(t.Executable, exe));
+                if (existing != null && !Paths.Equals(existing.Sha256, hash))
+                    throw new InvalidOperationException("The registered target has changed.");
+            }
             updated = current with
             {
                 DisplayName = edit.DisplayName == null ? current.DisplayName : OptionalText(edit.DisplayName),
@@ -83,7 +91,9 @@ public static partial class CatalogStore
                 Favorite = edit.ToggleFavorite ? !current.Favorite : edit.Favorite ?? current.Favorite,
                 Hidden = edit.Hidden ?? current.Hidden,
                 Executable = exe,
-                Sha256 = hash
+                Sha256 = hash,
+                Targets = edit.Executable == null || Paths.Equals(exe, current.Executable) ? current.Targets :
+                    [.. current.Targets.Where(t => !Paths.Equals(t.Executable, exe)), new(current.Executable, current.Sha256)]
             };
             var result = entries.ToArray();
             result[index] = updated;
@@ -91,6 +101,56 @@ public static partial class CatalogStore
         });
         return updated!;
     }
+
+    public static CatalogEntry AddTarget(string path, Guid id, string executable) =>
+        ChangeTargets(path, id, (entry, entries) =>
+        {
+            var exe = ValidateExecutable(entry.Path, executable);
+            var hash = Hash(Path.Combine(entry.Path, exe));
+            EnsureTargetFree(entries, id, entry.Path, exe, hash);
+            if (Paths.Equals(entry.Executable, exe) || entry.Targets.Any(t => Paths.Equals(t.Executable, exe)))
+                throw new InvalidOperationException("Target is already registered.");
+            return entry with { Targets = [.. entry.Targets, new(exe, hash)] };
+        });
+
+    public static CatalogEntry RemoveTarget(string path, Guid id, string executable) =>
+        ChangeTargets(path, id, (entry, _) =>
+        {
+            var target = entry.Targets.SingleOrDefault(t => Paths.Equals(t.Executable, executable))
+                ?? throw new ArgumentException("Select a registered alternate target.");
+            return entry with { Targets = entry.Targets.Where(t => t != target).ToArray() };
+        });
+
+    private static CatalogEntry ChangeTargets(string path, Guid id,
+        Func<CatalogEntry, CatalogEntry[], CatalogEntry> edit)
+    {
+        CatalogEntry? updated = null;
+        Change(path, entries =>
+        {
+            var index = Array.FindIndex(entries, e => e.Id == id);
+            if (index < 0) throw new ArgumentException("Unknown catalog ID.");
+            if (Check(entries[index]) != CatalogStatus.Available)
+                throw new InvalidOperationException("Selected copy is not available.");
+            updated = edit(entries[index], entries);
+            var result = entries.ToArray();
+            result[index] = updated;
+            return result;
+        });
+        return updated!;
+    }
+
+    private static void EnsureTargetFree(CatalogEntry[] entries, Guid id, string folder, string exe, string hash)
+    {
+        if (entries.Where(e => e.Id != id).Any(e => AllTargets(e).Any(t =>
+                Paths.Equals(TargetPath(e.Path, t.Executable), TargetPath(folder, exe)) && Paths.Equals(t.Sha256, hash))))
+            throw new InvalidOperationException("This executable is already bound to another catalog entry.");
+    }
+
+    private static string TargetPath(string folder, string executable) =>
+        Path.GetFullPath(Path.Combine(folder, executable));
+
+    public static IEnumerable<CatalogTarget> AllTargets(CatalogEntry entry) =>
+        new[] { new CatalogTarget(entry.Executable, entry.Sha256) }.Concat(entry.Targets);
 
     public static CatalogStatus Check(CatalogEntry entry)
     {
@@ -160,6 +220,8 @@ public static partial class CatalogStore
                     .Any(p => p is "." or ".." or "") ||
                 string.IsNullOrWhiteSpace(e.DetectedName) || e.Tags is null ||
                 e.Tags.Any(string.IsNullOrWhiteSpace) || e.Folders is null || e.Exclusions is null ||
+                e.Targets is null || e.Targets.Any(t => t is null || !ValidTarget(t)) ||
+                AllTargets(e).Select(t => t.Executable).Distinct(Paths).Count() != e.Targets.Length + 1 ||
                 e.Folders.Any(f => f is null || !ValidFolder(f.Path) || string.IsNullOrWhiteSpace(f.Role)) ||
                 e.Folders.Select(f => f.Path).Distinct(Paths).Count() != e.Folders.Length ||
                 e.Exclusions.Any(p => !ValidFolder(p)) || e.Exclusions.Distinct(Paths).Count() != e.Exclusions.Length ||
@@ -167,8 +229,18 @@ public static partial class CatalogStore
                 e.Sha256.Length != 64 || !e.Sha256.All(Uri.IsHexDigit))
                 throw new InvalidDataException("Invalid catalog entry.");
         }
+        if (doc.Entries.SelectMany(e => AllTargets(e).Select(t => (Path: TargetPath(e.Path, t.Executable), t.Sha256)))
+            .GroupBy(t => (t.Path.ToUpperInvariant(), t.Sha256.ToUpperInvariant()))
+            .Any(g => g.Count() > 1))
+            throw new InvalidDataException("A target is bound to multiple catalog entries.");
         return doc;
     }
+
+    private static bool ValidTarget(CatalogTarget t) =>
+        !string.IsNullOrWhiteSpace(t.Executable) && !Path.IsPathRooted(t.Executable) && !t.Executable.Contains(':') &&
+        !t.Executable.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(p => p is "." or ".." or "") &&
+        Path.GetExtension(t.Executable).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
+        t.Sha256 is { Length: 64 } && t.Sha256.All(Uri.IsHexDigit);
 
     private static bool ValidFolder(string? path) => !string.IsNullOrWhiteSpace(path) &&
         Path.IsPathFullyQualified(path) && Paths.Equals(FullFolder(path), path);

@@ -10,6 +10,7 @@ internal static class CatalogCommands
       catalog relink <json> <id> <new-folder> --confirm
       catalog link <json> <id> <folder> <role>
       catalog unlink <json> <id> <folder>
+      catalog target-add|target-remove <json> <id> <relative-exe>
       catalog exclude|include <json> <id> <folder>
       catalog edit <json> <id> [--name <text>] [--category <text>] [--tag <text> ...]
           [--clear-tags] [--favorite on|off|toggle] [--hidden on|off] [--exe <relative-exe>]
@@ -43,6 +44,12 @@ internal static class CatalogCommands
                 break;
             case ["catalog", "unlink", var path, var id, var folder]:
                 Print(CatalogStore.UnlinkFolder(path, ParseId(id), folder));
+                break;
+            case ["catalog", "target-add", var path, var id, var exe]:
+                Print(CatalogStore.AddTarget(path, ParseId(id), exe));
+                break;
+            case ["catalog", "target-remove", var path, var id, var exe]:
+                Print(CatalogStore.RemoveTarget(path, ParseId(id), exe));
                 break;
             case ["catalog", "exclude" or "include", var path, var id, var folder]:
                 Print(CatalogStore.SetExclusion(path, ParseId(id), folder, args[1] == "exclude"));
@@ -114,6 +121,7 @@ internal static class CatalogCommands
         Console.WriteLine($"{entry.Id} | {entry.DisplayName ?? entry.DetectedName} | {CatalogStore.Check(entry)}");
         Console.WriteLine($"  Path: {entry.Path}");
         Console.WriteLine($"  Detected name: {entry.DetectedName} | Exe: {entry.Executable}");
+        foreach (var target in entry.Targets) Console.WriteLine($"  Alternate executable: {target.Executable}");
         Console.WriteLine($"  Category: {entry.Category ?? "-"} | Tags: {string.Join(", ", entry.Tags)} | Favorite: {entry.Favorite} | Hidden: {entry.Hidden}");
         foreach (var folder in entry.Folders) Console.WriteLine($"  Linked folder: {folder.Path} | {folder.Role}");
         foreach (var folder in entry.Exclusions) Console.WriteLine($"  Excluded folder: {folder}");

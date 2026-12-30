@@ -22,9 +22,13 @@ public static partial class CatalogStore
             var relative = ValidateExecutable(newFolder, current.Executable);
             if (!Paths.Equals(Hash(Path.Combine(newFolder, relative)), current.Sha256))
                 throw new InvalidOperationException("The selected executable does not match the recorded copy.");
-            if (entries.Where(e => e.Id != id && Paths.Equals(e.Path, newFolder))
-                .Any(e => Check(e) is not (CatalogStatus.Changed or CatalogStatus.Missing)))
-                throw new InvalidOperationException("The destination has another live or unresolved catalog binding.");
+            foreach (var target in AllTargets(current))
+            {
+                var targetPath = ValidateExecutable(newFolder, target.Executable);
+                if (!Paths.Equals(Hash(Path.Combine(newFolder, targetPath)), target.Sha256))
+                    throw new InvalidOperationException("A registered target does not match the recorded copy.");
+                EnsureTargetFree(entries, id, newFolder, targetPath, target.Sha256);
+            }
             updated = current with
             {
                 Path = newFolder,
