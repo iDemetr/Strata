@@ -28,34 +28,6 @@ internal interface IIndexedCardsModule : IStrataModule
         IReadOnlyList<IndexedIdentityProof>? identityProofs);
 }
 
-internal sealed class IndexMonitorModule() : StrataModule(ModuleRegistry.IndexMonitorModuleId,
-    "Index monitor", ModuleKind.Monitoring, "Monitors explicitly selected index roots on request."), IIndexMonitorModule, IMonitoringModule
-{
-    public IndexMonitor Open(string path, bool metadata) => new(path, metadata);
-    public ModuleSource[] Sources() => [new(Id, "index-events", "Selected index roots")];
-}
-
-internal sealed class InventoryModule(Func<IVolumeTopologySource>? topology = null, Func<string, string, bool>? matches = null) : StrataModule(ModuleRegistry.InventoryModuleId,
-    "Indexed inventory", ModuleKind.Source, "Collects selected index and opt-in native inventory observations."), IInventoryModule
-{
-    public (PathIndexDocument Index, InventoryObservation Observation) Refresh(string database,
-        IEnumerable<string>? roots, bool registry, bool packages, Action<PathIndexProgress>? report, CancellationToken cancellationToken, bool saveObservations) =>
-        InventorySources.Refresh(database, roots, registry, packages, report, cancellationToken, saveObservations);
-    public (PathIndexDocument Index, InventoryObservation Observation, IndexedIdentityProof[] Proofs) RefreshVerified(
-        string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog catalog, Action<PathIndexProgress>? report, CancellationToken cancellationToken, bool saveObservations) =>
-        InventorySources.RefreshVerified(database, roots, registry, packages, catalog, topology, matches, report, cancellationToken, saveObservations);
-}
-
-internal sealed class IndexedCardsModule() : StrataModule(ModuleRegistry.IndexedCardsModuleId,
-    "Indexed library cards", ModuleKind.Library, "Projects saved index observations into library cards."), IIndexedCardsModule
-{
-    public IndexedCardReport Build(PathIndexDocument index, IReadOnlyList<UnconventionalSource>? sources,
-        ProductCatalog? catalog, IReadOnlyList<InstallationPassport>? passports,
-        IReadOnlyList<IndexedPackageRecord>? packages, ModuleRegistry modules, bool includeRegistry,
-        IReadOnlyList<IndexedIdentityProof>? identityProofs) =>
-        IndexedCards.Build(index, sources, catalog, passports, packages, modules, includeRegistry, identityProofs);
-}
-
 public sealed partial class ModuleRegistry
 {
     public const string IndexMonitorModuleId = "index-monitor";
