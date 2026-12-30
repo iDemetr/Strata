@@ -1,5 +1,9 @@
 {
   "version": 1,
+  "installerCandidates": {
+    "nameSubstrings": ["setup", "install"],
+    "exactNames": ["msiexec"]
+  },
   "recognition": {
     "gameMarkers": ["UnityPlayer.dll", "GameAssembly.dll"],
     "platformApis": ["steam_api.dll", "steam_api64.dll", "EOSSDK-Win32-Shipping.dll", "EOSSDK-Win64-Shipping.dll"],

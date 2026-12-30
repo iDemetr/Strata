@@ -111,6 +111,13 @@ for the capability hierarchy.
 
 ## Recognition settings
 
+The optional `installerCandidates` section controls suggestions for installer
+tracking. `nameSubstrings` matches process names by substring and `exactNames`
+matches the entire process name, without case sensitivity. If the section is
+missing or both lists are empty, candidate enumeration is disabled. A match
+never grants consent. Each launch requires separate operator confirmation
+before tracking can start. See [monitoring](IndexMonitoring.md#monitoring).
+
 The required `recognition` section in `defaults.json` contains `gameMarkers`,
 `platformApis`, `technicalDirectories`, `architectures` and `supportDirectories`.
 Each is a nonempty list of unique names, compared without case sensitivity.

@@ -12,8 +12,8 @@ internal static class MonitorCommands
         Console.CancelKeyPress += cancel;
         try
         {
-            using var installers = InstallerCommands.RunWatch(args.Length == 4);
             using var monitor = modules.OpenIndexMonitor(args[2]);
+            using var installers = InstallerCommands.RunWatch(args.Length == 4);
             Console.Error.WriteLine("Monitoring saved index roots. Press Ctrl+C to stop.");
             monitor.Run(cancellation.Token, n => Console.Error.WriteLine($"{n.Status}: {n.Root}"));
         }

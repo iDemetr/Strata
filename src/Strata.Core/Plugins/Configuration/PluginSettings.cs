@@ -15,6 +15,11 @@ public sealed record FolderSettings(FrozenSet<string> Containers, FrozenSet<stri
     FrozenSet<string> Support, FrozenSet<string> Cache, FrozenSet<string> Plugin, FrozenSet<string> Artifact);
 public sealed record RecognitionSettings(FrozenSet<string> GameMarkers, FrozenSet<string> PlatformApis,
     FrozenSet<string> TechnicalDirectories, FrozenSet<string> Architectures, FrozenSet<string> SupportDirectories);
+public sealed record InstallerCandidateSettings(ImmutableArray<string> NameSubstrings, FrozenSet<string> ExactNames)
+{
+    public bool Matches(string name) => ExactNames.Contains(name) ||
+        NameSubstrings.Any(part => name.Contains(part, StringComparison.OrdinalIgnoreCase));
+}
 public sealed record ArtifactSettings(FrozenSet<string> PackageExtensions, FrozenSet<string> NugetExtensions,
     FrozenSet<string> PluginExtensions, ImmutableArray<string> PackageFiles, string ExtensionManifest,
     string ExtensionContentTypes, string AssemblyExtension);
@@ -33,6 +38,7 @@ public sealed class PluginSettings
     public FrozenDictionary<string, ImmutableArray<string>> Environment { get; }
     public FolderSettings Folders { get; }
     public RecognitionSettings Recognition { get; }
+    public InstallerCandidateSettings InstallerCandidates { get; }
     public ArtifactSettings Artifacts { get; }
     public ImmutableArray<FolderProfileSettings> Profiles { get; }
     public ImmutableArray<ApplicationRuleSettings> ApplicationRules { get; }
@@ -52,6 +58,8 @@ public sealed class PluginSettings
         var r = doc.Recognition!;
         Recognition = new(Set(r.GameMarkers), Set(r.PlatformApis), Set(r.TechnicalDirectories!.Select(DiscoverySignals.Normalize).ToArray()),
             Set(r.Architectures), Set(r.SupportDirectories));
+        InstallerCandidates = new([.. (doc.InstallerCandidates?.NameSubstrings ?? [])],
+            Set(doc.InstallerCandidates?.ExactNames));
         var a = doc.Artifacts!;
         Artifacts = new(Set(a.PackageExtensions), Set(a.NugetExtensions), Set(a.PluginExtensions),
             [.. a.PackageFiles!], a.ExtensionManifest!, a.ExtensionContentTypes!, a.AssemblyExtension!);
@@ -135,6 +143,11 @@ public sealed class PluginSettings
         if (technicalNames.Any(n => n.Length == 0) ||
             technicalNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != technicalNames.Length)
             throw new InvalidDataException("Invalid normalized technical directories.");
+        if (doc.InstallerCandidates is { } candidates)
+        {
+            ValidateCandidateNames(candidates.NameSubstrings);
+            ValidateCandidateNames(candidates.ExactNames);
+        }
         var a = doc.Artifacts;
         foreach (var list in new[] { a.PackageExtensions, a.NugetExtensions, a.PluginExtensions, a.PackageFiles })
             ValidateStrings(list);
@@ -183,10 +196,20 @@ public sealed class PluginSettings
             throw new InvalidDataException("Invalid settings list.");
     }
 
+    private static void ValidateCandidateNames(string[]? values)
+    {
+        if (values is null || values.Length > 256 ||
+            values.Any(v => !Name(v) || v != v.Trim() || v.EndsWith('.')) ||
+            values.Distinct(StringComparer.OrdinalIgnoreCase).Count() != values.Length)
+            throw new InvalidDataException("Invalid installer candidate names.");
+    }
+
     private sealed record Document(int Version, ScanDocument? Scan, Dictionary<string, string[]>? Environment,
         FolderDocument? Folders, ArtifactDocument? Artifacts, ProfileDocument[]? Profiles,
         Dictionary<string, JsonElement>? LegacyDetectors, ApplicationDocument[]? ApplicationRules,
-        ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots, RecognitionDocument? Recognition);
+        ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots, RecognitionDocument? Recognition,
+        InstallerCandidateDocument? InstallerCandidates);
+    private sealed record InstallerCandidateDocument(string[]? NameSubstrings, string[]? ExactNames);
     private sealed record RecognitionDocument(string[]? GameMarkers, string[]? PlatformApis,
         string[]? TechnicalDirectories, string[]? Architectures, string[]? SupportDirectories);
     private sealed record LegacyRootDocument(string? Type, string? Path);

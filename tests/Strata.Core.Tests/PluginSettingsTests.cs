@@ -102,6 +102,57 @@ public sealed class PluginSettingsTests
     }
 
     [Fact]
+    public void InstallerCandidatesAreOptionalAndCanBeDisabled()
+    {
+        var doc = Document();
+        Assert.False(Parse(doc).InstallerCandidates.Matches("setup"));
+        doc["installerCandidates"] = JsonNode.Parse("""{"nameSubstrings":[],"exactNames":[]}""");
+        var settings = Parse(doc).InstallerCandidates;
+        Assert.False(settings.Matches("setup"));
+        Assert.False(settings.Matches("msiexec"));
+    }
+
+    [Fact]
+    public void InstallerCandidatesMatchConfiguredNamesWithoutAuthorizingLaunches()
+    {
+        var doc = Document();
+        doc["installerCandidates"] = JsonNode.Parse("""
+            {"nameSubstrings":["setup","install"],"exactNames":["msiexec"]}
+            """);
+        var settings = Parse(doc).InstallerCandidates;
+        Assert.True(settings.Matches("FictionSetup"));
+        Assert.True(settings.Matches("FictionINSTALL"));
+        Assert.True(settings.Matches("MSIEXEC"));
+        Assert.False(settings.Matches("msiexecHelper"));
+        Assert.False(settings.Matches("FictionPlayer"));
+    }
+
+    [Fact]
+    public void ShippedInstallerCandidateNamesPreserveDefaults()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Plugins", "Configuration", "defaults.json");
+        var settings = PluginSettings.Parse(File.ReadAllBytes(path)).InstallerCandidates;
+        Assert.True(settings.Matches("FictionSetup"));
+        Assert.True(settings.Matches("FictionInstall"));
+        Assert.True(settings.Matches("MSIEXEC"));
+        Assert.False(settings.Matches("msiexecHelper"));
+    }
+
+    [Theory]
+    [InlineData("""{"nameSubstrings":[""],"exactNames":[]}""")]
+    [InlineData("""{"nameSubstrings":["setup","SETUP"],"exactNames":[]}""")]
+    [InlineData("""{"nameSubstrings":[],"exactNames":["../setup"]}""")]
+    [InlineData("""{"nameSubstrings":[],"exactNames":[" msiexec"]}""")]
+    [InlineData("""{"nameSubstrings":[]}""")]
+    [InlineData("""{"nameSubstrings":[],"exactNames":[],"launch":true}""")]
+    public void RejectsInvalidInstallerCandidateNames(string json)
+    {
+        var doc = Document();
+        doc["installerCandidates"] = JsonNode.Parse(json);
+        Assert.Throws<InvalidDataException>(() => Parse(doc));
+    }
+
+    [Fact]
     public void NormalizesTechnicalDirectoriesBeforeStoring()
     {
         var doc = Document();

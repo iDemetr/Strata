@@ -1,11 +1,40 @@
 using CORE.Plugins.Installations;
+using CORE.Plugins.Configuration;
 
 internal static class InstallerCommands
 {
+    internal static string? WatchUnavailableReason(bool inputRedirected, InstallerCandidateSettings? settings)
+    {
+        if (inputRedirected) return "Extended installer tracking requires interactive input.";
+        if (settings is null || (settings.NameSubstrings.IsDefaultOrEmpty && settings.ExactNames.Count == 0))
+            return "Extended installer tracking has no configured candidate names.";
+        return null;
+    }
+
+    internal static bool TryParseResponse(string? line, out Guid id, out bool accepted)
+    {
+        id = default;
+        accepted = false;
+        var parts = line?.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts is not { Length: 2 }) return false;
+        bool yes = parts[0].Equals("yes", StringComparison.OrdinalIgnoreCase);
+        if ((!yes && !parts[0].Equals("no", StringComparison.OrdinalIgnoreCase)) ||
+            !Guid.TryParse(parts[1], out id) || id == Guid.Empty) return false;
+        accepted = yes;
+        return true;
+    }
+
     // The ordinary index watch owns this scope. No backend means no extended observation.
     internal static IDisposable RunWatch(bool enabled, IInstallerTrackingBackend? backend = null)
     {
         if (!enabled) return new WatchScope();
+        bool redirected = Console.IsInputRedirected;
+        var unavailable = WatchUnavailableReason(redirected, redirected ? null : PluginSettings.Current.InstallerCandidates);
+        if (unavailable is not null)
+        {
+            Console.Error.WriteLine($"{unavailable} Ordinary monitoring continues.");
+            return new WatchScope();
+        }
         backend ??= new WindowsInstallerTrackingBackend(report =>
             Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(report)));
         return new WatchScope(backend);
@@ -29,7 +58,6 @@ internal static class InstallerCommands
             var source = new WindowsInstallerLaunchSource();
             using var consent = new InstallerConsent(source, backend, start);
             var line = new System.Text.StringBuilder();
-            var interactive = !Console.IsInputRedirected;
             try
             {
                 while (!token.IsCancellationRequested)
@@ -39,20 +67,16 @@ internal static class InstallerCommands
                         Console.Error.WriteLine($"Installer candidate {prompt.Launch.Name}, PID {prompt.Launch.ProcessId}, started {prompt.Launch.StartedUtc:O}. " +
                             $"Type yes {prompt.Id} to enable extended tracking for this launch only, or no {prompt.Id} to decline.");
                     }
-                    while (interactive && Console.KeyAvailable)
+                    while (Console.KeyAvailable)
                     {
                         var key = Console.ReadKey(intercept: true);
                         if (key.Key == ConsoleKey.Enter)
                         {
                             Console.Error.WriteLine();
-                            var parts = line.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                            var response = line.ToString();
                             line.Clear();
-                            if (parts.Length == 2 &&
-                                (parts[0].Equals("yes", StringComparison.OrdinalIgnoreCase) ||
-                                 parts[0].Equals("no", StringComparison.OrdinalIgnoreCase)) &&
-                                Guid.TryParse(parts[1], out var id))
+                            if (TryParseResponse(response, out var id, out var accepted))
                             {
-                                var accepted = parts[0].Equals("yes", StringComparison.OrdinalIgnoreCase);
                                 if (consent.Respond(id, accepted, DateTimeOffset.UtcNow))
                                     Console.Error.WriteLine("Consent recorded for this launch.");
                             }
