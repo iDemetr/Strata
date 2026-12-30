@@ -1,0 +1,155 @@
+namespace CORE.Plugins.Installations;
+
+public sealed record InstallerTraceFile(string Path, int ProcessId, DateTimeOffset Time, string Operation);
+public sealed record InstallerTraceReport(string Status, IReadOnlyList<InstallerTraceFile> Files,
+    IReadOnlyList<string> Gaps, InstallerLaunch Launch, DateTimeOffset ConsentUtc,
+    DateTimeOffset? TraceStartedUtc = null);
+
+// Serialized event consumer. Only process-start evidence can extend the consented tree.
+public sealed class InstallerTraceEvidence
+{
+    private const int MaxProcesses = 4096;
+    private const int MaxPending = 16384;
+    private const int MaxFiles = 100000;
+    private readonly DateTimeOffset consent;
+    private readonly InstallerLaunch launch;
+    private readonly Dictionary<int, DateTimeOffset> tracked = new();
+    private readonly HashSet<int> seen = new();
+    private readonly Dictionary<ulong, Pending> pending = new();
+    private readonly List<InstallerTraceFile> files = new();
+    private readonly HashSet<string> gaps = new(StringComparer.Ordinal);
+    private DateTimeOffset latest;
+    private bool closed;
+    private sealed record Pending(int Pid, DateTimeOffset Time, string Path, bool Create, bool Directory);
+
+    public InstallerTraceEvidence(InstallerLaunch launch, DateTimeOffset consentUtc)
+    {
+        this.launch = launch;
+        consent = latest = consentUtc;
+        if (launch.ProcessId <= 0 || launch.StartedUtc > consentUtc)
+        {
+            Gap("Invalid launch identity", consentUtc);
+            return;
+        }
+        tracked.Add(launch.ProcessId, launch.StartedUtc);
+        seen.Add(launch.ProcessId);
+    }
+
+    // Events must be delivered in timestamp order. A gap permanently ends attribution.
+    private bool Accept(DateTimeOffset time)
+    {
+        if (closed || time < consent) return false;
+        if (time < latest)
+        {
+            Gap("Events out of order", time);
+            return false;
+        }
+        latest = time;
+        return true;
+    }
+
+    public bool IsTracked(int pid, DateTimeOffset time) =>
+        !closed && time >= consent && time >= latest &&
+        tracked.TryGetValue(pid, out var start) && time >= start;
+
+    public bool HasTrackedProcesses => tracked.Count != 0;
+
+    public void ProcessStart(int pid, int parentPid, DateTimeOffset time)
+    {
+        if (!Accept(time)) return;
+        if (pid <= 0 || parentPid <= 0 || pid == parentPid)
+        {
+            Gap("Malformed process start", time);
+            return;
+        }
+        // Never accept a reused PID, even if its new parent is tracked.
+        if (seen.Contains(pid))
+        {
+            tracked.Remove(pid);
+            RemovePending(pid);
+            gaps.Add("Process ID reused");
+            return;
+        }
+        // Unrelated processes never enter the retained identity set.
+        if (!IsTracked(parentPid, time)) return;
+        if (seen.Count >= MaxProcesses)
+        {
+            Gap("Process evidence limit reached", time);
+            return;
+        }
+        seen.Add(pid);
+        tracked.Add(pid, time);
+    }
+
+    public void ProcessStop(int pid, DateTimeOffset time)
+    {
+        if (!Accept(time)) return;
+        tracked.Remove(pid);
+        RemovePending(pid);
+    }
+
+    private void RemovePending(int pid)
+    {
+        foreach (var key in pending.Where(p => p.Value.Pid == pid).Select(p => p.Key).ToArray())
+            pending.Remove(key);
+    }
+
+    // create=false denotes an actual write request. Opens and reads are not writes.
+    public void FileBegin(ulong irp, int pid, DateTimeOffset time, string path, bool create,
+        bool directory = false)
+    {
+        if (!Accept(time)) return;
+        if (pending.ContainsKey(irp))
+        {
+            Gap("Duplicate file request", time);
+            return;
+        }
+        if (!IsTracked(pid, time) || (directory && !create)) return;
+        if (irp == 0 || string.IsNullOrWhiteSpace(path) || path.Length > 32767)
+        {
+            gaps.Add("Malformed file request");
+            return;
+        }
+        if (pending.Count >= MaxPending)
+        {
+            Gap("Pending file evidence limit reached", time);
+            return;
+        }
+        pending.Add(irp, new(pid, time, path, create, directory));
+    }
+
+    public void FileEnd(ulong irp, DateTimeOffset time, int status, ulong information)
+    {
+        if (!Accept(time) || !pending.Remove(irp, out var request)) return;
+        // NTSTATUS success and FILE_CREATED are both required for a new file.
+        // FILE_OPENED and overwrite results do not prove creation.
+        if (status != 0)
+        {
+            gaps.Add("File request failed");
+            return;
+        }
+        if (request.Create ? information != 2 : information == 0) return;
+        if (files.Count >= MaxFiles)
+        {
+            Gap("File evidence limit reached", time);
+            return;
+        }
+        files.Add(new(request.Path, request.Pid, time,
+            request.Directory ? "DirectoryCreated" : request.Create ? "Create" : "Write"));
+    }
+
+    public void Gap(string reason, DateTimeOffset time)
+    {
+        gaps.Add(string.IsNullOrWhiteSpace(reason) ? "Unknown evidence gap" : reason);
+        closed = true;
+        tracked.Clear();
+        pending.Clear();
+    }
+
+    public InstallerTraceReport Snapshot(string status)
+    {
+        var missing = gaps.ToList();
+        if (pending.Count > 0) missing.Add("Incomplete file requests");
+        return new(status, files.ToArray(), missing.OrderBy(x => x, StringComparer.Ordinal).ToArray(), launch, consent, consent);
+    }
+}

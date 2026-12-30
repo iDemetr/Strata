@@ -20,6 +20,7 @@ public sealed record InstallationPassport(Guid Id, string ObservationId, string?
     PassportAssociation[] Associations)
 {
     public PassportChange[] ConfirmedChanges { get; init; } = [];
+    public PassportInstallerEvidence[] InstallerEvidence { get; init; } = [];
 }
 
 public static partial class CollectionHistory
@@ -124,6 +125,7 @@ public static partial class CollectionHistory
                 p.Associations.Any(a => a == null || a.Source is not ("Shortcut" or "Registry") ||
                     string.IsNullOrWhiteSpace(a.Reference) || string.IsNullOrWhiteSpace(a.Evidence) ||
                     a.ConfirmedUtc == default) || p.CatalogId == null && p.Associations.Length != 0) ||
+            history.Passports.Any(p => !ValidInstallerEvidence(p)) ||
             history.Passports.Select(p => p.Id).Distinct().Count() != history.Passports.Count)
             throw new InvalidDataException("Invalid installation passports.");
     }

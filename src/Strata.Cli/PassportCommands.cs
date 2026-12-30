@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CORE.History;
+using CORE.Plugins.Installations;
 
 internal static class PassportCommands
 {
@@ -8,6 +9,7 @@ internal static class PassportCommands
       passport show <history> <id>
       passport relate <history> <from-id> <to-id> <Uses|Distributes|ChildOf|PossibleDuplicate> <source> <evidence> [--disputed] --confirm
       passport add <history> <id> <shortcut|registry> <reference> <evidence> --confirm
+      passport installer <history> <id> --confirm < report.json
       passport delete <history> <id> --confirm
     """;
 
@@ -49,6 +51,11 @@ internal static class PassportCommands
                 CollectionHistory.AddPassportAssociation(history, ParseId(id), kind, reference, evidence, confirmed: true);
                 Console.WriteLine("Association recorded.");
                 break;
+            case ["passport", "installer", var history, var id, "--confirm"]:
+                var report = ReadInstallerReport(Console.In);
+                CollectionHistory.AddPassportInstallerEvidence(history, ParseId(id), report, confirmed: true);
+                Console.WriteLine("Operator supplied installer evidence recorded.");
+                break;
             case ["passport", "delete", var history, var id, "--confirm"]:
                 CollectionHistory.DeletePassport(history, ParseId(id), confirmed: true);
                 Console.WriteLine("Passport deleted.");
@@ -61,4 +68,22 @@ internal static class PassportCommands
 
     private static Guid ParseId(string id) => Guid.TryParse(id, out var guid)
         ? guid : throw new ArgumentException("Invalid passport ID.");
+
+    private static InstallerTraceReport ReadInstallerReport(TextReader input)
+    {
+        const int maxChars = 16 * 1024 * 1024;
+        var buffer = new char[8192];
+        var json = new System.Text.StringBuilder();
+        int count;
+        while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
+        {
+            if (json.Length + count > maxChars) throw new ArgumentException("Installer report is too large.");
+            json.Append(buffer, 0, count);
+        }
+        return JsonSerializer.Deserialize<InstallerTraceReport>(json.ToString(), new JsonSerializerOptions
+        {
+            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+            AllowDuplicateProperties = false
+        }) ?? throw new ArgumentException("Invalid installer report.");
+    }
 }

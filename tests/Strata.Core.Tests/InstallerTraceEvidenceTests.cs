@@ -1,0 +1,116 @@
+using CORE.Plugins.Installations;
+using Xunit;
+
+namespace Strata.Core.Tests;
+
+public sealed class InstallerTraceEvidenceTests
+{
+    private static readonly DateTimeOffset Epoch = DateTimeOffset.UnixEpoch;
+    private static DateTimeOffset T(int seconds) => Epoch.AddSeconds(seconds);
+    private static InstallerTraceEvidence NewTrace() => new(new InstallerLaunch(10, T(1), "setup"), T(5));
+
+    [Fact]
+    public void UnrelatedProcessChurnDoesNotExhaustRelatedProcessLimit()
+    {
+        var trace = NewTrace();
+        for (int i = 0; i < 5000; i++) trace.ProcessStart(100 + i, 99, T(6));
+        trace.ProcessStart(6000, 10, T(7));
+        Assert.True(trace.IsTracked(6000, T(8)));
+        trace.ProcessStop(10, T(8));
+        Assert.True(trace.HasTrackedProcesses);
+        trace.ProcessStop(6000, T(9));
+        Assert.False(trace.HasTrackedProcesses);
+        trace.ProcessStart(6000, 99, T(10));
+        Assert.False(trace.IsTracked(6000, T(11)));
+        Assert.Contains("Process ID reused", trace.Snapshot("Stopped").Gaps);
+    }
+
+    [Fact]
+    public void OnlyConsentedRootAndProvenChildrenCanContributeOutsideJournal()
+    {
+        var trace = NewTrace();
+        trace.FileBegin(1, 10, T(6), @"D:\Example\root.bin", true);
+        trace.FileEnd(1, T(7), 0, 2);
+        trace.ProcessStart(20, 10, T(8));
+        trace.FileBegin(2, 20, T(9), @"E:\Example\child.bin", false);
+        trace.FileEnd(2, T(10), 0, 32);
+        trace.ProcessStart(30, 99, T(11));
+        trace.FileBegin(3, 30, T(12), @"D:\Example\editor.bin", false);
+        trace.FileEnd(3, T(13), 0, 32);
+        trace.FileBegin(4, 40, T(14), @"D:\Example\unknown.bin", false);
+        trace.FileEnd(4, T(15), 0, 32);
+        var files = trace.Snapshot("Stopped").Files;
+        Assert.Equal(2, files.Count);
+        Assert.Equal("Create", files[0].Operation);
+        Assert.Equal("Write", files[1].Operation);
+        Assert.Equal(20, files[1].ProcessId);
+    }
+
+    [Fact]
+    public void LateConsentDoesNotRecoverEarlierChildrenOrWrites()
+    {
+        var trace = NewTrace();
+        trace.ProcessStart(20, 10, T(3));
+        trace.FileBegin(1, 10, T(4), "before", true);
+        trace.FileEnd(1, T(4), 0, 2);
+        trace.FileBegin(2, 20, T(6), "child", false);
+        trace.FileEnd(2, T(7), 0, 1);
+        Assert.Empty(trace.Snapshot("Stopped").Files);
+    }
+
+    [Fact]
+    public void OpenDeniedIncompleteAndZeroByteWritesAreNotCreationEvidence()
+    {
+        var trace = NewTrace();
+        trace.FileBegin(1, 10, T(6), "opened", true);
+        trace.FileEnd(1, T(7), 0, 1);
+        trace.FileBegin(2, 10, T(8), "denied", true);
+        trace.FileEnd(2, T(9), unchecked((int)0xC0000022), 2);
+        trace.FileBegin(3, 10, T(10), "directory", true, true);
+        trace.FileEnd(3, T(11), 0, 2);
+        trace.FileBegin(4, 10, T(12), "incomplete", false);
+        trace.FileBegin(5, 10, T(13), "empty-write", false);
+        trace.FileEnd(5, T(14), 0, 0);
+        var report = trace.Snapshot("Stopped");
+        Assert.Equal("DirectoryCreated", Assert.Single(report.Files).Operation);
+        Assert.Contains("Incomplete file requests", report.Gaps);
+        Assert.Contains("File request failed", report.Gaps);
+        Assert.Equal(10, report.Launch.ProcessId);
+        Assert.Equal(T(5), report.ConsentUtc);
+    }
+
+    [Fact]
+    public void ReusedPidCannotInheritAttribution()
+    {
+        var trace = NewTrace();
+        trace.ProcessStart(20, 10, T(6));
+        trace.ProcessStop(20, T(7));
+        trace.ProcessStart(20, 10, T(8));
+        Assert.False(trace.IsTracked(20, T(9)));
+        trace.FileBegin(1, 20, T(9), "replacement", false);
+        trace.FileEnd(1, T(10), 0, 1);
+        Assert.Empty(trace.Snapshot("Stopped").Files);
+        Assert.Contains("Process ID reused", trace.Snapshot("Stopped").Gaps);
+    }
+
+    [Fact]
+    public void LossAndDuplicateRequestsCloseAttribution()
+    {
+        var trace = NewTrace();
+        trace.FileBegin(1, 10, T(6), "first", false);
+        trace.FileBegin(1, 10, T(7), "second", false);
+        trace.FileEnd(1, T(8), 0, 1);
+        trace.ProcessStart(20, 10, T(9));
+        Assert.False(trace.IsTracked(10, T(10)));
+        Assert.False(trace.IsTracked(20, T(10)));
+        Assert.Empty(trace.Snapshot("Stopped").Files);
+        Assert.Contains("Duplicate file request", trace.Snapshot("Stopped").Gaps);
+
+        var lost = NewTrace();
+        lost.Gap("Access denied", T(6));
+        lost.FileBegin(2, 10, T(7), "unknown", true);
+        lost.FileEnd(2, T(8), 0, 2);
+        Assert.Empty(lost.Snapshot("Stopped").Files);
+        Assert.Contains("Access denied", lost.Snapshot("Stopped").Gaps);
+    }
+}
