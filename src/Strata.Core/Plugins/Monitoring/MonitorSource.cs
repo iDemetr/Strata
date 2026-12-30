@@ -1,5 +1,4 @@
 using CORE.Indexing;
-using System.Collections.Concurrent;
 
 namespace CORE.Plugins.Monitoring;
 
@@ -19,25 +18,91 @@ public interface IVolumeMonitorSource : IMonitorSource, IVolumeTopologySource
     void Bind(PathIndexDocument header);
 }
 
+// Each registration owns its failure flag. Late errors from disposed registrations
+// cannot invalidate a replacement registered under the same root.
+internal sealed class MonitorRegistrations : IDisposable
+{
+    private sealed class Registration
+    {
+        private readonly object gate = new();
+        private bool failed;
+        private bool active;
+        private bool retired;
+        private readonly List<MonitorHint> pending = new();
+        private bool overflow;
+        public IDisposable? Resource;
+        public bool Failed { get { lock (gate) return failed; } }
+        public void Publish(MonitorHint hint, Action<MonitorHint> notify)
+        {
+            lock (gate)
+            {
+                if (retired) return;
+                if (hint.Kind == IndexChangeKind.Offline) failed = true;
+                if (active) notify(hint);
+                else if (pending.Count < 256) pending.Add(hint);
+                else overflow = true;
+            }
+        }
+        public void Activate(Action<MonitorHint> notify)
+        {
+            lock (gate)
+            {
+                active = true;
+                if (overflow) notify(new(null, IndexChangeKind.Offline));
+                else foreach (var hint in pending) notify(hint);
+                pending.Clear();
+            }
+        }
+        public void Retire() { lock (gate) retired = true; }
+    }
+
+    private readonly Dictionary<string, Registration> entries = new(StringComparer.OrdinalIgnoreCase);
+
+    public void Retain(Func<string, bool> keep)
+    {
+        foreach (var root in entries.Keys.ToArray())
+            if (!keep(root)) Remove(root);
+    }
+
+    public void Connect(string root, Action<MonitorHint> notify,
+        Func<Action<MonitorHint>, IDisposable> create)
+    {
+        if (entries.TryGetValue(root, out var existing))
+        {
+            if (!existing.Failed) return;
+            Remove(root);
+        }
+        var registration = new Registration();
+        try { registration.Resource = create(hint => registration.Publish(hint, notify)); }
+        catch { registration.Retire(); throw; }
+        entries.Add(root, registration);
+        registration.Activate(notify);
+    }
+
+    public void Remove(string root)
+    {
+        if (entries.Remove(root, out var registration))
+        {
+            registration.Retire();
+            registration.Resource?.Dispose();
+        }
+    }
+
+    public void Dispose() => Retain(_ => false);
+}
+
 internal sealed class WindowsMonitorSource(PathIndexDocument index) : IVolumeMonitorSource
 {
-    private readonly Dictionary<string, FileSystemWatcher> watchers = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, bool> failed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly MonitorRegistrations watchers = new();
     private PathIndexDocument saved = index;
     public VolumeEnumeration Enumerate(DateTimeOffset observedUtc) =>
         new WindowsVolumeTopologySource().Enumerate(observedUtc);
     public IPathIndexSource VerifiedSource(VolumeEnumeration observation) => PathIndex.MonitorVerifiedSource(observation);
     public void Bind(PathIndexDocument header)
     {
-        foreach (var root in watchers.Keys.ToArray())
-        {
-            if (header.Roots.Contains(root, StringComparer.OrdinalIgnoreCase) &&
-                VolumeTopology.SameVolume(root, saved.Topology, header.Topology!)) continue;
-            watchers[root].Dispose();
-            watchers.Remove(root);
-        }
+        watchers.Retain(root => header.Roots.Contains(root, StringComparer.OrdinalIgnoreCase) &&
+            VolumeTopology.SameVolume(root, saved.Topology, header.Topology!));
         saved = header;
-        failed.Clear();
     }
 
     private bool Available(string path)
@@ -61,12 +126,11 @@ internal sealed class WindowsMonitorSource(PathIndexDocument index) : IVolumeMon
         var notices = new List<MonitorNotice>();
         foreach (var root in roots)
         {
-            if (failed.TryRemove(root, out _) && watchers.Remove(root, out var broken)) broken.Dispose();
             try
             {
                 if (!Available(root)) throw new DriveNotFoundException();
                 PathIndex.MonitorEnsureDirectory(root);
-                if (!watchers.ContainsKey(root))
+                watchers.Connect(root, notify, publish =>
                 {
                     var watcher = new FileSystemWatcher(root)
                     {
@@ -74,19 +138,19 @@ internal sealed class WindowsMonitorSource(PathIndexDocument index) : IVolumeMon
                         NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName |
                             NotifyFilters.LastWrite | NotifyFilters.Size
                     };
-                    watcher.Created += (_, e) => notify(new(e.FullPath, IndexChangeKind.Create));
-                    watcher.Changed += (_, e) => notify(new(e.FullPath, IndexChangeKind.Modify));
-                    watcher.Deleted += (_, e) => notify(new(e.FullPath, IndexChangeKind.Delete));
-                    watcher.Renamed += (_, e) => notify(new(e.OldFullPath, IndexChangeKind.Move, e.FullPath));
-                    watcher.Error += (_, _) => { failed[root] = true; notify(new(null, IndexChangeKind.Offline)); };
-                    try { watcher.EnableRaisingEvents = true; watchers.Add(root, watcher); }
+                    watcher.Created += (_, e) => publish(new(e.FullPath, IndexChangeKind.Create));
+                    watcher.Changed += (_, e) => publish(new(e.FullPath, IndexChangeKind.Modify));
+                    watcher.Deleted += (_, e) => publish(new(e.FullPath, IndexChangeKind.Delete));
+                    watcher.Renamed += (_, e) => publish(new(e.OldFullPath, IndexChangeKind.Move, e.FullPath));
+                    watcher.Error += (_, _) => publish(new(null, IndexChangeKind.Offline));
+                    try { watcher.EnableRaisingEvents = true; return watcher; }
                     catch { watcher.Dispose(); throw; }
-                }
+                });
                 notices.Add(new(root, "Watching"));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                if (watchers.Remove(root, out var watcher)) watcher.Dispose();
+                watchers.Remove(root);
                 notices.Add(new(root, "Unavailable"));
             }
         }
@@ -95,7 +159,6 @@ internal sealed class WindowsMonitorSource(PathIndexDocument index) : IVolumeMon
 
     public void Dispose()
     {
-        foreach (var watcher in watchers.Values) watcher.Dispose();
-        watchers.Clear();
+        watchers.Dispose();
     }
 }
