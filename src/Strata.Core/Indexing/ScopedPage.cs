@@ -1,21 +1,32 @@
 using CORE.Library;
+using CORE.Plugins.Monitoring;
+using System.Text.Json.Serialization;
 
 namespace CORE.Indexing;
+
+[JsonConverter(typeof(JsonStringEnumConverter<IndexFreshness>))]
+public enum IndexFreshness { All, Fresh, Stale }
 
 public sealed record ScopedRelationship(string Kind, string Target, string Source, string Status);
 public sealed record ScopedPageEntry(string Path, bool IsDirectory, string Role, long? SizeBytes,
     bool Stale, DateTimeOffset LastSeenUtc, ExecutableMetadata? Pe, string? ShortcutTarget,
     ShortcutConflict? ShortcutConflict, ScopedRelationship[] Relationships);
 public sealed record ScopedPageReport(string Scope, bool CoveredByRoot, DateTimeOffset RefreshedUtc,
-    ScopedPageEntry[] Entries, long Total, int Offset, int Limit, bool Truncated, IndexIssue[] Issues, string[] PathGaps, bool GapsTruncated, long StaleEntries, bool ScopeObserved);
+    ScopedPageEntry[] Entries, long Total, int Offset, int Limit, bool Truncated, IndexIssue[] Issues, string[] PathGaps, bool GapsTruncated, long StaleEntries, bool ScopeObserved)
+{
+    public IndexFreshness Freshness { get; init; }
+    public string Coverage { get; init; } = "Unknown";
+    public MonitorGap[] MonitorGaps { get; init; } = [];
+}
 
 public static partial class PathIndex
 {
     /// <summary>Read saved observations only. No indexed path or shortcut target is opened.</summary>
     public static ScopedPageReport ScopedPage(string indexPath, string scope, string? query = null,
-        int limit = 100, int offset = 0)
+        int limit = 100, int offset = 0, IndexFreshness freshness = IndexFreshness.All)
     {
-        try { return ReadPage(indexPath, scope, query, limit, offset); }
+        if (!Enum.IsDefined(freshness)) throw new ArgumentOutOfRangeException(nameof(freshness));
+        try { return ReadPage(indexPath, scope, query, limit, offset, freshness); }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException
             or FormatException or InvalidCastException)
         {
@@ -23,13 +34,14 @@ public static partial class PathIndex
         }
     }
 
-    private static ScopedPageReport ReadPage(string indexPath, string scope, string? query, int limit, int offset)
+    private static ScopedPageReport ReadPage(string indexPath, string scope, string? query, int limit, int offset,
+        IndexFreshness freshness)
     {
         if (!Canonical(scope)) throw new ArgumentException("Select an absolute canonical scope.");
         if (limit is < 1 or > 1000 || offset < 0) throw new ArgumentOutOfRangeException(nameof(limit));
         indexPath = Full(indexPath);
         if (!IsDatabase(indexPath))
-            return ScopedPage(Decode(File.ReadAllBytes(indexPath)), scope, query, limit, offset);
+            return ScopedPage(Decode(File.ReadAllBytes(indexPath)), scope, query, limit, offset, freshness);
         using var connection = OpenIndexDatabase(indexPath, false);
         using var transaction = connection.BeginTransaction(deferred: true);
         CheckDatabaseSchema(connection, transaction);
@@ -44,13 +56,22 @@ public static partial class PathIndex
         command.Parameters.AddWithValue("$upper", upper);
         command.Parameters.AddWithValue("$query", query ?? "");
         const string range = "(Path=$scope OR (Path >= $lower AND Path < $upper))";
-        var matches = query == null ? "COUNT(*)" : "COALESCE(SUM(strata_contains(Path,$query)),0)";
-        command.CommandText = $"SELECT COALESCE(SUM(Stale),0), {matches} FROM Entries WHERE {range}";
+        // Count stale observations across the entire scope, independent of the page filter.
+        var filter = freshness switch
+        {
+            IndexFreshness.Fresh => " AND Stale=0",
+            IndexFreshness.Stale => " AND Stale=1",
+            _ => ""
+        };
+        if (query != null) filter += " AND strata_contains(Path,$query)=1";
+        var matches = filter.Length == 0 ? "COUNT(*)" : $"COUNT(CASE WHEN 1=1{filter} THEN 1 END)";
+        command.CommandText = $"SELECT COALESCE(SUM(Stale),0), {matches}, COUNT(CASE WHEN Stale NOT IN (0,1) THEN 1 END) FROM Entries WHERE {range}";
         long stale, total;
         bool seen;
         using (var count = command.ExecuteReader())
         {
             count.Read();
+            if (count.GetInt64(2) != 0) throw new InvalidDataException("Invalid entry freshness.");
             stale = count.GetInt64(0);
             total = count.GetInt64(1);
         }
@@ -64,38 +85,40 @@ public static partial class PathIndex
         }
         seen = Exists(scope);
         var missingRoots = header.Roots.Where(r => Within(r, scope) && !Paths.Equals(r, scope) && !Exists(r)).ToArray();
-        var filter = query == null ? "" : " AND strata_contains(Path,$query)=1";
         command.CommandText = $"SELECT {EntryColumns} FROM Entries WHERE {range}{filter} ORDER BY Path LIMIT $limit OFFSET $offset";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var entries = new List<IndexEntry>();
         using (var reader = command.ExecuteReader())
             while (reader.Read()) entries.Add(ReadEntry(reader));
-        var report = Page(header, entries, scope, null, limit, 0, seen, missingRoots);
+        var report = Page(header, entries, scope, null, limit, 0, freshness, seen, missingRoots);
         transaction.Commit();
         return report with { Total = total, Offset = offset, Truncated = total > (long)offset + entries.Count,
             StaleEntries = stale, ScopeObserved = seen,
         };
     }
     public static ScopedPageReport ScopedPage(PathIndexDocument index, string scope, string? query = null,
-        int limit = 100, int offset = 0)
+        int limit = 100, int offset = 0, IndexFreshness freshness = IndexFreshness.All)
     {
         ArgumentNullException.ThrowIfNull(index);
+        if (!Enum.IsDefined(freshness)) throw new ArgumentOutOfRangeException(nameof(freshness));
         if (!Canonical(scope)) throw new ArgumentException("Select an absolute canonical scope.");
         Validate(index);
         scope = ResolveSavedScope(index, scope);
-        return Page(index, index.Entries.Where(e => Within(e.Path, scope)).OrderBy(e => e.Path, Paths), scope, query, limit, offset);
+        return Page(index, index.Entries.Where(e => Within(e.Path, scope)).OrderBy(e => e.Path, Paths),
+            scope, query, limit, offset, freshness);
     }
 
     private static ScopedPageReport Page(PathIndexDocument header, IEnumerable<IndexEntry> entries,
-        string scope, string? query, int limit, int offset, bool? scopeObserved = null, string[]? missingRoots = null)
+        string scope, string? query, int limit, int offset, IndexFreshness freshness,
+        bool? scopeObserved = null, string[]? missingRoots = null)
     {
         if (!Canonical(scope)) throw new ArgumentException("Select an absolute canonical scope.");
         if (limit is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(limit));
         if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
         var roots = header.Roots.OrderByDescending(r => r.Length).ToArray();
         var rootSet = roots.ToHashSet(Paths);
-        var allIssues = header.Issues.Where(i => Within(i.Path, scope) || Within(scope, i.Path))
+        var allIssues = header.Issues.Where(i => IntersectsScope(i.Path, scope))
             .OrderBy(i => i.Path, Paths).ThenBy(i => i.Reason, StringComparer.Ordinal).ToArray();
         var issues = allIssues.Take(1000).ToArray();
         var gaps = new SortedSet<string>(allIssues.Select(i => i.Path), Paths);
@@ -114,6 +137,7 @@ public static partial class PathIndex
             if (Paths.Equals(e.Path, scope)) seenScope = true;
             if (rootSet.Contains(e.Path)) observedRoots.Add(e.Path);
             if (e.Stale) stale++;
+            if (freshness != IndexFreshness.All && e.Stale != (freshness == IndexFreshness.Stale)) continue;
             if (query != null && !e.Path.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
             if (total++ < offset || page.Count >= limit) continue;
             var links = new List<ScopedRelationship>();
@@ -137,7 +161,11 @@ public static partial class PathIndex
         }
         if (!seenScope) Gap(scope);
         return new(scope, roots.Any(r => Within(scope, r)), header.RefreshedUtc, page.ToArray(),
-            total, offset, limit, total > (long)offset + page.Count, issues, gaps.ToArray(), gapsTruncated || allIssues.Length > issues.Length, stale, seenScope);
+            total, offset, limit, total > (long)offset + page.Count, issues, gaps.ToArray(), gapsTruncated || allIssues.Length > issues.Length, stale, seenScope)
+        {
+            Freshness = freshness, Coverage = ScopeCoverage(header, scope),
+            MonitorGaps = (header.MonitorGaps ?? []).Where(g => IntersectsScope(g.Root, scope)).ToArray()
+        };
     }
 
     /// <summary>Materialize only the requested subtree for existing library and storage projections.</summary>

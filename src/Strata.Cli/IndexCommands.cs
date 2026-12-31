@@ -21,7 +21,7 @@ internal static class IndexCommands
       index recommend <index> <indexed-folder>
       index recommendations <database> [<absolute-folder> ...]
       index map <index> [--installation <folder>]
-      index page <index> <absolute-directory> [--query text] [--limit N] [--offset N]
+      index page <index> <absolute-directory> [--query text] [--freshness all|fresh|stale] [--limit N] [--offset N]
       index unknown <index> <absolute-directory> [--limit <positive-integer>]
       index applications <index> <history>
       index data <index> <absolute-path> <evidence-json>
@@ -141,6 +141,7 @@ internal static class IndexCommands
                 break;
             case ["index", "page", var file, var directory, .. var pageOptions]:
                 string? pageQuery = null;
+                var freshness = IndexFreshness.All;
                 var pageLimit = 100;
                 var pageOffset = 0;
                 var used = new HashSet<string>(StringComparer.Ordinal);
@@ -150,13 +151,21 @@ internal static class IndexCommands
                     if (!used.Add(option) || ++i >= pageOptions.Length) throw new ArgumentException(Help);
                     var value = pageOptions[i];
                     if (option == "--query") pageQuery = value;
+                    else if (option == "--freshness")
+                        freshness = value switch
+                        {
+                            "all" => IndexFreshness.All,
+                            "fresh" => IndexFreshness.Fresh,
+                            "stale" => IndexFreshness.Stale,
+                            _ => throw new ArgumentException(Help)
+                        };
                     else if (option == "--limit" && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var l))
                         pageLimit = l;
                     else if (option == "--offset" && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var o))
                         pageOffset = o;
                     else throw new ArgumentException(Help);
                 }
-                Console.WriteLine(JsonSerializer.Serialize(PathIndex.ScopedPage(file, directory, pageQuery, pageLimit, pageOffset),
+                Console.WriteLine(JsonSerializer.Serialize(PathIndex.ScopedPage(file, directory, pageQuery, pageLimit, pageOffset, freshness),
                     new JsonSerializerOptions { WriteIndented = true }));
                 break;
             case ["index", "unknown", _, _] or ["index", "unknown", _, _, "--limit", _]:

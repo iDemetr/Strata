@@ -93,13 +93,17 @@ to its scope or volume identity.
 ## Scoped pages
 
 ```powershell
-dotnet run --project src/Strata.Cli -- index page "index.sqlite" "D:\ExampleApps\InkPad" --query "settings" --limit 50 --offset 0
+dotnet run --project src/Strata.Cli -- index page "index.sqlite" "D:\ExampleApps\InkPad" --query "settings" --freshness stale --limit 50 --offset 0
 ```
 
 The page reads saved observations under a canonical absolute scope. The optional
 query matches path substrings. Limits range from 1 to 1000 and default to 100.
-Offset defaults to zero. The report includes total matches, truncation,
-scope observation, stale counts, issues and path gaps. Gap and issue lists are
+Offset defaults to zero. Use `--freshness fresh` or `--freshness stale` to
+filter saved entries before counting matches and applying the offset. The
+default `all` includes both. Freshness describes the saved observation.
+The query does not check the live file. `Total` and `Truncated` reflect both
+filters. `StaleEntries`, scope coverage, issues, monitoring gaps and path gaps
+describe the whole requested scope even on an empty page. Path gap and issue lists are
 bounded to 1000. Saved shortcut relationships remain unverified or conflicting.
 Pages do not establish ownership. Refreshing between requests can change ordering
 and totals. See [offline corroboration](Corroboration.md) for supplied evidence.
