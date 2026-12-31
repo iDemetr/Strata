@@ -54,8 +54,7 @@ public sealed partial class ModuleRegistry
         ProductCatalog? catalog = null, IReadOnlyList<InstallationPassport>? passports = null, bool includeRegistry = false)
     {
         var module = Require<IIndexedCardsModule>();
-        // Caller-supplied evidence can reference arbitrary files outside signal folders.
-        var index = sources is { Count: > 0 } ? PathIndex.Load(path) : IndexedCards.ReadCardEvidence(path, this);
+        var index = IndexedCards.ReadCardEvidence(path, this);
         return module.Build(index, sources, catalog, passports, null, this, includeRegistry, null);
     }
 

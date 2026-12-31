@@ -74,15 +74,16 @@ internal static class InventoryCommands
         if (output != null) output = PathIndex.ValidateObservationDestination(args[2], output);
         var catalog = catalogPath == null ? null : CatalogStore.ReadCatalog(catalogPath);
         var passports = history == null ? null : CollectionHistory.ListPassports(history);
-        PathIndexDocument index;
+        IndexedCardReport report;
         InventoryObservation observation;
-        IndexedIdentityProof[] proofs = [];
         if (replay)
         {
-            (index, observation) = InventorySnapshot.Read(args[2], input);
+            (report, observation) = InventorySnapshot.Replay(args[2], modules, input, catalog, passports, registry);
         }
         else
         {
+            PathIndexDocument index;
+            IndexedIdentityProof[] proofs = [];
             Action<PathIndexProgress>? reportProgress = progress ? p => Console.Error.WriteLine(
                 $"Index {p.Phase} | directories={p.Directories} files={p.Files} issues={p.Issues} loaded={p.LoadedEntries} saved={p.SavedEntries} elapsed={p.Elapsed:c}") : null;
             if (verify)
@@ -97,9 +98,9 @@ internal static class InventoryCommands
                 using var file = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 file.Write(bytes);
             }
+            report = modules.BuildIndexedCards(index, observation.Sources, catalog, passports, observation.Packages,
+                includeRegistry: registry, identityProofs: proofs);
         }
-        var report = modules.BuildIndexedCards(index, observation.Sources, catalog, passports, observation.Packages,
-            includeRegistry: registry, identityProofs: proofs);
         (outputWriter ?? Console.Out).WriteLine(JsonSerializer.Serialize(summary
             ? (object)new { report.Statistics, observation.Issues, report.RejectedSources }
             : new { Report = report, observation.Issues }, Json));

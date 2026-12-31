@@ -11,7 +11,7 @@ public static partial class PathIndex
             var legacy = Decode(File.ReadAllBytes(path));
             return legacy with
             {
-                Entries = legacy.Entries.Where(Relevant).ToArray(),
+                Entries = legacy.Entries.Where(IsCorroborationEntry).ToArray(),
                 Journal = null
             };
         }
@@ -41,8 +41,10 @@ public static partial class PathIndex
         }
     }
 
-    private static bool Relevant(IndexEntry e) => e.IsDirectory ||
+    // Keep this predicate aligned with the SQL filter above. A saved mount alias
+    // can change the parent of a manifest, so do not filter by parent name here.
+    internal static bool IsCorroborationEntry(IndexEntry e) => e.IsDirectory ||
         e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
         e.Path.EndsWith(".acf", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetFileName(e.Path).Equals("AppxManifest.xml", StringComparison.OrdinalIgnoreCase);
+        Path.GetFileName(e.Path.AsSpan()).Equals("AppxManifest.xml", StringComparison.OrdinalIgnoreCase);
 }

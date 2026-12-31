@@ -1,6 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CORE.Indexing;
+using CORE.Modules;
+using CORE.Library;
+using CORE.History;
 using CORE.Plugins.Library;
 
 namespace CORE.Plugins.Sources;
@@ -48,7 +51,22 @@ public static class InventorySnapshot
     }
 
     /// <summary>Load observations and index from the same revision. An explicit file takes precedence.</summary>
-    public static (PathIndexDocument Index, InventoryObservation Observation) Read(string database, string? file = null)
+    public static (PathIndexDocument Index, InventoryObservation Observation) Read(string database, string? file = null) =>
+        ReadCore(database, file, null);
+
+    /// <summary>Replay saved observations without exposing a partial index to callers.</summary>
+    public static (IndexedCardReport Report, InventoryObservation Observation) Replay(string database,
+        ModuleRegistry modules, string? file = null, ProductCatalog? catalog = null,
+        IReadOnlyList<InstallationPassport>? passports = null, bool includeRegistry = false)
+    {
+        var (index, observation) = ReadCore(database, file, IndexedCards.CreateProjection(modules));
+        var report = modules.BuildIndexedCards(index, observation.Sources, catalog, passports,
+            observation.Packages, includeRegistry);
+        return (report, observation);
+    }
+
+    private static (PathIndexDocument Index, InventoryObservation Observation) ReadCore(string database,
+        string? file, PathIndex.EntryProjection? projection)
     {
         InventoryObservation? external = null;
         if (file != null)
@@ -60,7 +78,7 @@ public static class InventorySnapshot
             if (input.ReadByte() != -1) throw new InvalidDataException("Observation file changed.");
             external = Decode(bytes);
         }
-        var snapshot = PathIndex.LoadInventorySnapshot(database, includeStored: file == null);
+        var snapshot = PathIndex.LoadInventorySnapshot(database, includeStored: file == null, projection: projection);
         var observation = external ?? Decode(snapshot.Payload ??
             throw new InvalidDataException("No saved inventory observations."));
 

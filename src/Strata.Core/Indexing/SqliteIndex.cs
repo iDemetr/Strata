@@ -125,9 +125,9 @@ public static partial class PathIndex
         => ReadDatabaseCore(path, out revision, out _, false, false, evidenceOnly, progress);
 
     internal static (PathIndexDocument Index, string Revision, byte[]? Payload) LoadInventorySnapshot(
-        string path, bool includeStored)
+        string path, bool includeStored, EntryProjection? projection = null)
     {
-        var index = ReadDatabaseCore(path, out var revision, out var payload, true, includeStored, false, null);
+        var index = ReadDatabaseCore(path, out var revision, out var payload, true, includeStored, false, null, projection);
         return (index with { Journal = Pruned(index.Journal, DateTimeOffset.UtcNow) }, revision, payload);
     }
 
@@ -159,19 +159,20 @@ public static partial class PathIndex
         command.ExecuteNonQuery();
     }
 
+    internal sealed record EntryProjection(Action<string, bool> Observe, Func<IndexEntry, bool> Retain);
+
     // Both passes must see the same revision. Never expose a partial document
     // through Load or use it as the basis for updating a saved index.
-    internal static PathIndexDocument ReadProjection(string path, Action<string, bool> observe,
-        Func<IndexEntry, bool> retain)
+    internal static PathIndexDocument ReadProjection(string path, EntryProjection projection)
     {
         path = Full(path);
         if (!IsDatabase(path)) return Decode(File.ReadAllBytes(path));
-        return ReadDatabaseCore(path, out _, out _, false, false, false, null, (observe, retain));
+        return ReadDatabaseCore(path, out _, out _, false, false, false, null, projection);
     }
 
     private static PathIndexDocument ReadDatabaseCore(string path, out string revision, out byte[]? payload,
         bool inventorySnapshot, bool includeStored, bool evidenceOnly, IndexBuildProgress? progress,
-        (Action<string, bool> Observe, Func<IndexEntry, bool> Retain)? projection = null)
+        EntryProjection? projection = null)
     {
         try
         {

@@ -44,7 +44,10 @@ public static class IndexedCards
         (modules?.RecognitionPackFolders() ?? Enumerable.Empty<string>())
             .Concat(settings.ApplicationRules.Select(r => r.Folder)).ToHashSet(Paths);
 
-    internal static PathIndexDocument ReadCardEvidence(string path, ModuleRegistry modules)
+    internal static PathIndexDocument ReadCardEvidence(string path, ModuleRegistry modules) =>
+        PathIndex.ReadProjection(path, CreateProjection(modules));
+
+    internal static PathIndex.EntryProjection CreateProjection(ModuleRegistry modules)
     {
         var settings = modules.Settings;
         var artifacts = settings.Artifacts;
@@ -71,7 +74,7 @@ public static class IndexedCards
 
         bool Retain(IndexEntry entry)
         {
-            if (entry.IsDirectory || entry.Metadata != null) return true;
+            if (entry.Metadata != null || PathIndex.IsCorroborationEntry(entry)) return true;
             var file = entry.Path.AsSpan();
             var parent = Path.GetDirectoryName(file);
             if (inspected.Contains(parent) || extensions.Contains(Path.GetExtension(file))) return true;
@@ -81,7 +84,7 @@ public static class IndexedCards
                     return true;
             return false;
         }
-        return PathIndex.ReadProjection(path, Observe, Retain);
+        return new(Observe, Retain);
     }
 
     public static IndexedCardReport Build(PathIndexDocument index,
