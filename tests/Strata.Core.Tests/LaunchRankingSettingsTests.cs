@@ -108,6 +108,54 @@ public sealed class LaunchRankingSettingsTests
     }
 
     [Fact]
+    public void CustomLauncherSuffixReplacesDefaultInDirectAndIndexedRecognition()
+    {
+        var doc = Document();
+        doc["launchRanking"]!["launcherSuffixes"] = new JsonArray("Start-Hub");
+        var settings = Parse(doc);
+        Assert.Equal("STARTHUB", Assert.Single(settings.LaunchRanking.LauncherSuffixes));
+
+        const string root = @"Q:\Fiction";
+        const string folder = root + @"\Orbit";
+        var now = DateTimeOffset.UnixEpoch;
+        LaunchRecommendation Direct(params string[] files) => LaunchRanking.Explain(
+            ApplicationDiscovery.Recognize(new(folder, files.Select(f => new CandidateFile(folder + @"\" + f, true)).ToArray()), settings), settings);
+        LaunchRecommendation Indexed(params string[] files) => IndexedRecognition.Recommend(
+            new PathIndexDocument(1, [root], [new(root, true, null, now, false),
+                new(folder, true, null, now, false),
+                .. files.Select(f => new IndexEntry(folder + @"\" + f, false, null, now, false))], [], now), folder, settings);
+
+        foreach (var file in new[] { "OrbitStartHub.exe", "Orbit-Start_Hub.EXE", "OrbitLauncher.exe", "OrbitStartHubExtra.exe" })
+        {
+            var direct = Direct(file);
+            var indexed = Indexed(file);
+            Assert.Equal(direct.Alternatives.Select(a => (a.Path, a.Context, a.Score)),
+                indexed.Alternatives.Select(a => (a.Path, a.Context, a.Score)));
+            var rank = Assert.Single(direct.Alternatives);
+            if (file is "OrbitStartHub.exe" or "Orbit-Start_Hub.EXE")
+            {
+                Assert.Equal("Launcher", rank.Context);
+                Assert.Equal(201, rank.Score);
+            }
+            else
+            {
+                Assert.NotEqual("Launcher", rank.Context);
+                Assert.NotEqual(201, rank.Score);
+            }
+        }
+
+        var paired = Direct("Orbit.exe", "OrbitStartHub.exe");
+        var indexedPair = Indexed("Orbit.exe", "OrbitStartHub.exe");
+        Assert.Equal(folder + @"\Orbit.exe", paired.RecommendedTarget);
+        Assert.Equal(paired.RecommendedTarget, indexedPair.RecommendedTarget);
+        Assert.Equal(paired.Alternatives.Select(a => (a.Path, a.Context, a.Score)),
+            indexedPair.Alternatives.Select(a => (a.Path, a.Context, a.Score)));
+        var launcher = Assert.Single(paired.Alternatives, a => a.Path.EndsWith("OrbitStartHub.exe"));
+        Assert.Equal("Launcher", launcher.Context);
+        Assert.Equal(ExecutableRole.PossibleComponent, launcher.Role);
+    }
+
+    [Fact]
     public void ExternalShellsRequireTwoDistinctSuffixes()
     {
         var doc = Document();
@@ -154,6 +202,7 @@ public sealed class LaunchRankingSettingsTests
     [InlineData("utilitySuffixes")]
     [InlineData("interfaceSuffixes")]
     [InlineData("shellSuffixes")]
+    [InlineData("launcherSuffixes")]
     public void RejectsMissingMalformedAndNormalizedDuplicates(string group)
     {
         var doc = Document();
@@ -177,6 +226,11 @@ public sealed class LaunchRankingSettingsTests
     [InlineData("interfaceSuffixes", "utilitySuffixes")]
     [InlineData("interfaceSuffixes", "shellSuffixes")]
     [InlineData("utilitySuffixes", "shellSuffixes")]
+    [InlineData("launcherSuffixes", "architectureSuffixes")]
+    [InlineData("launcherSuffixes", "supportSuffixes")]
+    [InlineData("launcherSuffixes", "interfaceSuffixes")]
+    [InlineData("launcherSuffixes", "utilitySuffixes")]
+    [InlineData("launcherSuffixes", "shellSuffixes")]
     public void RejectsNormalizedOverlapBetweenRoleGroups(string first, string second)
     {
         var doc = Document();

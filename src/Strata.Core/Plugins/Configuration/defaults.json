@@ -8,7 +8,8 @@
       "UPDATER", "CLI", "CMD", "BASH", "SHELL", "CONSOLE", "SERVER", "EDITOR", "TOOLS", "TOOL", "HOST"],
     "utilitySuffixes": ["CLI", "CONSOLE", "SERVER", "EDITOR", "TOOLS", "TOOL", "SERVICEEXT"],
     "interfaceSuffixes": ["UI", "GUI", "CLIENT"],
-    "shellSuffixes": ["BASH", "CMD"]
+    "shellSuffixes": ["BASH", "CMD"],
+    "launcherSuffixes": ["LAUNCHER"]
   },
   "executablePatterns": {
     "utility": "(?:setup|unins(?:tall(?:er)?)?\\d*|uninstall\\d*|install(?:er)?|updat(?:e|er)|patcher|crashreporter|crashhandler)(?:[._ 0-9-]*(?:x86|x64|arm64)?\\.exe)$",

@@ -190,7 +190,7 @@ for how matches combine with other evidence.
 
 Older deployed version 1 configurations without `recognition`,
 `executablePatterns` or `launchRanking`, or without the required recognition
-directory lists, fail validation.
+directory lists or `launchRanking.launcherSuffixes`, fail validation.
 When upgrading, use the new shipped file as the baseline and transfer any local
 settings after reviewing the new sections. Keep a backup of the old configuration
 and restart the application after updating the deployed file.
@@ -208,6 +208,14 @@ hypotheses. The shipped values are in [defaults.json](../../src/Strata.Core/Plug
 | `utilitySuffixes` | Tool endings such as `console` |
 | `interfaceSuffixes` | Interface endings such as `gui` |
 | `shellSuffixes` | Shell endings such as `bash` and `cmd` |
+| `launcherSuffixes` | Launcher endings such as `launcher` |
+
+For example, set `"launcherSuffixes": ["Launcher", "Start-Hub"]` to recognize
+`OrbitStartHub.exe` as a launcher in the Orbit folder. A single direct launcher
+can suggest a product. Beside `Orbit.exe` it stays a possible component, and
+the suffix alone cannot establish installation identity. Keep launcher endings
+distinct from support, architecture, utility, interface and shell endings.
+The auxiliary filename pattern still applies independently.
 
 Filename suffixes are matched against normalized executable stems. Directory
 architecture names come from `recognition.architectures` and describe location

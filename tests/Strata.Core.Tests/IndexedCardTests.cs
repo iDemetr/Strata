@@ -25,7 +25,7 @@ public sealed class IndexedCardTests
               "version": 1,
               "launchRanking": { "architectureSuffixes": ["X64"], "supportSuffixes": ["HELPER"],
                 "technicalNames": ["SERVICE"], "utilitySuffixes": ["CLI"],
-                "interfaceSuffixes": ["UI"], "shellSuffixes": ["CMD"] },
+                "interfaceSuffixes": ["UI"], "shellSuffixes": ["CMD"], "launcherSuffixes": ["Start-Hub"] },
               "executablePatterns": { "utility": "^utility$", "uninstaller": "^uninstaller[.]exe$",
                 "bareUninstall": "^bare$", "version": "^version$", "shipping": "^shipping$",
                 "updater": "^updater$", "auxiliary": "^auxiliary$", "sourceMaintenance": "^maintenance$" },
@@ -55,6 +55,26 @@ public sealed class IndexedCardTests
             """)!.AsObject();
         doc["legacyDetectors"] = definitions;
         return PluginSettings.Parse(Encoding.UTF8.GetBytes(doc.ToJsonString()));
+    }
+
+    [Fact]
+    public void ConfiguredLauncherBesideMainDoesNotCompeteForTheCard()
+    {
+        const string root = @"Q:\Fiction";
+        const string app = root + @"\Orbit";
+        const string main = app + @"\Orbit.exe";
+        const string launcher = app + @"\OrbitStartHub.exe";
+        var epoch = DateTimeOffset.UnixEpoch;
+        var index = new PathIndexDocument(1, [root], [
+            new(root, true, null, epoch, false), new(app, true, null, epoch, false),
+            new(main, false, epoch, epoch, false), new(launcher, false, epoch, epoch, false),
+            new(app + @"\Game.dll", false, epoch, epoch, false)
+        ], [], epoch);
+        var custom = Assert.Single(IndexedCards.Build(index, settings: Settings()).Cards.SelectMany(c => c.Instances));
+        Assert.Equal(main, custom.MainExecutable);
+        Assert.Equal(ExecutableRole.PossibleComponent, Assert.Single(custom.Executables, e => e.Path == launcher).Role);
+        Assert.DoesNotContain(IndexedCards.Build(index).Cards.SelectMany(c => c.Instances),
+            i => i.MainExecutable == main);
     }
 
     [Fact]

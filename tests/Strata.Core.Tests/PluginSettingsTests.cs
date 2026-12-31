@@ -111,7 +111,7 @@ public sealed class PluginSettingsTests
               "version": 1,
               "launchRanking": { "architectureSuffixes": ["X64"], "supportSuffixes": ["HELPER"],
                 "technicalNames": ["SERVICE"], "utilitySuffixes": ["CLI"],
-                "interfaceSuffixes": ["UI"], "shellSuffixes": ["CMD"] },
+                "interfaceSuffixes": ["UI"], "shellSuffixes": ["CMD"], "launcherSuffixes": ["LAUNCHER"] },
               "executablePatterns": { "utility": "^utility$", "uninstaller": "^uninstaller$",
                 "bareUninstall": "^bare$", "version": "^version$", "shipping": "^shipping$",
                 "updater": "^updater$", "auxiliary": "^auxiliary$", "sourceMaintenance": "^maintenance$" },

@@ -5,9 +5,29 @@ namespace CORE.Library;
 
 internal static class DiscoverySignals
 {
-    internal static bool IsLauncher(string path) => Path.GetFileName(path).EndsWith("launcher.exe", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsLauncher(string path, PluginSettings settings)
+    {
+        if (!Path.GetExtension(path.AsSpan()).Equals(".exe", StringComparison.OrdinalIgnoreCase)) return false;
+        var stem = Path.GetFileNameWithoutExtension(path.AsSpan());
+        // Match Normalize without allocating a new stem for every auxiliary check.
+        foreach (var suffix in settings.LaunchRanking.LauncherSuffixes)
+        {
+            var remaining = suffix.Length;
+            for (var i = stem.Length - 1; i >= 0; i--)
+            {
+                if (!char.IsLetterOrDigit(stem[i])) continue;
+                if (char.ToUpperInvariant(stem[i]) != suffix[--remaining]) break;
+                if (remaining == 0) return true;
+            }
+        }
+        return false;
+    }
     internal static bool IsUpdater(string path, PluginSettings? settings = null) => (settings ?? PluginSettings.Current).ExecutablePatterns.Updater.IsMatch(Path.GetFileName(path));
-    internal static bool IsAuxiliary(string path, PluginSettings? settings = null) => (settings ?? PluginSettings.Current).ExecutablePatterns.Auxiliary.IsMatch(Path.GetFileName(path));
+    internal static bool IsAuxiliary(string path, PluginSettings? settings = null)
+    {
+        settings ??= PluginSettings.Current;
+        return settings.ExecutablePatterns.Auxiliary.IsMatch(Path.GetFileName(path)) || IsLauncher(path, settings);
+    }
     internal static string Normalize(string value) =>
         new(value.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
     internal static bool IsArchitecture(string name, PluginSettings? settings = null) =>

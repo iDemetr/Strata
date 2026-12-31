@@ -159,7 +159,7 @@ public static class ApplicationDiscovery
         // A matching stem does not erase other possible applications in the same folder.
         // A launcher can itself be the user-facing product. Keep this weak
         // hypothesis only for a single direct launcher without another main.
-        var directLaunchers = launch.Where(f => DiscoverySignals.IsLauncher(f.Path) &&
+        var directLaunchers = launch.Where(f => DiscoverySignals.IsLauncher(f.Path, settings) &&
             StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(f.Path), folder.Path)).ToArray();
         var standaloneLauncher = folder.Depth == 1 && !folder.ParentHasExecutable &&
             directLaunchers.Length == 1 && !launch.Any(f => !directLaunchers.Contains(f) &&
