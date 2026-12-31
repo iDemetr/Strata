@@ -1,7 +1,9 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using CORE.History;
+using CORE.Indexing;
 using CORE.Library;
+using CORE.Modules;
 using CORE.Plugins.Installations;
 using Xunit;
 
@@ -9,6 +11,71 @@ namespace Strata.Core.Tests;
 
 public sealed class RootCatalogPassportTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NestedCatalogTargetHasOneCurrentPassportAcrossCollectionScopes(bool selectParent)
+    {
+        using var fixture = new ConfinedFixture();
+        var parent = fixture.DirectoryAt("Collection");
+        var suite = fixture.DirectoryAt("Collection/Suite");
+        var orbit = fixture.DirectoryAt("Collection/Suite/Orbit");
+        fixture.Write("Collection/Suite/Orbit/Orbit.exe", "fictional orbit"u8.ToArray());
+        var exe = fixture.PathFor("Collection/Suite/Orbit/Orbit.exe");
+        var catalog = fixture.FileAt("catalog.json");
+        var history = fixture.FileAt("history.json");
+        CatalogStore.Initialize(catalog);
+        var app = CatalogStore.Add(catalog, suite, @"Orbit\Orbit.exe");
+        var scope = selectParent ? parent : suite;
+        var snapshot = CollectionHistory.Update(scope, history, catalog);
+        Assert.Single(snapshot.Installations, i => i.MainExecutable == exe && i.CatalogId != null);
+        var passports = CollectionHistory.ListPassports(history);
+        var passport = Assert.Single(passports, p => p.InLatestSnapshot && p.Observations[^1].Executable == exe);
+        Assert.Equal(app.Id, passport.Id);
+        if (!selectParent)
+        {
+            Assert.Contains(CollectionHistory.LatestDiscoveryEvidence(history), e => e.Path == orbit);
+            Assert.True(Assert.Single(snapshot.Installations, i => i.PhysicalPath == orbit).PassportIdentityAmbiguous);
+        }
+
+        var db = fixture.FileAt("index.sqlite");
+        var index = PathIndex.Refresh(db, [scope]);
+        var search = PathIndex.SearchInstallation(db, suite, "Orbit.exe", IndexSearchMode.Name);
+        Assert.True(search.CoveredByRoot);
+        Assert.Equal(exe, Assert.Single(search.Entries).Path);
+        var products = CatalogStore.ReadCatalog(catalog);
+        var proofs = PathIndex.VerifyCatalog(index, products, p => p == exe);
+        var cards = ModuleRegistry.CreateBundled().BuildIndexedCards(index, catalog: products,
+            passports: passports, identityProofs: proofs);
+        var verified = Assert.Single(cards.Cards.SelectMany(c => c.Instances), i => i.State == "Verified");
+        Assert.Equal(exe, verified.MainExecutable);
+        Assert.Equal(passport.Id, verified.PassportId);
+    }
+
+    [Fact]
+    public void ConfirmingNestedExecutableRetiresOnlyItsTentativePassport()
+    {
+        using var fixture = new ConfinedFixture();
+        var suite = fixture.DirectoryAt("Suite");
+        var first = fixture.DirectoryAt("Suite/Orbit");
+        var second = fixture.DirectoryAt("Suite/OrbitCopy");
+        fixture.Write("Suite/Orbit/Orbit.exe", "first fictional copy"u8.ToArray());
+        fixture.Write("Suite/OrbitCopy/Orbit.exe", "second fictional copy"u8.ToArray());
+        var history = fixture.FileAt("history.json");
+        var catalog = fixture.FileAt("catalog.json");
+        CatalogStore.Initialize(catalog);
+        CollectionHistory.Update(suite, history, catalog);
+        var before = CollectionHistory.ListPassports(history);
+        var tentative = Assert.Single(before, p => p.Observations[^1].Path == first);
+        var independent = Assert.Single(before, p => p.Observations[^1].Path == second);
+        var app = CatalogStore.Add(catalog, suite, @"Orbit\Orbit.exe");
+        CollectionHistory.Update(suite, history, catalog);
+        var after = CollectionHistory.ListPassports(history);
+        Assert.False(Assert.Single(after, p => p.Id == tentative.Id).InLatestSnapshot);
+        Assert.True(Assert.Single(after, p => p.Id == independent.Id).InLatestSnapshot);
+        Assert.True(Assert.Single(after, p => p.Id == app.Id).InLatestSnapshot);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

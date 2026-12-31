@@ -49,7 +49,14 @@ public static partial class CollectionHistory
                      .Select(t => (e.Id, Path: Path.GetFullPath(Path.Combine(e.Path, t.Executable)))))
                  .GroupBy(t => t.Path, Paths).Where(g => g.Select(t => t.Id).Distinct().Count() > 1))
             foreach (var target in group) conflicted.Add(target.Id);
-        var result = observations.Where(i => i.PhysicalPath == null || !byPath.ContainsKey(i.PhysicalPath)).ToList();
+        // A catalog copy may select a nested executable. Keep discovery of its
+        // enclosing folder as evidence without issuing another passport for the
+        // same target. Other executables in that subtree remain independent.
+        var selectedTargets = available.Select(e => Path.GetFullPath(Path.Combine(e.Path, e.Executable)))
+            .ToHashSet(Paths);
+        var result = observations.Where(i => i.PhysicalPath == null || !byPath.ContainsKey(i.PhysicalPath))
+            .Select(i => i.CatalogId == null && i.MainExecutable != null && selectedTargets.Contains(i.MainExecutable)
+                ? i with { PassportIdentityAmbiguous = true } : i).ToList();
         foreach (var group in available.Where(e => conflicted.Contains(e.Id)).GroupBy(e => e.Path, Paths))
         {
             var observed = (discovered ?? observations).FirstOrDefault(i => Paths.Equals(i.PhysicalPath, group.Key));
