@@ -73,11 +73,10 @@ checking real path boundaries before and after resolving links. Do not run these
 tests against personal data.
 
 ```powershell
-dotnet test tests/Strata.Core.Tests --filter "FullyQualifiedName~BackupArchiveTests|FullyQualifiedName~CliBackupTests"
+dotnet test tests/Strata.Core.Tests --filter "FullyQualifiedName~BackupArchiveTests|FullyQualifiedName~CliBackupTests|FullyQualifiedName~EntityBackupTests|FullyQualifiedName~EntityContractTests"
 ```
 
-A passing filtered run covers these cases only. Full M4 acceptance also requires
-the shared entity adapter and isolated native scenarios.
+The filtered run covers the minimum M4 scenario, including the [shared selection adapter](Strata.Core.Tests/EntityBackupTests.cs). Advanced restore and automatic discovery are deferred.
 
 ## Synthetic CLI smoke
 

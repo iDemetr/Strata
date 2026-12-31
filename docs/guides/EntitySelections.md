@@ -61,5 +61,8 @@ Protection and suggestions confer no permission to modify a target.
 
 [EntityContractTests](../../tests/Strata.Core.Tests/EntityContractTests.cs) exercises
 the [shared contract](../specifications/Entities.md) with an unfamiliar detector.
-The archive preview only resolves resources.
-Archive I/O and restore belong to [M4](../specifications/Lifecycle.md#life-2--back-up-and-restore-selected-data).
+The archive preview resolves resources without reading source files.
+Pass the selection to `BackupArchive.Create` for M4 backup.
+Core rejects empty or unsupported selections and observation gaps, then rechecks source
+paths. Restore uses an explicit destination. See
+[LIFE-2](../specifications/Lifecycle.md#life-2--back-up-and-restore-selected-data).

@@ -10,7 +10,7 @@ status: live
 
 Users select applications, datasets or paths, create a self-contained ZIP, verify it and restore
 selected data after an application is removed. Start with a byte-verified restore to an empty
-disposable directory. Connect the verified entity model when available. Handle replacement and
+disposable directory. Connect the shared entity model. Handle replacement and
 deletion last.
 
 The acceptance sources are
@@ -22,8 +22,8 @@ verification.
 ## First delivery
 
 Work on `feature/m4-backup` in a separate worktree. Preserve other worktrees and existing changes.
-Deliver C# Core operations and a thin CLI using the existing plugin model. Keep the first slice
-small and independent of the unmerged M4.0 branch.
+Deliver C# Core operations and a thin CLI using the existing plugin model. The minimum
+delivery accepts manual paths and shared resource selections in Core.
 
 - Accept explicit files and folders from multiple roots. Deduplicate overlapping selections without
   merging independent copies with equal bytes. Include `Cache/slot.sav` with the journal off.
@@ -39,9 +39,8 @@ small and independent of the unmerged M4.0 branch.
   in-place replacement in this delivery. Never implicitly overwrite or delete. Reject unsafe paths,
   traversal, redirects and collisions. Report unsupported links explicitly and stop rather than
   silently skipping their contents.
-- Keep input compatible with shared resource selections. Add a thin adapter if the verified M4.0
-  contract is available, otherwise continue with manual paths. Do not depend on an unmerged branch
-  or create a second entity catalog.
+- Accept shared resource selections through a thin Core adapter. Reject unsupported resources
+  and observation gaps, then recheck source paths. Do not create a second entity catalog.
 - Prove a portable ZIP can be inspected, verified and restored without the Strata database. Use
   fictional files with duplicate names in different roots, Unicode, an empty file and a save in a
   cache. Compare bytes after removing sources from the isolated fixture. Corrupt archives must fail
@@ -50,7 +49,7 @@ small and independent of the unmerged M4.0 branch.
 Automatic discovery belongs to a separate engineering session. Its unknown game scenario should
 suggest saves, settings, mods, diagnostics and cache as distinct roles, preserving evidence and
 uncertainty. Defer advanced link handling, intelligent remapping, replacement and exact restore to
-the full plan below. Do not close #12 on first-delivery evidence.
+the full plan below. Minimum acceptance includes the entity adapter scenario.
 
 ## M4 scope
 
@@ -61,7 +60,7 @@ WinUI remain outside M4. Built-in backup and discovery remain independent of Lud
 
 ## Entity integration
 
-Use `ResourceSelection` when the verified M4.0 contract is available. `Subjects` carries entities
+Use the shared `ResourceSelection` contract. `Subjects` carries entities
 and facts, and `Items` carries resources. Inspect unsupported items, state and gaps. Recheck paths
 before copying. The proposed Core boundary accepts manual paths or selections and builds a
 `BackupPlan` containing roots, files, links, exclusions, protection and completeness. The entity
@@ -104,6 +103,8 @@ Preview the choice.
 
 ## Technical plan
 
+The broader plan includes deferred discovery, link handling, remapping, replacement and exact restore.
+
 ## M4.1 — Verify a portable ZIP
 
 Define `BackupPlan` and narrow format read/write operations in `Strata.Core/Backup`. Future formats
@@ -134,7 +135,7 @@ selected directory. Open a standalone ZIP directly. Provide results, errors and 
 complete unambiguous selection can be backed up in one command. Return required decisions for
 ambiguous selections. Inspection does not mutate data.
 
-Integrate the verified M4.0 adapter separately without modifying another worktree. Compare manual
+The minimum delivery integrates the M4.0 adapter. Compare manual
 and detector selections. Report unsupported resources and incomplete history. An old index cannot
 prove current existence or completeness. Journal gaps do not require enabling the journal.
 
@@ -170,7 +171,7 @@ replaced by a link, a new file after preview and both `Assets` restore choices.
 With journaling off, back up a fictional game including a cache save, change the original and
 simulate uninstall in isolation. Inspect and verify the standalone ZIP. Restore selected files and
 the complete selection and compare bytes. Also exercise a private project with multiple roots and
-shared resources using fictional data. Full acceptance requires the M4.0 adapter scenario. A manual
+shared resources using fictional data. Minimum acceptance requires the M4.0 adapter scenario. A manual
 run establishes only the independent slice.
 
 Follow the [mandatory safety invariant](../../AGENTS.md#mandatory-safety-invariant). Use mocks for

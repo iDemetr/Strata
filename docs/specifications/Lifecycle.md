@@ -61,9 +61,9 @@ preview and user choices and MUST NOT implicitly delete or overwrite data.
 Full exact restore is limited to fully covered directories and requires separate
 confirmation. The full plan retains link choices and smart paths. Recognition is
 handled in a separate session.
-The manual ZIP slice is implemented in Core and CLI. Its checks are described in the
-[test guide](../../tests/README.md#manual-backup-and-restore). Full M4 acceptance
-and entity integration remain pending.
+The ZIP slice accepts manual paths and shared resource selections in Core. The CLI exposes
+manual paths. See the [test guide](../../tests/README.md#manual-backup-and-restore) for
+checks. Advanced restore and automatic discovery remain outside this delivery.
 
 ## LIFE-3 — Separate normal uninstall from forced removal
 
