@@ -18,6 +18,7 @@ Read the [safety invariant](../AGENTS.md#mandatory-safety-invariant) before veri
 | --- | --- |
 | What does the product aim to do? | [Product brief](product/PROJECT.md) |
 | What does a term mean? | [Glossary](product/Glossary.md) |
+| What should Home show? | [Home dashboard](specifications/Dashboard.md), [D14](decisions/D14.md) |
 | Where is the implementation? | [Code map](architecture/CodeMap.md) |
 | Why was a choice made? | [Decision index](decisions/README.md), including [D8](decisions/D8.md) |
 | How is recognition work planned? | [Recognition plan](plans/RecognitionPlan.md) |
@@ -39,6 +40,7 @@ Research records observations and limits. Decisions record accepted trade-offs.
 | [Storage semantics](specifications/StorageSemantics.md) | [D12](decisions/D12.md) | [OwnershipTests](../tests/Strata.Core.Tests/OwnershipTests.cs) |
 | [Recognition](specifications/RecognitionSpecification.md) | [D8](decisions/D8.md) | [Recognition architecture](architecture/Recognition.md), [DiscoveryHypothesisTests](../tests/Strata.Core.Tests/DiscoveryHypothesisTests.cs) |
 | [Lifecycle](specifications/Lifecycle.md) | [D13](decisions/D13.md) | Agreed targets; validate each LIFE criterion before marking it verified |
+| [Home](specifications/Dashboard.md) | [D14](decisions/D14.md) | Visual and interaction checks unverified |
 
 ## Use current behavior
 

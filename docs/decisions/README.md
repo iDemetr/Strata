@@ -25,6 +25,7 @@ These records preserve binding choices and their costs. Status describes agreeme
 | [D11 Define coverage over the accessible disk namespace](D11.md) | Product | Accepted |
 | [D12 Interpret storage through evidence and unknowns](D12.md) | Product | Accepted |
 | [D13 Keep evidence collection and tracking selective](D13.md) | Product | Accepted |
+| [D14 Use Concept 5 as the provisional Home visual baseline](D14.md) | Product | Accepted |
 
 ## Record a decision
 
