@@ -53,3 +53,11 @@ and [D7](../../docs/decisions/D7.md) before reporting absence.
 In a fictional collection, check a product outside priority roots and an omitted journal interval.
 Keep both unknown until the same location and interval have been observed successfully.
 Compare with that successful observation before reporting absence.
+
+## P7 Skipping a missing source can make a partial backup look complete
+
+The former LIFE-2 wording allowed missing files to be skipped. Once selection is fixed,
+an unavailable source must fail the whole backup. Decide explicit exclusions before
+fixing the selection, preserve prior copies and report the failure. A partial archive
+must never count as full coverage for deletion.
+See the [backup plan](../../docs/plans/BackupPlan.md#first-delivery).

@@ -35,19 +35,32 @@ Disk images and operating system recovery are outside scope.
 
 For M4, users can select manually added or discovered files and directories through
 standalone [datasets](Entities.md) without a mandatory application binding.
-File backup is the M4 scope.
-Registry support is separate and deferred.
+The [approved M4 plan](../plans/BackupPlan.md) remains the reference for the full scope.
+The [first delivery](../plans/BackupPlan.md#first-delivery) targets the minimal
+file-backup subset. Registry support is separate and deferred.
 The built-in model, discovery and backup MUST work independently of Ludusavi and contain
 no Ludusavi-specific contracts.
 Future integration is possible only through an optional, user-selected plugin.
 
-Acceptance for [#12](https://github.com/iDemetr/Strata/issues/12) includes backup with
-the journal off, including a `Cache/slot.sav` file.
-Record the file inventory and checksums, and report and skip missing files.
-Save each file once across overlapping or redirected paths.
-A corrupt copy MUST fail verification.
-The backup MUST survive uninstall and support a byte-verified restore to a disposable location.
-Archive design, including ZIP/JSON and import, remains undecided.
+For the first delivery of [#12](https://github.com/iDemetr/Strata/issues/12), users MUST
+be able to back up arbitrary manually selected files or directories with the journal off
+and without an application binding, including `Cache/slot.sav`. A complete, valid selection
+MUST support backup in one user action.
+
+Each version MUST be one self-contained standard ZIP containing the inventory, checksums
+and portable paths where available, with original paths otherwise. The first delivery
+MUST deduplicate overlapping selections and explicitly reject unsupported redirects.
+Full M4 MUST deduplicate approved redirected paths. Verify before publishing.
+Any error, including an unavailable selected source, MUST fail the entire backup and
+report why. Preserve prior copies on failure. Decide explicit exclusions before fixing
+the selection. A missing selected source afterward is a failure.
+
+A corrupt copy MUST fail verification. The backup MUST survive uninstall and support
+a byte-verified restore to a disposable location. Ordinary restore MUST provide a
+preview and user choices and MUST NOT implicitly delete or overwrite data.
+Full exact restore is limited to fully covered directories and requires separate
+confirmation. The full plan retains link choices and smart paths. Recognition is
+handled in a separate session.
 Implementation and verification are pending.
 
 ## LIFE-3 — Separate normal uninstall from forced removal

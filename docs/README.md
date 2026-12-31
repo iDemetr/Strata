@@ -22,6 +22,7 @@ Read the [safety invariant](../AGENTS.md#mandatory-safety-invariant) before veri
 | Where is the implementation? | [Code map](architecture/CodeMap.md) |
 | Why was a choice made? | [Decision index](decisions/README.md), including [D8](decisions/D8.md) |
 | How is recognition work planned? | [Recognition plan](plans/RecognitionPlan.md) |
+| How is backup delivery planned? | [Backup plan](plans/BackupPlan.md), [first delivery](plans/BackupPlan.md#first-delivery) |
 | What did the topology study establish? | [Recognition topology](research/RecognitionTopology.md) |
 | What can recur? | [Pitfalls](../.agents/memory/PITFALLS.md), indexed by P-number |
 | How do I perform a recurring procedure? | [Project skills](../.agents/skills/) |
