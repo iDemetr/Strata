@@ -13,6 +13,7 @@ public sealed class IndexMonitor : IDisposable
     private bool metadataRefreshRequired = true;
     private string[] roots;
     private readonly bool allVolumes;
+    private VolumeTopology? boundTopology;
     private string? topologySignature;
     private bool topologyUnresolved;
     private string scope;
@@ -48,6 +49,7 @@ public sealed class IndexMonitor : IDisposable
         scope = PathIndex.MonitorScope(index);
         roots = index.Roots;
         allVolumes = index.AllVolumes && index.Topology != null;
+        boundTopology = index.Topology;
         gaps = [.. index.MonitorGaps ?? []];
         lastCheckpoint = index.MonitorCheckpointUtc ?? index.RefreshedUtc;
         lastReconcile = lastCheckpoint;
@@ -100,7 +102,7 @@ public sealed class IndexMonitor : IDisposable
             foreach (var root in roots) Gap(root, lastCheckpoint, now, "TopologyUnresolved");
         if (rebound.Length > 0)
         {
-            metadataRefreshRequired = true;
+            metadataInvalidations.UnionWith(rebound);
             foreach (var root in rebound) Gap(root, lastCheckpoint, now, "SourceRebound");
             rebound = [];
             reconcile = true;
@@ -220,12 +222,16 @@ public sealed class IndexMonitor : IDisposable
                     scope = PathIndex.MonitorScope(header);
                     topologySignature = observedSignature;
                     topologyUnresolved = false;
-                    if (!roots.SequenceEqual(header.Roots, StringComparer.OrdinalIgnoreCase))
-                    {
-                        rebound = header.Roots.Except(roots, StringComparer.OrdinalIgnoreCase).ToArray();
-                        roots = header.Roots;
-                    }
+                    // Bind replaces watchers when a mount changes owner, even if the
+                    // set of drive letters is unchanged. Recheck the subscription window.
+                    var comparison = new VolumeTopology.VolumeComparison(boundTopology, header.Topology!);
+                    var previousRoots = roots.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    rebound = header.Roots.Where(root => !previousRoots.Contains(root) ||
+                        !comparison.SameVolume(root)).ToArray();
+                    foreach (var root in rebound) Gap(root, lastCheckpoint, now, "SourceRebound");
+                    roots = header.Roots;
                     volumes.Bind(header with { Entries = [] });
+                    boundTopology = header.Topology;
                     notices = source.Connect(roots, Hint);
                     // A registration can fail after the listing, then recover before
                     // the next tick. Checkpoint the gap now and recheck that root.

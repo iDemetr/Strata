@@ -54,6 +54,58 @@ public sealed class MonitorVolumeTests
         public void Dispose() { }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SwappedDriveLettersRecheckWindowBetweenListingAndSubscription(bool offlineFirst)
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("swap.sqlite");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var source = new ModelVolumes
+        {
+            Volumes = [new("first", [@"Q:\"]), new("second", [@"R:\"]), new("stable", [@"S:\"])]
+        };
+        source.Listings[@"S:\"] = [new(@"S:\Editor.exe", false, now, SizeBytes: 4)];
+        var initial = PathIndex.BuildAllVolumes(source, source.VerifiedSource(source.Enumerate(now)), now: now);
+        source.Bind(initial);
+        PathIndex.WriteDatabase(db, initial, null);
+        var reads = new List<string>();
+        using var monitor = new IndexMonitor(db, source, (_, entry) =>
+        {
+            reads.Add(entry.Path);
+            return new(null, null, "PeEmpty");
+        });
+        monitor.Tick(now.AddSeconds(1));
+        if (offlineFirst)
+        {
+            source.Volumes = [new("stable", [@"S:\"])];
+            monitor.Tick(now.AddMilliseconds(1500));
+            Assert.True(PathIndex.Load(db).Entries.Single(e => e.Path == @"Q:\").Stale);
+        }
+        source.Volumes = [new("first", [@"R:\"]), new("second", [@"Q:\"]), new("stable", [@"S:\"])];
+        source.Listings[@"Q:\"] = [new(@"Q:\Changed.exe", false, now, SizeBytes: 4)];
+        monitor.Tick(now.AddSeconds(2));
+        Assert.Equal(2, PathIndex.Load(db).MonitorGaps!.Count(g => g.Reason == "SourceRebound"));
+        reads.Clear();
+        // No hint for changes made during watcher replacement.
+        source.Listings[@"R:\"] = [new(@"R:\Missed.dat", false, now, SizeBytes: 8)];
+        monitor.Tick(now.AddSeconds(3));
+        var saved = PathIndex.Load(db);
+        Assert.Contains(saved.Entries, e => e.Path == @"R:\Missed.dat" && !e.Stale);
+        Assert.Equal(@"Q:\Changed.exe", Assert.Single(reads));
+        var gaps = saved.MonitorGaps!.Where(g => g.Reason == "SourceRebound").OrderBy(g => g.Root).ToArray();
+        Assert.Equal(new[] { @"Q:\", @"R:\" }, gaps.Select(g => g.Root));
+        Assert.All(gaps, gap =>
+        {
+            Assert.Equal(now.AddMilliseconds(offlineFirst ? 1500 : 1000), gap.FromUtc);
+            Assert.Equal(now.AddSeconds(3), gap.UntilUtc);
+        });
+        source.ListingCount = 0;
+        monitor.Tick(now.AddSeconds(4));
+        Assert.Equal(0, source.ListingCount);
+    }
+
     [Fact]
     public void ReadableUnwatchedVolumeDoesNotReuseMetadataOrInvalidateOtherVolumes()
     {
