@@ -81,6 +81,10 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         if (cutoff is { } end && time >= end) return;
         if (time < traceStartedUtc) return;
         if (time < lastEventUtc) { Gap("Events out of order"); return; }
+        // The controller can still be draining after the final tracked exit.
+        // Later activity cannot belong to this tree, even if IDs are reused.
+        // Keep checking for events preceding that exit and for ETW loss.
+        if (!evidence.HasTrackedProcesses) return;
         lastEventUtc = time;
         if (h.Provider == Native.ProcessProvider)
         {

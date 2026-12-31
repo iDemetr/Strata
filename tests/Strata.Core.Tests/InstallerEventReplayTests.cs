@@ -124,7 +124,60 @@ public sealed class InstallerEventReplayTests
     }
 
     [Fact]
-    public void StopExcludesEventsAtCutoffAndLateLossDiscardsEarlierFiles()
+    public void UnrelatedActivityDuringDrainCannotInvalidateFinishedTree()
+    {
+        var r = new Replay();
+        r.StartChild(3, 20, 10);
+        r.Stop(4, 10);
+        r.Create(5, 20, 1, 11, @"Y:\Fiction\settings");
+        r.End(6, 1, 2);
+        r.Stop(7, 20);
+        Assert.True(r.State.CanStop);
+        r.StartChild(8, 20, 99);
+        r.Event(false, 19, 9, 20, 7, new() { ["Irp"] = 2, ["FileObject"] = 11 });
+        r.Create(10, 20, 3, 12, @"Y:\Fiction\unrelated");
+        r.End(11, 3, 2);
+        r.State.Complete();
+        r.State.Stop(T(12));
+        var report = r.Report();
+        Assert.Empty(report.Gaps);
+        Assert.Equal("Stopped", report.Status);
+        Assert.Equal(@"Y:\Fiction\settings", Assert.Single(report.Files).Path);
+        Assert.Equal(2, report.Processes!.Count);
+    }
+
+    [Fact]
+    public void DecoderExcludesEventsAtCutoffWhileTreeIsActive()
+    {
+        var r = new Replay();
+        var decoder = new InstallerEventDecoder(r.Evidence, reason => throw new InvalidOperationException(reason));
+        Native.Header Header(int second) => new()
+        {
+            Provider = Native.ProcessProvider, Event = new Native.Descriptor { Id = 2, Version = 1 },
+            Timestamp = T(second).UtcDateTime.ToFileTimeUtc()
+        };
+        r.StartChild(3, 20, 10);
+        decoder.Decode(Header(9), T(2), T(10), _ => 20, _ => "");
+        decoder.Decode(Header(10), T(2), T(10), _ => 10, _ => "");
+        Assert.False(r.Evidence.IsTracked(20, T(11)));
+        Assert.True(r.Evidence.IsTracked(10, T(11)));
+    }
+
+    [Fact]
+    public void LateEventBeforeFinalExitStillInvalidatesFinishedTree()
+    {
+        var r = new Replay();
+        r.Create(3, 10, 1, 11, @"X:\Fiction\completed");
+        r.End(4, 1, 2);
+        r.Stop(7, 10);
+        r.StartChild(8, 90, 99);
+        r.StartChild(6, 20, 10);
+        Assert.Contains("Events out of order", r.Report().Gaps);
+        Assert.Empty(r.Report().Files);
+    }
+
+    [Fact]
+    public void StopSkipsUnrelatedPayloadsAndLateLossDiscardsEarlierFiles()
     {
         var r = new Replay();
         r.Create(3, 10, 1, 11, @"X:\Fiction\file");
@@ -142,9 +195,9 @@ public sealed class InstallerEventReplayTests
         };
         ulong Number(string name) { reads++; return name == "ProcessID" ? 30UL : 99UL; }
         r.State.Decode(Header(9), Number, _ => "");
-        Assert.Equal(2, reads);
+        Assert.Equal(0, reads);
         r.State.Decode(Header(10), Number, _ => "");
-        Assert.Equal(2, reads);
+        Assert.Equal(0, reads);
         r.State.CheckLoss(1, 0, 0, T(12));
         var report = r.Report();
         Assert.Equal("Partial", report.Status);
