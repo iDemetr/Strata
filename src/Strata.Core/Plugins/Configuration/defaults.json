@@ -1,5 +1,25 @@
 {
   "version": 1,
+  "storageRoles": {
+    "saveFolders": ["Saves", "Save", "SaveGames", "Save Games", "Saved Games"],
+    "personalFolders": ["Documents", "My Documents", "Desktop", "Downloads", "Pictures", "Music", "Videos",
+      "Saved", "Profiles", "UserData", "Backup", "Backups", "Mods", "Modifications", "Screenshots"],
+    "personalExtensions": [".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".odt", ".ods", ".odp",
+      ".rtf", ".txt", ".md", ".csv", ".bak", ".backup", ".mp4", ".mp3", ".wav", ".mkv",
+      ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg"],
+    "saveExtensions": [".sav", ".save", ".savegame", ".saves"],
+    "settingsExtensions": [".json", ".xml", ".yaml", ".yml", ".ini", ".cfg", ".conf", ".config"],
+    "executableExtensions": [".exe", ".dll", ".sys", ".msi", ".com", ".bat", ".ps1"],
+    "resourceExtensions": [".zip", ".7z", ".db", ".sqlite", ".sqlite3"],
+    "settingsNames": ["settings", "config", "configuration", "preferences", "prefs", "options"],
+    "resourceNames": ["assets", "resources", "textures", "shaders", "locales"],
+    "resourceMedia": [".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".mp4", ".mp3", ".wav", ".mkv"],
+    "cacheFolders": ["Cache", "Caches"],
+    "tempFolders": ["Temp", "Tmp"],
+    "backupExtensions": [".bak", ".backup"],
+    "tempExtensions": [".tmp", ".temp"],
+    "logExtensions": [".log"]
+  },
   "launchRanking": {
     "architectureSuffixes": ["ARM64", "WIN64", "WIN32", "X64", "X86", "64", "86"],
     "supportSuffixes": ["HELPER", "BROKER", "GUARDIAN", "TRAY", "RENDERER", "CRASHHANDLER", "CRASHREPORTER",

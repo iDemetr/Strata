@@ -54,6 +54,8 @@ public sealed class IndexedCardTests
             }
             """)!.AsObject();
         doc["legacyDetectors"] = definitions;
+        doc["storageRoles"] = JsonNode.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,
+            "Plugins", "Configuration", "defaults.json")))!["storageRoles"]!.DeepClone();
         return PluginSettings.Parse(Encoding.UTF8.GetBytes(doc.ToJsonString()));
     }
 

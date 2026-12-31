@@ -36,7 +36,7 @@ public sealed partial class PluginSettings
                     continue;
                 }
 
-                if (property.Name is not ("recognition" or "launchRanking" or "folders" or "environment" or "artifacts") ||
+                if (property.Name is not ("recognition" or "launchRanking" or "folders" or "environment" or "artifacts" or "storageRoles") ||
                     property.Value.ValueKind != JsonValueKind.Object)
                     throw new InvalidDataException("Invalid plugin settings additions.");
 
@@ -44,6 +44,9 @@ public sealed partial class PluginSettings
                     ?? throw new InvalidDataException("Missing plugin settings section.");
                 foreach (var member in property.Value.EnumerateObject())
                 {
+                    if (property.Name == "storageRoles" &&
+                        (member.Value.ValueKind != JsonValueKind.Array || member.Value.GetArrayLength() == 0))
+                        throw new InvalidDataException("Storage role additions must be nonempty arrays.");
                     if (property.Name == "artifacts" &&
                         member.Name is not ("packageExtensions" or "nugetExtensions" or "pluginExtensions"))
                         throw new InvalidDataException("Invalid artifact additions.");

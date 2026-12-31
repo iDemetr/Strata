@@ -13,6 +13,12 @@ public sealed record ScanSettings(short MaxScanDepth, short MaxDataScanDepth, sh
 public sealed record LegacyScanRoot(ESourceType Type, string Path);
 public sealed record FolderSettings(FrozenSet<string> Containers, FrozenSet<string> Excluded,
     FrozenSet<string> Support, FrozenSet<string> Cache, FrozenSet<string> Plugin, FrozenSet<string> Artifact);
+public sealed record StorageRoleSettings(FrozenSet<string> SaveFolders, FrozenSet<string> PersonalFolders,
+    FrozenSet<string> PersonalExtensions, FrozenSet<string> SaveExtensions, FrozenSet<string> SettingsExtensions,
+    FrozenSet<string> ExecutableExtensions, FrozenSet<string> ResourceExtensions, FrozenSet<string> SettingsNames,
+    FrozenSet<string> ResourceNames, FrozenSet<string> ResourceMedia, FrozenSet<string> CacheFolders,
+    FrozenSet<string> TempFolders, FrozenSet<string> BackupExtensions, FrozenSet<string> TempExtensions,
+    FrozenSet<string> LogExtensions);
 public sealed record RecognitionSettings(FrozenSet<string> GameMarkers, FrozenSet<string> PlatformApis,
     FrozenSet<string> TechnicalDirectories, FrozenSet<string> Architectures, FrozenSet<string> SupportDirectories,
     FrozenSet<string> BinaryDirectories, FrozenSet<string> InterfaceDirectories);
@@ -42,6 +48,7 @@ public sealed partial class PluginSettings
     public ImmutableArray<LegacyScanRoot> LegacyScanRoots { get; }
     public FrozenDictionary<string, ImmutableArray<string>> Environment { get; }
     public FolderSettings Folders { get; }
+    public StorageRoleSettings StorageRoles { get; }
     public RecognitionSettings Recognition { get; }
     public LaunchRankingSettings LaunchRanking { get; }
     public ExecutablePatternSettings ExecutablePatterns { get; }
@@ -62,6 +69,13 @@ public sealed partial class PluginSettings
         Environment = doc.Environment!.ToFrozenDictionary(p => p.Key, p => p.Value.ToImmutableArray(), StringComparer.Ordinal);
         var f = doc.Folders!;
         Folders = new(Set(f.Containers), Set(f.Excluded), Set(f.Support), Set(f.Cache), Set(f.Plugin), Set(f.Artifact));
+        var roles = doc.StorageRoles!;
+        StorageRoles = new(Set(roles.SaveFolders), Set(roles.PersonalFolders),
+            Set(roles.PersonalExtensions!.Concat(roles.ResourceMedia!).Concat(roles.BackupExtensions!).ToArray()),
+            Set(roles.SaveExtensions), Set(roles.SettingsExtensions), Set(roles.ExecutableExtensions),
+            Set(roles.ResourceExtensions), Set(roles.SettingsNames), Set(roles.ResourceNames),
+            Set(roles.ResourceMedia), Set(roles.CacheFolders), Set(roles.TempFolders),
+            Set(roles.BackupExtensions), Set(roles.TempExtensions), Set(roles.LogExtensions));
         var r = doc.Recognition!;
         ExecutablePatterns = new(doc.ExecutablePatterns!);
         Recognition = new(Set(r.GameMarkers), Set(r.PlatformApis), Set(r.TechnicalDirectories!.Select(DiscoverySignals.Normalize).ToArray()),
@@ -140,8 +154,24 @@ public sealed partial class PluginSettings
         if (doc is null || doc.Version != 1 || doc.Scan is null || doc.Environment is null ||
             doc.Folders is null || doc.Artifacts is null || doc.Profiles is null || doc.LegacyDetectors is null ||
             doc.ApplicationRules is null || doc.ArtifactRules is null || doc.Recognition is null ||
-            doc.ExecutablePatterns is null || doc.LaunchRanking is null)
+            doc.ExecutablePatterns is null || doc.LaunchRanking is null || doc.StorageRoles is null)
             throw new InvalidDataException("Incomplete or unsupported plugin settings.");
+        var roles = doc.StorageRoles;
+        foreach (var list in new[] { roles.SaveFolders, roles.PersonalFolders, roles.SettingsNames,
+                     roles.ResourceNames, roles.CacheFolders, roles.TempFolders })
+        {
+            ValidateStrings(list);
+            if (list!.Any(n => !LiteralFileName(n)))
+                throw new InvalidDataException("Invalid storage role names.");
+        }
+        foreach (var list in new[] { roles.PersonalExtensions, roles.SaveExtensions, roles.SettingsExtensions,
+                     roles.ExecutableExtensions, roles.ResourceExtensions, roles.ResourceMedia,
+                     roles.BackupExtensions, roles.TempExtensions, roles.LogExtensions })
+        {
+            ValidateStrings(list);
+            if (list!.Any(n => !Extension(n)))
+                throw new InvalidDataException("Invalid storage role extensions.");
+        }
         var s = doc.Scan;
         if (s.MaxScanDepth is null or < 0 or > 16 || s.MaxDataScanDepth is null or < 0 or > 16 ||
             s.MaxAppIndexerDepth is null or < 0 or > 16 || s.AppLazyIndexerDepth is null or < 0 or > 16)
@@ -273,7 +303,13 @@ public sealed partial class PluginSettings
         FolderDocument? Folders, ArtifactDocument? Artifacts, ProfileDocument[]? Profiles,
         Dictionary<string, JsonElement>? LegacyDetectors, ApplicationDocument[]? ApplicationRules,
         ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots, RecognitionDocument? Recognition,
-        InstallerCandidateDocument? InstallerCandidates, ExecutablePatternDocument? ExecutablePatterns, LaunchRankingDocument? LaunchRanking);
+        InstallerCandidateDocument? InstallerCandidates, ExecutablePatternDocument? ExecutablePatterns, LaunchRankingDocument? LaunchRanking,
+        StorageRoleDocument? StorageRoles);
+    private sealed record StorageRoleDocument(string[]? SaveFolders, string[]? PersonalFolders,
+        string[]? PersonalExtensions, string[]? SaveExtensions, string[]? SettingsExtensions,
+        string[]? ExecutableExtensions, string[]? ResourceExtensions, string[]? SettingsNames,
+        string[]? ResourceNames, string[]? ResourceMedia, string[]? CacheFolders, string[]? TempFolders,
+        string[]? BackupExtensions, string[]? TempExtensions, string[]? LogExtensions);
     private sealed record LaunchRankingDocument(string[]? ArchitectureSuffixes, string[]? SupportSuffixes,
         string[]? TechnicalNames, string[]? UtilitySuffixes, string[]? InterfaceSuffixes, string[]? ShellSuffixes,
         string[]? LauncherSuffixes);

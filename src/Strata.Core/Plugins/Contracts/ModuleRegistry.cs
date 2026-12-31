@@ -17,6 +17,7 @@ public sealed partial class ModuleRegistry
     private readonly Dictionary<string, IStrataModule> modules = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> disabled = new(StringComparer.OrdinalIgnoreCase);
     internal PluginSettings Settings { get; }
+    public StorageRoleSettings StorageRoles => Settings.StorageRoles;
 
     private ModuleRegistry(PluginSettings settings) => Settings = settings;
 

@@ -132,13 +132,14 @@ The factory does not change global settings, persist the document or provide a U
 
 The CLI and desktop also read an optional `Plugins/Configuration/additions.json`
 beside `defaults.json` at startup. The application neither ships nor writes this
-file. Use UTF-8 JSON with version 1. For example, this adds a launcher suffix
-and an application rule for a fictional product.
+file. Use UTF-8 JSON with version 1. This example adds a launcher suffix,
+two storage hints and an application rule for a fictional product.
 
 ```json
 {
   "version": 1,
   "launchRanking": { "launcherSuffixes": ["Start-Hub"] },
+  "storageRoles": { "saveExtensions": [".checkpoint"], "logExtensions": [".journalx"] },
   "applicationRules": [
     { "id": "orbit-profiles", "folder": "Profiles", "file": "*.profile", "role": "UserData", "owner": "Example Orbit" }
   ]
@@ -146,7 +147,7 @@ and an application rule for a fictional product.
 ```
 
 Additions append to `applicationRules`, `artifactRules`, `profiles`, the existing
-arrays under `recognition`, `launchRanking`, `folders` and `environment`, and
+arrays under `recognition`, `launchRanking`, `folders`, `storageRoles` and `environment`, and
 `artifacts.packageExtensions`, `artifacts.nugetExtensions` and
 `artifacts.pluginExtensions`. They cannot replace existing values. Each input
 file and the merged document must be at most 256 KiB. Package, NuGet and
@@ -157,6 +158,20 @@ file and restart to recover.
 Core callers can pass both UTF-8 documents to
 `ModuleRegistry.CreateBundledFromSettings(byte[] utf8Json, byte[] additions)`.
 The resulting registry uses the merged settings without changing global settings.
+
+## Storage roles
+
+The required `storageRoles` section in [defaults.json](../../src/Strata.Core/Plugins/Configuration/defaults.json)
+defines file and folder hints for the index. Use literal names and single extensions
+with a leading dot. Each list accepts 1–256 unique values, ignoring case.
+When updating an older full settings file, copy this section from the bundled defaults.
+
+With the example above, `index role` recognizes `Cache\slot.checkpoint.tmp` as a
+save. The storage map excludes it from candidates and groups `run.journalx.2.gz`
+under `.journalx`. Backup and resource media extensions also count as potential
+personal content. A hint cannot establish ownership or authorize removal.
+To preview local rules in Core, pass `registry.StorageRoles` to
+`StorageRoles.Explain(path, rules)` or `StorageMap.Build(index, scope, rules)`.
 
 ## Recognition settings
 

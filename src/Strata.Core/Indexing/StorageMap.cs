@@ -1,3 +1,5 @@
+using CORE.Plugins.Configuration;
+
 namespace CORE.Indexing;
 
 public sealed record StorageDirectory(string Path, long FreshKnownBytes, long StaleKnownBytes,
@@ -46,15 +48,22 @@ public static class StorageMap
         public readonly Totals Candidates = new();
     }
 
-    public static StorageMapReport Build(PathIndexDocument index, string? installationPath = null)
+    public static StorageMapReport Build(PathIndexDocument index, string? installationPath = null) =>
+        Build(index, installationPath, PluginSettings.Current.StorageRoles);
+
+    public static StorageMapReport Build(PathIndexDocument index, string? installationPath, StorageRoleSettings rules)
     {
         ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(rules);
         var scope = installationPath == null ? null : PathIndex.ResolveSavedScope(index,
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(installationPath)));
-        return BuildResolved(index, scope);
+        return BuildResolved(index, scope, rules);
     }
 
-    internal static StorageMapReport BuildResolved(PathIndexDocument index, string? scope)
+    internal static StorageMapReport BuildResolved(PathIndexDocument index, string? scope) =>
+        BuildResolved(index, scope, PluginSettings.Current.StorageRoles);
+
+    private static StorageMapReport BuildResolved(PathIndexDocument index, string? scope, StorageRoleSettings rules)
     {
         bool InScope(string path) => scope == null || Within(scope, path);
         var covered = scope == null ? index.Roots.Length > 0 : index.Roots.Any(root => Within(root, scope));
@@ -71,8 +80,9 @@ public static class StorageMap
             if (entry.SizeBytes is < 0) throw new InvalidDataException("Negative logical file size.");
             all.Add(entry);
             var name = Path.GetFileName(entry.Path);
-            var kind = CandidateKind(entry.Path, name);
-            var extension = StorageRoles.IsLog(name) ? ".log" : Path.GetExtension(name).ToLowerInvariant();
+            var logExtension = StorageRoles.LogExtension(name, rules);
+            var kind = CandidateKind(entry.Path, name, rules, logExtension);
+            var extension = (logExtension ?? Path.GetExtension(name)).ToLowerInvariant();
             if (extension.Length == 0) extension = "(none)";
             if (!types.TryGetValue(extension, out var type)) types.Add(extension, type = new());
             type.Add(entry);
@@ -112,13 +122,18 @@ public static class StorageMap
             scope == null ? index.Issues : index.Issues.Where(i => Within(scope, i.Path) || Within(i.Path, scope)).ToArray());
     }
 
-    internal static string? CandidateKind(string path, string name)
+    internal static string? CandidateKind(string path, string name) =>
+        CandidateKind(path, name, PluginSettings.Current.StorageRoles);
+
+    internal static string? CandidateKind(string path, string name, StorageRoleSettings rules) =>
+        CandidateKind(path, name, rules, StorageRoles.LogExtension(name, rules));
+
+    private static string? CandidateKind(string path, string name, StorageRoleSettings rules, string? logExtension)
     {
-        if (StorageRoles.IsProtected(path, name)) return null;
-        if (StorageRoles.IsLog(name)) return "Log";
-        if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
-            name.EndsWith(".temp", StringComparison.OrdinalIgnoreCase)) return "Temporary";
-        if (StorageRoles.HasCacheOrTempFolder(path))
+        if (StorageRoles.IsProtected(path, name, rules)) return null;
+        if (logExtension != null) return "Log";
+        if (rules.TempExtensions.Contains(Path.GetExtension(name))) return "Temporary";
+        if (StorageRoles.HasCacheOrTempFolder(path, rules))
             return "CacheOrTemporary";
         return null;
     }

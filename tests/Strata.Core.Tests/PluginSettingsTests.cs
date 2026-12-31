@@ -169,6 +169,8 @@ public sealed class PluginSettingsTests
             }
             """)!.AsObject();
         doc["legacyDetectors"] = definitions;
+        doc["storageRoles"] = JsonNode.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,
+            "Plugins", "Configuration", "defaults.json")))!["storageRoles"]!.DeepClone();
         return doc;
     }
 
