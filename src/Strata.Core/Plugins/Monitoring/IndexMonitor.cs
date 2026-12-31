@@ -10,7 +10,7 @@ public sealed class IndexMonitor : IDisposable
     private readonly string path;
     private readonly IMonitorSource source;
     private readonly Func<PathIndexDocument, IndexEntry, IndexMetadata>? readMetadata;
-    private bool metadataRefreshRequired = true;
+    private bool metadataRefreshRequired;
     private string[] roots;
     private readonly bool allVolumes;
     private VolumeTopology? boundTopology;
@@ -45,6 +45,9 @@ public sealed class IndexMonitor : IDisposable
         this.path = Path.GetFullPath(path);
         this.source = source;
         this.readMetadata = readMetadata;
+        // A plain startup preserves cached observations. Actual event loss
+        // invalidates them even when the operator did not request new reads.
+        metadataRefreshRequired = readMetadata != null;
         var index = PathIndex.Status(path).Header;
         scope = PathIndex.MonitorScope(index);
         roots = index.Roots;

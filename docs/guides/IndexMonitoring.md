@@ -131,6 +131,15 @@ unavailable sources and periodic reconciliation can cause fresh listings.
 Intervals without events remain gaps even after a successful listing. Offline
 observations remain stale. All-volume indexes also check volume topology;
 mount reuse must not transfer old evidence to a different volume.
+When two volumes exchange drive letters, the monitor records a `SourceRebound`
+gap for each affected root. The next cycle checks for changes missed between
+the directory listing and the new subscriptions.
+
+Without `--metadata`, startup can reuse cached PE and shortcut observations for
+unchanged files. After queue overflow, a notification with no path or an
+interrupted cycle, the next successful reconciliation invalidates those
+observations across all monitored roots. Cards stop using the old shortcut
+targets. Entries that could not be listed retain their history as stale.
 
 If a file moves and the original name is reused in the same batch, the monitor
 checks the listing again and records a `ReconciledWithoutEvents` gap. It does

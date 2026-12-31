@@ -269,14 +269,15 @@ public sealed class IndexMonitorTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SameStatHintsInvalidateOnlyDirectMetadataEvenDuringReconciliation(bool forceReconcile)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void SameStatHintsInvalidateOnlyDirectMetadataUnlessEventsWereLost(bool periodic, bool overflow)
     {
         using var fixture = new ConfinedFixture();
         var database = fixture.FileAt("metadata.sqlite");
         var root = fixture.PathFor("fictional");
-        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var now = DateTimeOffset.UtcNow.AddMinutes(-10);
         var exe = Path.Combine(root, "first.exe");
         var link = Path.Combine(root, "second.lnk");
         var other = Path.Combine(root, "other.exe");
@@ -293,13 +294,16 @@ public sealed class IndexMonitorTests
         monitor.Tick(now.AddSeconds(1));
         source.Send(exe, IndexChangeKind.Modify);
         source.SendMove(link, exe);
-        if (forceReconcile) source.Send(null, IndexChangeKind.Offline);
-        monitor.Tick(now.AddSeconds(2));
+        if (overflow) source.Send(null, IndexChangeKind.Offline);
+        var checkpoint = periodic ? now.AddMinutes(6) : now.AddSeconds(2);
+        monitor.Tick(checkpoint);
         var saved = PathIndex.Load(database);
         Assert.Null(Assert.Single(saved.Entries, e => e.Path == exe).Metadata);
         Assert.Null(Assert.Single(saved.Entries, e => e.Path == link).Metadata);
-        Assert.Equal("PeEmpty", Assert.Single(saved.Entries, e => e.Path == other).Metadata?.Issue);
-        Assert.Empty(PathIndex.ReadJournal(saved, now.AddSeconds(2)));
+        var untouched = Assert.Single(saved.Entries, e => e.Path == other);
+        if (overflow) Assert.Equal(MetadataAbsence.Invalidated, untouched.MissingMetadata);
+        else Assert.Equal("PeEmpty", untouched.Metadata?.Issue);
+        Assert.Empty(PathIndex.ReadJournal(saved, checkpoint));
     }
 
     [Fact]

@@ -87,14 +87,61 @@ public sealed class MonitorMetadataRefreshTests
 
     private sealed class Volumes : IVolumeMonitorSource
     {
+        public Action<MonitorHint>? Notify;
         public readonly Dictionary<string, IndexNode[]> Listings = new(StringComparer.OrdinalIgnoreCase);
         public VolumeEnumeration Enumerate(DateTimeOffset observedUtc) => new([new("fictional", [@"Q:\"])], []);
         public IPathIndexSource VerifiedSource(VolumeEnumeration observation) => this;
         public void Bind(PathIndexDocument header) { }
-        public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> notify) =>
-            roots.Select(r => new MonitorNotice(r, "Watching")).ToArray();
+        public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> notify)
+        {
+            Notify = notify;
+            return roots.Select(r => new MonitorNotice(r, "Watching")).ToArray();
+        }
         public IReadOnlyList<IndexNode> ReadDirectory(string path) => Listings.TryGetValue(path, out var nodes) ? nodes : [];
         public void Dispose() { }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void EventLossWithoutMetadataReaderDropsUnverifiedCardEvidence(bool allVolumes, bool overflow)
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("lost.sqlite");
+        const string root = @"Q:\";
+        const string exe = @"Q:\Editor.exe";
+        const string link = @"Q:\Editor.lnk";
+        const string other = @"Q:\Other.exe";
+        var source = new Volumes();
+        source.Listings[root] = [new(exe, false, Time, SizeBytes: 4), new(link, false, Time, SizeBytes: 4),
+            new(other, false, Time, SizeBytes: 4)];
+        var index = allVolumes ? PathIndex.BuildAllVolumes(source, source, now: Time)
+            : PathIndex.Build([root], source, now: Time);
+        PathIndex.WriteDatabase(db, index with
+        {
+            Entries = index.Entries.Select(e => e.Path == exe ? e with { Metadata = new(null, null, "PeEmpty") }
+                : e.Path == link ? e with { Metadata = new(null, exe, null) } : e).ToArray()
+        }, null);
+        using var monitor = new IndexMonitor(db, source);
+        monitor.Tick(Time.AddSeconds(1));
+        string[] Evidence() => IndexedCards.Build(PathIndex.Load(db)).Cards.SelectMany(c => c.Instances)
+            .SelectMany(i => i.Executables).Single(e => e.Path == exe).Evidence.ToArray();
+        Assert.Contains("Shortcut references this path: " + link, Evidence());
+        source.Notify!(new(null, overflow ? IndexChangeKind.Offline : IndexChangeKind.Modify));
+        monitor.Tick(Time.AddSeconds(2));
+        var saved = PathIndex.Load(db);
+        Assert.Contains(saved.MonitorGaps!, g => g.Reason == (overflow ? "EventOverflow" : "ReconciledWithoutEvents"));
+        foreach (var path in new[] { exe, link })
+        {
+            var entry = saved.Entries.Single(e => e.Path == path);
+            Assert.False(entry.Stale);
+            Assert.Null(entry.Metadata);
+            Assert.Equal(MetadataAbsence.Invalidated, entry.MissingMetadata);
+        }
+        Assert.Equal(MetadataAbsence.NotRequested, saved.Entries.Single(e => e.Path == other).MissingMetadata);
+        Assert.DoesNotContain("Shortcut references this path: " + link, Evidence());
     }
 
     [Fact]

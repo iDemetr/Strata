@@ -30,7 +30,9 @@ public static partial class PathIndex
         var previous = OpenForUpdate(path, out var revision, progress);
         CheckMonitorScope(previous, scope);
         var rebuilt = BuildAllVolumesCore(new FixedTopologySource(observation), source, previous, now, path, progress);
-        rebuilt = RestoreMonitorMetadata(previous, rebuilt, true, progress, metadataInvalidations) with {
+        if (!refreshAllMetadata)
+            rebuilt = RestoreMonitorMetadata(previous, rebuilt, true, progress, metadataInvalidations);
+        rebuilt = rebuilt with {
             MonitorGaps = previous.MonitorGaps, MonitorCheckpointUtc = previous.MonitorCheckpointUtc
         };
         rebuilt = RefreshMonitorMetadata(rebuilt, readMetadata, refreshAllMetadata, progress);
@@ -152,7 +154,8 @@ public static partial class PathIndex
         var rebuilt = previous.Roots.Length == 0 ? previous :
             BuildCore(previous.Roots, source, previous, now, path, null, progress) with
             { AllVolumes = previous.AllVolumes, Topology = previous.Topology };
-        rebuilt = RestoreMonitorMetadata(previous, rebuilt, false, progress, metadataInvalidations);
+        if (!refreshAllMetadata)
+            rebuilt = RestoreMonitorMetadata(previous, rebuilt, false, progress, metadataInvalidations);
         rebuilt = RefreshMonitorMetadata(rebuilt, readMetadata, refreshAllMetadata, progress);
         progress.Check();
         SaveCore(path, rebuilt, revision, true, previous, progress);
