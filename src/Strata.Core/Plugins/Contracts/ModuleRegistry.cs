@@ -29,6 +29,14 @@ public sealed partial class ModuleRegistry
         return CreateBundled(PluginSettings.Parse(utf8Json));
     }
 
+    /// <summary>Validates a complete settings document and local additions for this registry only.</summary>
+    public static ModuleRegistry CreateBundledFromSettings(byte[] utf8Json, byte[] additions)
+    {
+        ArgumentNullException.ThrowIfNull(utf8Json);
+        ArgumentNullException.ThrowIfNull(additions);
+        return CreateBundled(PluginSettings.ParseWithAdditions(utf8Json, additions));
+    }
+
     internal static ModuleRegistry CreateBundled(PluginSettings settings, CORE.Indexing.IVolumeTopologySource? testTopology = null,
         Func<string, string, bool>? testMatches = null)
     {

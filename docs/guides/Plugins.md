@@ -102,10 +102,8 @@ is copied under `Plugins/Configuration` beside the application. It contains scan
 limits, environment variable names, folder and artifact signals, profiles, legacy
 detectors, and declarative application and artifact rules.
 
-Settings are loaded once at startup and validated. Missing or invalid settings
-stop initialization. Preserve the version and schema when editing the deployed
-file, then restart the application to load changes. Keep a copy of the defaults
-when experimenting in an isolated installation. Scan depth limits and exclusion
+Settings are loaded once at startup and validated. Missing or invalid defaults
+stop initialization. Restart the application to load changes. Scan depth limits and exclusion
 patterns affect discovery and cannot establish complete volume coverage.
 Configured application rules appear as the `configured-applications` pack.
 Their optional `parentFile` follows the same matching rules as local packs.
@@ -129,6 +127,36 @@ to validate a complete UTF-8 settings document and create a registry with those
 settings. Pass that registry to `ApplicationDiscovery.Browse`, `FolderInspector.Inspect`,
 or indexed cards, or use its `Suggest` method. Settings apply to that registry only.
 The factory does not change global settings, persist the document or provide a UI.
+
+## Local additions
+
+The CLI and desktop also read an optional `Plugins/Configuration/additions.json`
+beside `defaults.json` at startup. The application neither ships nor writes this
+file. Use UTF-8 JSON with version 1. For example, this adds a launcher suffix
+and an application rule for a fictional product.
+
+```json
+{
+  "version": 1,
+  "launchRanking": { "launcherSuffixes": ["Start-Hub"] },
+  "applicationRules": [
+    { "id": "orbit-profiles", "folder": "Profiles", "file": "*.profile", "role": "UserData", "owner": "Example Orbit" }
+  ]
+}
+```
+
+Additions append to `applicationRules`, `artifactRules`, `profiles`, the existing
+arrays under `recognition`, `launchRanking`, `folders` and `environment`, and
+`artifacts.packageExtensions`, `artifacts.nugetExtensions` and
+`artifacts.pluginExtensions`. They cannot replace existing values. Each input
+file and the merged document must be at most 256 KiB. Package, NuGet and
+plugin extension lists must be disjoint even when case differs. Invalid settings or
+duplicates in the merged settings stop startup. Remove or correct the additions
+file and restart to recover.
+
+Core callers can pass both UTF-8 documents to
+`ModuleRegistry.CreateBundledFromSettings(byte[] utf8Json, byte[] additions)`.
+The resulting registry uses the merged settings without changing global settings.
 
 ## Recognition settings
 

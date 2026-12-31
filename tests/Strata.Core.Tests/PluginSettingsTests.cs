@@ -13,6 +13,34 @@ namespace Strata.Core.Tests;
 public sealed class PluginSettingsTests
 {
     [Fact]
+    public void StartupLoadsLocalRulesOnlyWhenPresentAndLeavesDefaultsIntact()
+    {
+        using var fixture = new ConfinedFixture();
+        var defaults = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Plugins", "Configuration", "defaults.json"));
+        Assert.Throws<FileNotFoundException>(() => PluginSettings.Load(fixture.Root));
+        fixture.Write("defaults.json", defaults);
+        var original = PluginSettings.Load(fixture.Root);
+        var json = """{"version":1,"launchRanking":{"launcherSuffixes":["Fiction-Hub"]}}""";
+        fixture.Write("additions.json", [.. Encoding.UTF8.Preamble, .. Encoding.UTF8.GetBytes(json)]);
+        var loaded = PluginSettings.Load(fixture.Root);
+        Assert.Equal(original.LaunchRanking.LauncherSuffixes.Append("FICTIONHUB"), loaded.LaunchRanking.LauncherSuffixes);
+        Assert.Equal(defaults, File.ReadAllBytes(fixture.PathFor("defaults.json")));
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("oversized")]
+    [InlineData("directory")]
+    public void InvalidLocalFileCannotSilentlyDisableCustomRules(string kind)
+    {
+        using var fixture = new ConfinedFixture();
+        fixture.Write("defaults.json", File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Plugins", "Configuration", "defaults.json")));
+        if (kind == "directory") fixture.DirectoryAt("additions.json");
+        else fixture.Write("additions.json", kind == "empty" ? [] : new byte[256 * 1024 + 1]);
+        Assert.Throws<InvalidDataException>(() => PluginSettings.Load(fixture.Root));
+    }
+
+    [Fact]
     public void BundledRegistriesKeepTheirSettingsSeparateAcrossPublicCalls()
     {
         using var fixture = new ConfinedFixture();

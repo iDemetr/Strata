@@ -33,7 +33,7 @@ public sealed record ApplicationRuleSettings(string Id, string Folder, string Fi
 public sealed record ArtifactRuleSettings(string Id, string? Folder, string File, DiscoveredArtifactKind Kind);
 
 /// <summary>Validated, immutable settings for bundled plugins. Loading never executes configuration.</summary>
-public sealed class PluginSettings
+public sealed partial class PluginSettings
 {
     private static readonly object Gate = new();
     private static PluginSettings? current;
@@ -85,25 +85,43 @@ public sealed class PluginSettings
 
     private static FrozenSet<string> Set(string[]? values) => (values ?? []).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Loads the shipped settings once. Missing or invalid settings stop initialization.</summary>
+    /// <summary>Publishes the validated defaults and optional local additions once per process.</summary>
     public static PluginSettings Initialize()
     {
         lock (Gate)
         {
             if (current is not null) return current;
-            var path = Path.Combine(AppContext.BaseDirectory, "Plugins", "Configuration", "defaults.json");
-            using var stream = File.OpenRead(path);
-            if (stream.Length > MaxBytes) throw new InvalidDataException("Plugin settings exceed the size limit.");
-            var bytes = new byte[checked((int)stream.Length)];
-            stream.ReadExactly(bytes);
-            if (stream.ReadByte() != -1) throw new InvalidDataException("Plugin settings changed while loading.");
-            var loaded = Parse(bytes);
+            var loaded = Load(Path.Combine(AppContext.BaseDirectory, "Plugins", "Configuration"));
             Volatile.Write(ref current, loaded);
             return loaded;
         }
     }
 
     private const int MaxBytes = 256 * 1024;
+
+    internal static PluginSettings Load(string directory)
+    {
+        var defaults = ReadSettings(Path.Combine(directory, "defaults.json"));
+        var path = Path.Combine(directory, "additions.json");
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (FileNotFoundException) { return Parse(defaults); }
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new InvalidDataException("Expected a regular additions.json file.");
+        var additions = ReadSettings(path);
+        return ParseWithAdditions(defaults, additions);
+    }
+
+    private static byte[] ReadSettings(string path)
+    {
+        using var stream = File.OpenRead(path);
+        if (stream.Length > MaxBytes) throw new InvalidDataException("Plugin settings exceed the size limit.");
+        var bytes = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(bytes);
+        if (stream.ReadByte() != -1) throw new InvalidDataException("Plugin settings changed while loading.");
+        return bytes.AsSpan().StartsWith(System.Text.Encoding.UTF8.Preamble) ? bytes[3..] : bytes;
+    }
+
     internal static PluginSettings Parse(byte[] bytes)
     {
         if (bytes.Length > MaxBytes) throw new InvalidDataException("Plugin settings exceed the size limit.");
@@ -192,8 +210,12 @@ public sealed class PluginSettings
         var a = doc.Artifacts;
         foreach (var list in new[] { a.PackageExtensions, a.NugetExtensions, a.PluginExtensions, a.PackageFiles })
             ValidateStrings(list);
+        var extensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var extension in a.PackageExtensions!.Concat(a.NugetExtensions!).Concat(a.PluginExtensions!))
+            if (!Extension(extension) || !extensions.Add(extension))
+                throw new InvalidDataException("Invalid or overlapping artifact extensions.");
         if (a.PackageFiles!.Length != 2 || !Name(a.ExtensionManifest) || !Name(a.ExtensionContentTypes) ||
-            !Extension(a.AssemblyExtension) || a.PackageExtensions!.Concat(a.NugetExtensions!).Concat(a.PluginExtensions!).Any(x => !Extension(x)))
+            !Extension(a.AssemblyExtension))
             throw new InvalidDataException("Invalid artifact settings.");
         if (doc.Profiles.Length is 0 or > 64 || doc.Profiles.Any(p => p is null ||
             !Name(p.Id) || !Name(p.Role) || p.Type is not ("Config" or "Data" or "Cache" or "Logs") ||
