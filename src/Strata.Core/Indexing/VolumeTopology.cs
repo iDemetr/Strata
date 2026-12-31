@@ -141,4 +141,49 @@ public static partial class PathIndex
 {
     internal static bool VolumeCanonical(string? path) => Canonical(path);
     internal static bool VolumeWithin(string path, string root) => Within(path, root);
+
+    // Resolve only against the saved topology. Availability does not affect the
+    // location of a retained (possibly stale) observation.
+    internal static string ResolveSavedScope(PathIndexDocument index, string scope)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        if (!Canonical(scope)) throw new ArgumentException("Select an absolute canonical scope.", nameof(scope));
+        if (!index.AllVolumes || index.Topology == null) return scope;
+
+        var topology = index.Topology;
+        if (!topology.Valid() || !index.Roots.ToHashSet(Paths).SetEquals(
+                topology.Volumes.Where(v => v.Root != null).Select(v => v.Root!)))
+            throw new InvalidDataException("Invalid saved volume topology.");
+
+        var mounts = topology.Volumes.SelectMany(v => v.Mounts.Select(m => (Volume: v, Mount: m)))
+            .OrderByDescending(m => m.Mount.Length).ToArray();
+        var visited = new HashSet<string>(Paths);
+        var path = scope;
+        while (true)
+        {
+            var owner = mounts.FirstOrDefault(m => Within(path, m.Mount));
+            if (owner.Volume == null)
+            {
+                if (visited.Count != 0) throw new InvalidDataException("Unresolved saved volume alias.");
+                return path;
+            }
+            var root = owner.Volume.Root;
+            if (root == null || !index.Roots.Contains(root, Paths))
+                throw new InvalidDataException("Unindexed saved volume alias.");
+            if (Paths.Equals(owner.Mount, root))
+            {
+                if (!Within(path, root)) throw new InvalidDataException("Invalid saved volume scope.");
+                return path;
+            }
+            if (!visited.Add(owner.Mount)) throw new InvalidDataException("Cyclic saved volume aliases.");
+
+            // Replace the matched prefix only at a directory boundary. The next
+            // lookup also accounts for mounts nested under the indexed root.
+            var relative = path.Length == owner.Mount.Length ? "" :
+                path[(owner.Mount.Length + (Path.EndsInDirectorySeparator(owner.Mount) ? 0 : 1))..];
+            path = relative.Length == 0 ? root : Path.Combine(root, relative);
+            if (!Canonical(path) || !Within(path, root))
+                throw new InvalidDataException("Invalid saved volume alias.");
+        }
+    }
 }

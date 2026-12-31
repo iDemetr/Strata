@@ -1,5 +1,3 @@
-using CORE.Library;
-
 namespace CORE.Indexing;
 
 public sealed record StorageDirectory(string Path, long FreshKnownBytes, long StaleKnownBytes,
@@ -51,19 +49,24 @@ public static class StorageMap
     public static StorageMapReport Build(PathIndexDocument index, string? installationPath = null)
     {
         ArgumentNullException.ThrowIfNull(index);
-        var scope = installationPath == null ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(installationPath));
+        var scope = installationPath == null ? null : PathIndex.ResolveSavedScope(index,
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(installationPath)));
+        return BuildResolved(index, scope);
+    }
+
+    internal static StorageMapReport BuildResolved(PathIndexDocument index, string? scope)
+    {
         bool InScope(string path) => scope == null || Within(scope, path);
-        var scoped = scope == null ? null : LibraryIndex.SearchInstallation(index, scope, "", IndexSearchMode.Path);
-        var covered = scoped?.CoveredByRoot ?? index.Roots.Length > 0;
+        var covered = scope == null ? index.Roots.Length > 0 : index.Roots.Any(root => Within(root, scope));
         var all = new Totals();
         var dirs = new Dictionary<string, DirectoryTotals>(Paths);
         var types = new Dictionary<string, Totals>(Paths);
         var kinds = new Dictionary<string, Totals>(Paths);
         var candidates = new List<StorageCandidate>();
         var candidateAll = new Totals();
-        foreach (var directory in (scoped?.Entries ?? index.Entries).Where(e => e.IsDirectory && InScope(e.Path)))
+        foreach (var directory in index.Entries.Where(e => e.IsDirectory && InScope(e.Path)))
             dirs.TryAdd(directory.Path, new());
-        foreach (var entry in (scoped?.Entries ?? index.Entries).Where(e => !e.IsDirectory && InScope(e.Path)))
+        foreach (var entry in index.Entries.Where(e => !e.IsDirectory && InScope(e.Path)))
         {
             if (entry.SizeBytes is < 0) throw new InvalidDataException("Negative logical file size.");
             all.Add(entry);
@@ -106,7 +109,7 @@ public static class StorageMap
             candidates.OrderBy(c => c.Stale).ThenByDescending(c => c.SizeBytes ?? -1)
                 .ThenBy(c => c.Path, Paths).Take(100).ToArray(),
             candidates.Count > 100,
-            scoped?.Issues ?? index.Issues);
+            scope == null ? index.Issues : index.Issues.Where(i => Within(scope, i.Path) || Within(i.Path, scope)).ToArray());
     }
 
     internal static string? CandidateKind(string path, string name)

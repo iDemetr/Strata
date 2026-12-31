@@ -24,6 +24,7 @@ public sealed record IndexCoverageReport(string? RequestedPath, string Scope, bo
     DateTimeOffset RefreshedUtc, CoverageTotals Totals, CoverageRoot[] Roots,
     IndexIssue[] Issues, string[] PathGaps, CoverageJournal Journal)
 {
+    public string? ResolvedPath { get; init; }
     public VolumeTopology? Topology { get; init; }
     public CORE.Plugins.Monitoring.MonitorGap[] MonitorGaps { get; init; } = [];
     public DateTimeOffset? MonitorCheckpointUtc { get; init; }
@@ -135,19 +136,22 @@ public static partial class PathIndex
     {
         ArgumentNullException.ThrowIfNull(index);
         Validate(index);
-        return MeasureCoverage(index, index.Entries, scope);
+        var resolved = scope == null ? null : ResolveSavedScope(index, scope);
+        return MeasureCoverage(index, index.Entries, resolved) with
+        { RequestedPath = scope, ResolvedPath = resolved != scope ? resolved : null };
     }
 
     /// <summary>Stream a read-only database snapshot. Legacy JSON is decoded in memory.</summary>
     public static IndexCoverageReport Coverage(string indexPath, string? scope = null)
     {
-        return ReadScoped(indexPath, scope, (header, entries) => MeasureCoverage(header, entries, scope));
+        return ReadScoped(indexPath, scope, (header, entries, resolved) => MeasureCoverage(header, entries, resolved) with
+        { RequestedPath = scope, ResolvedPath = resolved != scope ? resolved : null });
     }
 
     // The callback must consume the sequence before returning. The database and
     // transaction remain open throughout aggregation.
     private static T ReadScoped<T>(string indexPath, string? scope,
-        Func<PathIndexDocument, IEnumerable<IndexEntry>, T> measure)
+        Func<PathIndexDocument, IEnumerable<IndexEntry>, string?, T> measure, bool resolveScope = true)
     {
         if (scope != null && !Canonical(scope))
             throw new ArgumentException("Select an absolute canonical scope.", nameof(scope));
@@ -155,7 +159,8 @@ public static partial class PathIndex
         if (!IsDatabase(indexPath))
         {
             var legacy = Decode(File.ReadAllBytes(indexPath));
-            return measure(legacy, scope == null ? legacy.Entries : legacy.Entries.Where(e => Within(e.Path, scope)));
+            var resolved = scope == null || !resolveScope ? scope : ResolveSavedScope(legacy, scope);
+            return measure(legacy, resolved == null ? legacy.Entries : legacy.Entries.Where(e => Within(e.Path, resolved)), resolved);
         }
         try
         {
@@ -163,21 +168,22 @@ public static partial class PathIndex
             using var transaction = connection.BeginTransaction(deferred: true);
             CheckDatabaseSchema(connection, transaction);
             var header = ReadHeader(connection, transaction).Document;
-            if (scope != null && !header.Roots.Any(r => Within(scope, r) || Within(r, scope)))
+            var resolved = scope == null || !resolveScope ? scope : ResolveSavedScope(header, scope);
+            if (resolved != null && !header.Roots.Any(r => Within(resolved, r) || Within(r, resolved)))
             {
-                var outside = measure(header, []);
+                var outside = measure(header, [], resolved);
                 transaction.Commit();
                 return outside;
             }
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
-            if (scope == null) command.CommandText = $"SELECT {EntryColumns} FROM Entries ORDER BY Path";
+            if (resolved == null) command.CommandText = $"SELECT {EntryColumns} FROM Entries ORDER BY Path";
             else
             {
-                var prefix = Path.EndsInDirectorySeparator(scope) ? scope : scope + Path.DirectorySeparatorChar;
+                var prefix = Path.EndsInDirectorySeparator(resolved) ? resolved : resolved + Path.DirectorySeparatorChar;
                 var upper = prefix[..^1] + (char)(Path.DirectorySeparatorChar + 1);
                 command.CommandText = $"SELECT {EntryColumns} FROM Entries WHERE Path=$scope OR (Path >= $lower AND Path < $upper) ORDER BY Path";
-                command.Parameters.AddWithValue("$scope", scope);
+                command.Parameters.AddWithValue("$scope", resolved);
                 command.Parameters.AddWithValue("$lower", prefix);
                 command.Parameters.AddWithValue("$upper", upper);
             }
@@ -186,7 +192,7 @@ public static partial class PathIndex
             {
                 while (reader.Read()) yield return ReadEntry(reader);
             }
-            var report = measure(header, ReadEntries());
+            var report = measure(header, ReadEntries(), resolved);
             reader.Close();
             transaction.Commit();
             return report;

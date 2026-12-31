@@ -34,6 +34,7 @@ public static partial class PathIndex
         using var transaction = connection.BeginTransaction(deferred: true);
         CheckDatabaseSchema(connection, transaction);
         var header = ReadHeader(connection, transaction).Document;
+        scope = ResolveSavedScope(header, scope);
         var prefix = Path.EndsInDirectorySeparator(scope) ? scope : scope + Path.DirectorySeparatorChar;
         var upper = prefix[..^1] + (char)(Path.DirectorySeparatorChar + 1);
         using var command = connection.CreateCommand();
@@ -82,6 +83,7 @@ public static partial class PathIndex
         ArgumentNullException.ThrowIfNull(index);
         if (!Canonical(scope)) throw new ArgumentException("Select an absolute canonical scope.");
         Validate(index);
+        scope = ResolveSavedScope(index, scope);
         return Page(index, index.Entries.Where(e => Within(e.Path, scope)).OrderBy(e => e.Path, Paths), scope, query, limit, offset);
     }
 
@@ -141,22 +143,22 @@ public static partial class PathIndex
     /// <summary>Materialize only the requested subtree for existing library and storage projections.</summary>
     private static PathIndexDocument ScopedDocument(string indexPath, string scope)
     {
-        return ReadScoped(indexPath, scope, (header, entries) =>
+        return ReadScoped(indexPath, scope, (header, entries, resolved) =>
         {
             var roots = header.Roots.OrderByDescending(r => r.Length).ToArray();
             return header with
             {
                 Entries = entries.Select(e => { ValidateScopedEntry(e, roots); return e; }).ToArray(),
-                Issues = header.Issues.Where(i => Within(i.Path, scope) || Within(scope, i.Path)).ToArray()
+                Issues = header.Issues.Where(i => Within(i.Path, resolved!) || Within(resolved!, i.Path)).ToArray()
             };
-        });
+        }, resolveScope: false);
     }
     public static InstallationIndexSearch SearchInstallation(string indexPath, string scope, string query, IndexSearchMode mode)
     {
         ArgumentNullException.ThrowIfNull(query);
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scope));
-        return ReadScoped(indexPath, normalized, (header, entries) =>
+        return ReadScoped(indexPath, normalized, (header, entries, resolved) =>
         {
             var roots = header.Roots.OrderByDescending(r => r.Length).ToArray();
             var matches = entries.Where(e =>
@@ -166,11 +168,23 @@ public static partial class PathIndex
                     Path.GetFileName(Path.TrimEndingDirectorySeparator(e.Path));
                 return value.Contains(query, StringComparison.OrdinalIgnoreCase);
             }).OrderBy(e => e.Path, Paths).ToArray();
-            return new InstallationIndexSearch(normalized, header.Roots.Any(r => Within(normalized, r)), matches,
-                header.Issues.Where(i => Within(i.Path, normalized) || Within(normalized, i.Path)).ToArray());
+            return new InstallationIndexSearch(resolved!, header.Roots.Any(r => Within(resolved!, r)), matches,
+                header.Issues.Where(i => Within(i.Path, resolved!) || Within(resolved!, i.Path)).ToArray());
         });
     }
 
     public static StorageMapReport ScopedStorageMap(string indexPath, string scope)
-        => StorageMap.Build(ScopedDocument(indexPath, Path.TrimEndingDirectorySeparator(Path.GetFullPath(scope))), scope);
+    {
+        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scope));
+        return ReadScoped(indexPath, normalized, (header, entries, resolved) =>
+        {
+            var roots = header.Roots.OrderByDescending(r => r.Length).ToArray();
+            var document = header with
+            {
+                Entries = entries.Select(e => { ValidateScopedEntry(e, roots); return e; }).ToArray(),
+                Issues = header.Issues.Where(i => Within(i.Path, resolved!) || Within(resolved!, i.Path)).ToArray()
+            };
+            return StorageMap.BuildResolved(document, resolved);
+        });
+    }
 }

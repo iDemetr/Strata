@@ -1,4 +1,6 @@
 using CORE.Indexing;
+using CORE.Library;
+using System.Text.Json;
 using Xunit;
 
 namespace Strata.Core.Tests;
@@ -175,5 +177,157 @@ public sealed class VolumeCoverageTests
         Assert.Equal(index.Topology.Volumes.Single().Identity, loaded.Topology.Volumes.Single().Identity);
         Assert.Equal(index.Topology.Volumes.Single().Mounts, loaded.Topology.Volumes.Single().Mounts);
         Assert.Contains("OtherVolumeUnavailable", report.Topology!.Failures);
+    }
+
+    [Fact]
+    public void SavedMountScopesResolveToIndexedPathsAcrossFormats()
+    {
+        const string nested = @"R:\Inner";
+        const string nestedRoot = @"S:\";
+        const string work = @"R:\Work";
+        const string denied = @"R:\Work\Denied";
+        const string aliasWork = @"Q:\Fiction\Mounted\Work";
+        const string nestedAlias = @"Q:\Fiction\Mounted\Inner";
+        const string deep = @"S:\Deep";
+        var source = new Listings();
+        source.Nodes[A] = [new(@"Q:\Fiction", true, null)];
+        source.Nodes[@"Q:\Fiction"] = [new(Mount, true, null, true)];
+        source.Nodes[B] = [new(work, true, null), new(nested, true, null, true),
+            new(@"R:\WorkExtra", true, null)];
+        source.Nodes[work] = [new(@"R:\Work\a.dat", false, Now, SizeBytes: 3),
+            new(denied, true, null)];
+        source.Nodes[denied] = [new(@"R:\Work\Denied\old.dat", false, Now, SizeBytes: 7)];
+        source.Nodes[@"R:\WorkExtra"] = [new(@"R:\WorkExtra\other.dat", false, Now, SizeBytes: 101)];
+        source.Nodes[nestedRoot] = [new(deep, true, null)];
+        source.Nodes[deep] = [new(@"S:\Deep\nested.dat", false, Now, SizeBytes: 11)];
+        var volumes = new Volumes([new("parent", [A]), new("child", [B, Mount]),
+            new("nested", [nestedRoot, nested])]);
+        var first = PathIndex.BuildAllVolumes(volumes, source, now: Now);
+        source.Nodes.Remove(denied);
+        var partial = PathIndex.BuildAllVolumes(volumes, source, first, Now.AddMinutes(1));
+        var offline = PathIndex.BuildAllVolumes(new Volumes([new("parent", [A])]), source,
+            partial, Now.AddMinutes(2));
+        using var fixture = new ConfinedFixture();
+        foreach (var (name, index) in new[] { ("partial", partial), ("offline", offline) })
+        {
+            var database = fixture.FileAt(name + ".sqlite");
+            PathIndex.WriteDatabase(database, index, null);
+            fixture.Write(name + ".json", JsonSerializer.SerializeToUtf8Bytes(
+                new { Format = "Strata.PathIndex", Index = index }));
+            var json = fixture.PathFor(name + ".json");
+            var memoryPage = PathIndex.ScopedPage(index, aliasWork);
+            Assert.Equal(work, memoryPage.Scope);
+            Assert.Equal(4, memoryPage.Total);
+            var memoryCoverage = PathIndex.Coverage(index, aliasWork);
+            Assert.Equal(aliasWork, memoryCoverage.RequestedPath);
+            Assert.Equal(work, memoryCoverage.ResolvedPath);
+            Assert.Null(PathIndex.Coverage(index, work).ResolvedPath);
+            Assert.Equal(10, memoryCoverage.Totals.Fresh.KnownBytes + memoryCoverage.Totals.Stale.KnownBytes);
+            var memoryUnknown = PathIndex.UnknownStorage(index, aliasWork, 10);
+            Assert.Equal(aliasWork, memoryUnknown.RequestedPath);
+            Assert.Equal(work, memoryUnknown.ResolvedPath);
+            Assert.Null(PathIndex.UnknownStorage(index, work, 10).ResolvedPath);
+            Assert.Equal(10, memoryUnknown.Totals.Fresh.KnownBytes + memoryUnknown.Totals.Stale.KnownBytes);
+            var memorySearch = LibraryIndex.SearchInstallation(index, aliasWork, ".dat", IndexSearchMode.Name);
+            Assert.Equal(work, memorySearch.Scope);
+            Assert.True(memorySearch.CoveredByRoot);
+            Assert.Equal(2, memorySearch.Entries.Length);
+            var memoryMap = StorageMap.Build(index, aliasWork);
+            Assert.Equal(work, memoryMap.Scope);
+            Assert.True(memoryMap.CoveredByRoot);
+            Assert.Equal(10, memoryMap.TotalKnownBytes);
+            foreach (var file in new[] { database, json })
+            {
+                var page = PathIndex.ScopedPage(file, aliasWork);
+                Assert.Equal(work, page.Scope);
+                Assert.Equal(JsonSerializer.Serialize(memoryPage), JsonSerializer.Serialize(page));
+                Assert.True(page.CoveredByRoot);
+                Assert.True(page.ScopeObserved);
+                Assert.Equal(4, page.Total);
+                Assert.Equal(name == "offline" ? 4 : 1, page.StaleEntries);
+                Assert.Contains(name == "offline" ? B : denied, page.PathGaps);
+                Assert.Contains(page.Entries, e => e.Path == @"R:\Work\a.dat");
+                Assert.DoesNotContain(page.Entries, e => e.Path.StartsWith(@"Q:\", StringComparison.OrdinalIgnoreCase));
+                var coverage = PathIndex.Coverage(file, aliasWork);
+                Assert.Equal(JsonSerializer.Serialize(memoryCoverage), JsonSerializer.Serialize(coverage));
+                Assert.Equal(aliasWork, coverage.RequestedPath);
+                Assert.Equal(name == "offline" ? 0 : 3, coverage.Totals.Fresh.KnownBytes);
+                Assert.Equal(name == "offline" ? 10 : 7, coverage.Totals.Stale.KnownBytes);
+                Assert.Contains(name == "offline" ? B : denied, coverage.PathGaps);
+                var unknown = PathIndex.UnknownStorage(file, aliasWork, 10);
+                Assert.Equal(JsonSerializer.Serialize(memoryUnknown), JsonSerializer.Serialize(unknown));
+                Assert.Equal(aliasWork, unknown.RequestedPath);
+                Assert.Equal(10, unknown.Totals.Fresh.KnownBytes + unknown.Totals.Stale.KnownBytes);
+                Assert.Contains(unknown.Buckets, b => b.Path == work && b.Direct);
+                Assert.Contains(name == "offline" ? B : denied, unknown.PathGaps);
+                var search = PathIndex.SearchInstallation(file, aliasWork, ".dat", IndexSearchMode.Name);
+                Assert.True(search.CoveredByRoot);
+                Assert.Equal(2, search.Entries.Length);
+                Assert.Contains(search.Issues, i => i.Path == denied || i.Path == B);
+                var map = PathIndex.ScopedStorageMap(file, aliasWork);
+                Assert.True(map.CoveredByRoot);
+                Assert.Equal(10, map.TotalKnownBytes);
+                Assert.Equal(2, map.Files);
+                Assert.Contains(map.Directories, d => d.Path == work);
+
+                var nestedPage = PathIndex.ScopedPage(file, Path.Combine(nestedAlias, "Deep"));
+                Assert.Contains(nestedPage.Entries, e => e.Path == @"S:\Deep\nested.dat");
+                Assert.Single(nestedPage.Entries, e => !e.IsDirectory);
+                Assert.Equal(11, PathIndex.Coverage(file, nestedAlias).Totals.Fresh.KnownBytes +
+                    PathIndex.Coverage(file, nestedAlias).Totals.Stale.KnownBytes);
+                var near = PathIndex.ScopedPage(file, @"Q:\Fiction\MountedExtra");
+                Assert.DoesNotContain(near.Entries, e => e.Path.StartsWith(work, StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(near.PathGaps, p => p == denied);
+            }
+        }
+    }
+
+    [Fact]
+    public void ReassignedMountUsesOnlyTheNewSnapshotVolume()
+    {
+        var source = new Listings();
+        source.Nodes[A] = [new(@"Q:\Fiction", true, null)];
+        source.Nodes[@"Q:\Fiction"] = [new(Mount, true, null, true)];
+        source.Nodes[B] = [new(@"R:\Work", true, null)];
+        source.Nodes[@"R:\Work"] = [new(@"R:\Work\old.dat", false, Now, SizeBytes: 7)];
+        var before = PathIndex.BuildAllVolumes(new Volumes([new("parent", [A]), new("old", [B, Mount])]),
+            source, now: Now);
+        const string scope = @"Q:\Fiction\Mounted\Work";
+        Assert.Contains(LibraryIndex.SearchInstallation(before, scope, ".dat").Entries,
+            e => e.Path == @"R:\Work\old.dat");
+
+        var replacement = new Listings();
+        replacement.Nodes[A] = [new(@"Q:\Fiction", true, null)];
+        replacement.Nodes[@"Q:\Fiction"] = [new(Mount, true, null, true)];
+        replacement.Nodes[Mount] = [new(scope, true, null)];
+        replacement.Nodes[scope] = [new(@"Q:\Fiction\Mounted\Work\new.dat", false, Now, SizeBytes: 13)];
+        // A separate snapshot avoids refreshing an index whose old mount was reassigned.
+        var after = PathIndex.BuildAllVolumes(new Volumes([new("parent", [A]), new("replacement", [Mount])]),
+            replacement, now: Now.AddMinutes(1));
+        var search = LibraryIndex.SearchInstallation(after, scope, ".dat");
+        Assert.Equal(@"Q:\Fiction\Mounted\Work\new.dat", Assert.Single(search.Entries).Path);
+        Assert.DoesNotContain(after.Entries, e => e.Path == @"R:\Work\old.dat");
+        var coverage = PathIndex.Coverage(after, scope);
+        Assert.Null(coverage.ResolvedPath);
+        Assert.Equal(13, coverage.Totals.Fresh.KnownBytes);
+        Assert.Equal(13, StorageMap.Build(after, scope).TotalKnownBytes);
+    }
+
+    [Fact]
+    public void SelectedRootsDoNotResolveSavedMountAliases()
+    {
+        var source = new Listings();
+        source.Nodes[B] = [new(@"R:\a.dat", false, Now, SizeBytes: 3)];
+        var index = PathIndex.Build([B], source, now: Now);
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("selected.sqlite");
+        PathIndex.WriteDatabase(database, index, null);
+        var page = PathIndex.ScopedPage(database, Mount);
+        Assert.False(page.CoveredByRoot);
+        Assert.Empty(page.Entries);
+        Assert.Contains(Mount, page.PathGaps);
+        Assert.Equal("OutsideSelectedRoots", PathIndex.Coverage(database, Mount).Scope);
+        Assert.Empty(PathIndex.SearchInstallation(database, Mount, "", IndexSearchMode.Name).Entries);
+        Assert.Equal(0, PathIndex.ScopedStorageMap(database, Mount).Files);
     }
 }

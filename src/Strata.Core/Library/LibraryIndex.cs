@@ -13,7 +13,7 @@ public static class LibraryIndex
     {
         ArgumentNullException.ThrowIfNull(index);
         ArgumentException.ThrowIfNullOrWhiteSpace(installationPath);
-        var scope = Path.TrimEndingDirectorySeparator(Path.GetFullPath(installationPath));
+        var scope = PathIndex.ResolveSavedScope(index, Path.TrimEndingDirectorySeparator(Path.GetFullPath(installationPath)));
         var entries = PathIndex.Search(index, query, mode).Where(e => Within(scope, e.Path)).ToArray();
         var issues = index.Issues.Where(i => Within(scope, i.Path) || Within(i.Path, scope)).ToArray();
         return new(scope, index.Roots.Any(root => Within(root, scope)), entries, issues);

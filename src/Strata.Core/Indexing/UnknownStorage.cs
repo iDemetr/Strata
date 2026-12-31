@@ -5,7 +5,10 @@ public sealed record UnknownTotals(UnknownCounts Fresh, UnknownCounts Stale);
 public sealed record UnknownBucket(string Path, bool Direct, UnknownTotals Totals);
 public sealed record UnknownStorageReport(string RequestedPath, string Scope, int Limit,
     UnknownBucket[] Buckets, UnknownTotals Totals, UnknownTotals Omitted, int OmittedBuckets,
-    IndexIssue[] Issues, string[] PathGaps, DateTimeOffset RefreshedUtc);
+    IndexIssue[] Issues, string[] PathGaps, DateTimeOffset RefreshedUtc)
+{
+    public string? ResolvedPath { get; init; }
+}
 
 public static partial class PathIndex
 {
@@ -39,14 +42,17 @@ public static partial class PathIndex
         ArgumentNullException.ThrowIfNull(index);
         ValidateUnknownScope(scope, limit);
         Validate(index);
-        return MeasureUnknown(index, index.Entries.Where(e => Within(e.Path, scope)), scope, limit);
+        var resolved = ResolveSavedScope(index, scope);
+        return MeasureUnknown(index, index.Entries.Where(e => Within(e.Path, resolved)), resolved, limit) with
+        { RequestedPath = scope, ResolvedPath = resolved != scope ? resolved : null };
     }
 
     /// <summary>Stream a scoped saved snapshot. Legacy JSON is decoded in memory.</summary>
     public static UnknownStorageReport UnknownStorage(string indexPath, string scope, int limit)
     {
         ValidateUnknownScope(scope, limit);
-        return ReadScoped(indexPath, scope, (header, entries) => MeasureUnknown(header, entries, scope, limit));
+        return ReadScoped(indexPath, scope, (header, entries, resolved) => MeasureUnknown(header, entries, resolved!, limit) with
+        { RequestedPath = scope, ResolvedPath = resolved != scope ? resolved : null });
     }
 
     private static void ValidateUnknownScope(string scope, int limit)

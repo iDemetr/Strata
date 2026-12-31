@@ -55,6 +55,10 @@ unavailable, with their prior entries marked stale. Use this option only in an
 authorized isolated environment with disposable volumes. An explicit-root build
 replaces the selected root set.
 
+All-volume builds save the volume identities and mount paths. A volume with
+multiple mounts is indexed through one root, so its contents are not counted
+again under a parent mount. An explicit selection never expands to other volumes.
+
 ## Coverage and roles
 
 ```powershell
@@ -70,6 +74,17 @@ can be within a selected root, partly intersect selected roots, or be outside
 them. A selected root does not imply every descendant was read. Check path gaps
 and issues before interpreting a zero count. Volume selection describes the
 enumerated volumes at refresh time, not guaranteed access to all disk contents.
+
+For all-volume indexes, coverage, scoped pages, unknown-role storage and
+installation-scoped search and maps resolve mount aliases using the saved
+topology. For example, if `D:\ExampleMount` and `E:\` were saved as mounts
+of the same volume and `E:\` is the indexed root, a query for
+`D:\ExampleMount\InkPad` reads observations under `E:\InkPad`. The lookup
+does not open either path or check whether the alias still exists. A changed
+mount can make saved aliases outdated. Retained observations can be stale,
+and an unavailable volume remains unknown. Review the saved topology and gaps
+before interpreting results. See [storage views](StorageViews.md) for pages,
+unknown-role storage and maps.
 
 The `Metadata` section breaks down EXE and LNK observations separately for fresh
 and stale entries, in totals, roots and roles. Collected means a saved PE record
