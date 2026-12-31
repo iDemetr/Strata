@@ -19,6 +19,7 @@ internal static class IndexCommands
       index evidence <index> <query>
       index corroborate <index> <sources-json> [--registry]
       index recommend <index> <indexed-folder>
+      index recommendations <database> [<absolute-folder> ...]
       index map <index> [--installation <folder>]
       index page <index> <absolute-directory> [--query text] [--limit N] [--offset N]
       index unknown <index> <absolute-directory> [--limit <positive-integer>]
@@ -65,6 +66,14 @@ internal static class IndexCommands
                 break;
             case ["index", "recommend", var file, var folder]:
                 BrowseCommands.PrintRanking(Console.Out, IndexedRecognition.Recommend(PathIndex.Load(file), folder));
+                break;
+            case ["index", "recommendations", var database, .. var folders]:
+                if (string.IsNullOrWhiteSpace(database) || database.StartsWith("--", StringComparison.Ordinal) ||
+                    folders.Any(folder => string.IsNullOrWhiteSpace(folder) ||
+                        folder.StartsWith("--", StringComparison.Ordinal) || !Path.IsPathFullyQualified(folder)))
+                    throw new ArgumentException("index recommendations <database> [<absolute-folder> ...]");
+                var recommendations = IndexedRecognition.RecommendAll(PathIndex.Load(database), folders);
+                Console.WriteLine(JsonSerializer.Serialize(recommendations, new JsonSerializerOptions { WriteIndented = true }));
                 break;
             case ["index", "build", var file, "--all-volumes", .. var volumeOptions]:
                 if (volumeOptions.Length > 1 || volumeOptions.Length == 1 && volumeOptions[0] != "--progress")

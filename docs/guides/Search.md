@@ -117,7 +117,17 @@ accept this option.
 dotnet run --project src/Strata.Cli -- index build "index.sqlite" "D:\ExampleApps" --root "D:\ExampleLinks" --metadata
 dotnet run --project src/Strata.Cli -- index evidence "index.sqlite" "InkPad"
 dotnet run --project src/Strata.Cli -- index recommend "index.sqlite" "D:\ExampleApps\InkPad"
+dotnet run --project src/Strata.Cli -- index recommendations "index.sqlite" "D:\ExampleApps\InkPad"
 ```
+
+Use `index recommendations` to review a saved snapshot offline. It returns a
+JSON row for each folder directly containing an indexed EXE, including stale
+entries. Optional absolute paths add views such as a product root whose EXEs
+all live under `bin`. Each row contains the folder and either the single-folder
+recommendation or a `Blocked` reason. A tie is a valid result. The command
+does not open the recorded files or change the index. Keep this output private.
+For comparisons, use the same snapshot and extra paths and record the plugin
+settings. A change in the number of suggestions alone cannot measure accuracy.
 
 The opt-in refresh reads EXE version resources and parses local Windows
 shortcuts up to 1 MiB. It records the product, company, original filename,

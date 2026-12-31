@@ -13,6 +13,7 @@ public sealed record IndexedExecutableEvidence(string Path,
 public sealed record IndexedRecognitionEvidence(string Path, IndexedRecognitionKind Classification,
     string Status, string Uncertainty, string Disposition, string? MainExecutable,
     IndexedExecutableEvidence[] Executables, string[] Reasons, bool Stale, bool Incomplete);
+public sealed record IndexedLaunchResult(string Folder, LaunchRecommendation? Recommendation, string? Blocked);
 
 /// <summary>Recognize candidate folders from saved direct file observations only.</summary>
 public static class IndexedRecognition
@@ -40,15 +41,87 @@ public static class IndexedRecognition
         Recommend(index, folder, PluginSettings.Current);
 
     internal static LaunchRecommendation Recommend(PathIndexDocument index, string folder, PluginSettings settings)
+        => RecommendCore(index, ResolveFolder(new PathIndex.SavedScopeResolver(index), folder), settings,
+            index.Entries, null);
+
+    private static string ResolveFolder(PathIndex.SavedScopeResolver scopes, string folder)
     {
-        var supportDirectories = settings.Recognition.SupportDirectories;
-        ArgumentNullException.ThrowIfNull(index);
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         if (!Path.IsPathFullyQualified(folder)) throw new ArgumentException("Expected an absolute indexed folder.");
-        folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-        var scopes = new PathIndex.SavedScopeResolver(index);
-        folder = scopes.Resolve(folder, out var available);
+        folder = scopes.Resolve(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), out var available);
         if (!available) throw new InvalidOperationException("Volume unavailable for the selected folder.");
+        return folder;
+    }
+
+    /// <summary>Explain each distinct executable folder and any additional requested folders.</summary>
+    public static IndexedLaunchResult[] RecommendAll(PathIndexDocument index, IEnumerable<string>? additionalFolders = null)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        var settings = PluginSettings.Current;
+        var scopes = new PathIndex.SavedScopeResolver(index);
+        var lookup = new IndexedFileEvidenceLookup(index, scopes);
+        var folders = index.Entries.Where(e => !e.IsDirectory && e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            .Select(e => Path.GetDirectoryName(e.Path)).OfType<string>()
+            .Concat(additionalFolders ?? []).Distinct(Paths).Order(Paths).ToArray();
+        var results = new IndexedLaunchResult[folders.Length];
+        var requests = new List<(int Position, string Folder)>();
+        var buckets = new Dictionary<string, List<IndexEntry>>(Paths);
+        for (var i = 0; i < folders.Length; i++)
+        {
+            try
+            {
+                var folder = ResolveFolder(scopes, folders[i]);
+                requests.Add((i, folder));
+                buckets.TryAdd(folder, []);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                results[i] = new(folders[i], null, ex.Message);
+            }
+        }
+
+        // Preserve snapshot order, including the first blocking observation. Only ancestors
+        // and parent EXEs of architecture copies can affect a view from outside its subtree.
+        var ancestors = buckets.Keys.SelectMany(folder => Ancestors(folder).Skip(1)
+            .Select(path => (path, folder))).ToLookup(x => x.path, x => buckets[x.folder], Paths);
+        var peers = buckets.Keys.Where(folder => DiscoverySignals.IsArchitecture(Path.GetFileName(folder), settings))
+            .ToLookup(folder => Path.GetDirectoryName(folder), folder => buckets[folder], Paths);
+        var views = buckets.GetAlternateLookup<ReadOnlySpan<char>>();
+        foreach (var entry in index.Entries)
+        {
+            if (entry.IsDirectory)
+                foreach (var view in ancestors[entry.Path]) view.Add(entry);
+            else if (entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                foreach (var view in peers[Path.GetDirectoryName(entry.Path)]) view.Add(entry);
+
+            // Location examines direct files, child directories and bin/architecture.
+            var directory = entry.IsDirectory ? entry.Path.AsSpan() : Path.GetDirectoryName(entry.Path.AsSpan());
+            for (var depth = 0; depth <= 2 && !directory.IsEmpty; depth++)
+            {
+                if (views.TryGetValue(directory, out var view)) view.Add(entry);
+                directory = Path.GetDirectoryName(directory);
+            }
+        }
+
+        foreach (var (position, folder) in requests)
+        {
+            try
+            {
+                var recommendation = RecommendCore(index, folder, settings, buckets[folder], lookup);
+                results[position] = new(folders[position], recommendation, null);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                results[position] = new(folders[position], null, ex.Message);
+            }
+        }
+        return results;
+    }
+
+    private static LaunchRecommendation RecommendCore(PathIndexDocument index, string folder,
+        PluginSettings settings, IEnumerable<IndexEntry> entries, IndexedFileEvidenceLookup? savedLookup)
+    {
+        var supportDirectories = settings.Recognition.SupportDirectories;
         var ancestors = Ancestors(folder).ToArray();
         var root = ancestors.FirstOrDefault(p => index.Roots.Contains(p, Paths))
             ?? throw new ArgumentException("Folder outside the index.");
@@ -85,7 +158,7 @@ public static class IndexedRecognition
             return null;
         }
 
-        foreach (var entry in index.Entries)
+        foreach (var entry in entries)
         {
             if (!Below(entry.Path))
             {
@@ -123,7 +196,7 @@ public static class IndexedRecognition
                     candidates[i] = candidates[i] with { LaunchLocation = false };
         var observation = ApplicationDiscovery.Recognize(new(folder, candidates, Math.Max(1, scope.Count - 1)), settings);
         var ranking = LaunchRanking.Explain(observation, settings);
-        var lookup = new IndexedFileEvidenceLookup(index, scopes);
+        var lookup = savedLookup ?? new IndexedFileEvidenceLookup(index);
         var metadata = new Dictionary<string, ExecutableMetadata>(Paths);
         foreach (var alternative in ranking.Alternatives)
             if (lookup.CurrentPe(alternative.Path) is { } pe) metadata[alternative.Path] = pe;

@@ -38,6 +38,10 @@ public sealed class OfflineReportsCliTests
                 observedUtc = time.AddDays(1), kind = "unavailable" } }
         }));
         var original = File.ReadAllBytes(indexPath);
+        Assert.True(IndexCommands.Run(["index", "recommendations", indexPath, data]));
+        Assert.Throws<System.ArgumentException>(() =>
+            IndexCommands.Run(["index", "recommendations", indexPath, "relative"]));
+        Assert.Equal(original, File.ReadAllBytes(indexPath));
         Assert.True(IndexCommands.Run(["index", "data", indexPath, save, fixture.PathFor("evidence.json")]));
         Assert.True(IndexCommands.Run(["index", "continuity", indexPath, data, fixture.PathFor("observations.json")]));
         var evidence = JsonSerializer.Deserialize<ProductDataEvidence>(
@@ -87,6 +91,7 @@ public sealed class OfflineReportsCliTests
     [Theory]
     [InlineData("data")]
     [InlineData("continuity")]
+    [InlineData("recommendations")]
     public void MissingArgumentsAreRejected(string command)
     {
         Assert.Throws<ArgumentException>(() => IndexCommands.Run(["index", command]));
