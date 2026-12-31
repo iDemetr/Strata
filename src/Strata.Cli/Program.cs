@@ -16,6 +16,7 @@ const string usage = """
     """;
 try
 {
+    if (BackupCommands.Run(args)) return;
     CORE.Plugins.Configuration.PluginSettings.Initialize();
     if (FolderLinksCommands.Run(args)) return;
     if (BrowseCommands.Run(args)) return;
@@ -36,6 +37,7 @@ try
     {
         case [] or ["--help"] or ["-h"]:
             Console.WriteLine(usage);
+            Console.WriteLine(BackupCommands.Help);
             Console.WriteLine(PluginCommands.Help);
             Console.WriteLine(CatalogCommands.Help);
             Console.WriteLine(BrowseCommands.Help);
@@ -126,6 +128,11 @@ try
             Environment.ExitCode = 2;
             break;
     }
+}
+catch (OperationCanceledException)
+{
+    Console.Error.WriteLine("Operation canceled.");
+    Environment.ExitCode = 130;
 }
 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or System.Text.Json.JsonException
     or InvalidDataException or InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception)

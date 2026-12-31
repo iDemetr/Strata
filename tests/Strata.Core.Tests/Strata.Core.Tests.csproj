@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/Strata.Cli/BackupCommands.cs" Link="Cli/BackupCommands.cs" />
     <Compile Include="../../src/Strata.Cli/InstallerCommands.cs" Link="Cli/InstallerCommands.cs" />
     <Compile Include="../../src/Strata.Cli/MonitorCommands.cs" Link="Cli/MonitorCommands.cs" />
     <Compile Include="../../src/Strata.Cli/InventoryCommands.cs" Link="Cli/InventoryCommands.cs" />
