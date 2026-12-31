@@ -1,3 +1,4 @@
+using CORE.Library;
 using CORE.Plugins.Configuration;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -67,10 +68,27 @@ public static class UnconventionalEvidence
         }
         var executableFiles = entries.Values.Where(e => !e.IsDirectory &&
             e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)).ToArray();
-        var currentExecutables = executableFiles.Where(e => !e.Stale && !Blocked(e.Path) &&
-            !Maintenance(e.Path, settings) &&
-            Path.GetDirectoryName(e.Path) != null)
+        var currentExecutables = executableFiles.Where(e => !e.Stale && !Blocked(e.Path) && Path.GetDirectoryName(e.Path) != null)
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
+        settings ??= PluginSettings.Current;
+        var eligible = new Dictionary<string, string[]>(Paths);
+        string[] SourceExecutables(string recordedDir, string dir)
+        {
+            if (eligible.TryGetValue(recordedDir, out var saved)) return [.. saved];
+            // Only observations current for this mount may supply a maintenance
+            // peer. Apply the source-specific exclusion after resolving pairs.
+            var paths = currentExecutables[dir]
+                .Concat(settings.Recognition.BinaryDirectories.SelectMany(binary => currentExecutables[Path.Combine(dir, binary)]))
+                .Where(e => resolver.ObservationCurrent(recordedDir, dir, e.LastSeenUtc))
+                .Select(e => e.Path).ToArray();
+            if (paths.Length == 0) return [];
+            var tools = new MaintenanceEvidence(paths, settings);
+            var folder = Path.GetFileName(dir);
+            return eligible[recordedDir] = paths.Where(path => !tools.IsMaintenance(path) &&
+                !DiscoverySignals.IsUnresolvedMaintenanceName(path, folder, settings) &&
+                !settings.ExecutablePatterns.SourceMaintenance.IsMatch(Path.GetFileNameWithoutExtension(path)))
+                .Order(Paths).ToArray();
+        }
         var result = new List<UnconventionalCandidate>();
         var rejected = new List<string>();
         foreach (var source in sources)
@@ -119,11 +137,7 @@ public static class UnconventionalEvidence
                     state = UnconventionalState.Invalidated;
                 bool currentSourceAndDirectory = state == UnconventionalState.Observed;
                 if (!currentSourceAndDirectory) dir = recordedDir;
-                var executables = !currentSourceAndDirectory ? [] : currentExecutables[dir]
-                    .Concat((settings ?? PluginSettings.Current).Recognition.BinaryDirectories
-                        .SelectMany(binary => currentExecutables[Path.Combine(dir, binary)]))
-                    .Where(e => resolver.ObservationCurrent(parsed.Directory, dir, e.LastSeenUtc))
-                    .Select(e => e.Path).Order(Paths).ToArray();
+                var executables = currentSourceAndDirectory ? SourceExecutables(recordedDir, dir) : [];
                 if (currentSourceAndDirectory && executables.Length == 0)
                     state = UnconventionalState.Incomplete;
                 result.Add(new(parsed.Id, parsed.Name, dir, source.Kind, source.SourcePath,
@@ -175,9 +189,6 @@ public static class UnconventionalEvidence
         var first = conflicts.Take(9).ToArray();
         return first.Length > 8 ? [.. first.Take(8), "Additional conflicts omitted"] : first;
     }
-
-    private static bool Maintenance(string path, PluginSettings? settings) =>
-        (settings ?? PluginSettings.Current).ExecutablePatterns.SourceMaintenance.IsMatch(Path.GetFileNameWithoutExtension(path));
 
     private static Parsed ParseRegistry(UnconventionalSource source)
     {

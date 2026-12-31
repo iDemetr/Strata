@@ -27,6 +27,103 @@ public sealed class UnconventionalEvidenceTests
             $$""" "AppState" { "appid" "{{id}}" "name" "{{name}}" "installdir" "{{folder}}" } """,
             Time, Time);
 
+    private static PluginSettings MaintenanceSettings()
+    {
+        var defaults = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Plugins", "Configuration", "defaults.json"));
+        var additions = Encoding.UTF8.GetBytes("""{"version":1,"maintenancePairs":[{"uninstall":"Remove","setup":"Deploy"}]}""");
+        return PluginSettings.ParseWithAdditions(defaults, additions);
+    }
+
+    [Fact]
+    public void RegistryKeepsMaintenanceObservationsOutsideProductExecutables()
+    {
+        const string folder = @"Q:\Fiction\Editor";
+        string[] files = ["Editor.exe", "Remove Editor.exe", "EditorRemove.exe", "EditorDeploy.exe"];
+        var index = Snapshot([(folder, true, false), .. files.Select(file => (folder + @"\" + file, false, false))]);
+        var report = UnconventionalEvidence.Evaluate(index, [Registry("Editor", folder)], true,
+            null, true, MaintenanceSettings());
+        var candidate = Assert.Single(report.Candidates);
+        Assert.Equal(UnconventionalState.Observed, candidate.State);
+        Assert.Equal(folder + @"\Editor.exe", Assert.Single(candidate.Executables));
+        Assert.Equal(files.Select(file => folder + @"\" + file).Order(StringComparer.OrdinalIgnoreCase),
+            report.Executables.Select(e => e.Path));
+        Assert.All(report.Executables, e => Assert.Equal(UnconventionalState.Observed, e.State));
+    }
+
+    [Fact]
+    public void RegistryWithOnlyPairedToolsKeepsIncompleteDirectoryClaim()
+    {
+        const string folder = @"Q:\Fiction\Editor";
+        var index = Snapshot((folder, true, false), (folder + @"\EditorRemove.exe", false, false),
+            (folder + @"\EditorDeploy.exe", false, false));
+        var report = UnconventionalEvidence.Evaluate(index, [Registry("Editor", folder)], true,
+            null, true, MaintenanceSettings());
+        var candidate = Assert.Single(report.Candidates);
+        Assert.Equal(folder, candidate.Directory);
+        Assert.True(candidate.CurrentSourceAndDirectory);
+        Assert.Equal(UnconventionalState.Incomplete, candidate.State);
+        Assert.Empty(candidate.Executables);
+        Assert.Equal(2, report.Executables.Length);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RegistryDoesNotPairStaleOrDifferentDirectoryTools(bool differentDirectory)
+    {
+        const string folder = @"Q:\Fiction\Editor";
+        var partner = folder + (differentDirectory ? @"\bin\EditorDeploy.exe" : @"\EditorDeploy.exe");
+        var index = Snapshot((folder, true, false), (folder + @"\Editor.exe", false, false),
+            (folder + @"\EditorRemove.exe", false, false), (partner, false, !differentDirectory));
+        var report = UnconventionalEvidence.Evaluate(index, [Registry("Editor", folder)], true,
+            null, true, MaintenanceSettings());
+        var candidate = Assert.Single(report.Candidates);
+        Assert.Contains(folder + @"\EditorRemove.exe", candidate.Executables);
+        Assert.Contains(report.Executables, e => e.Path == partner &&
+            e.State == (differentDirectory ? UnconventionalState.Observed : UnconventionalState.Stale));
+    }
+
+    [Fact]
+    public void ManifestAndRegistryKeepOnlyTheProductWhenOneToolAlsoMatchesTheSourceFilter()
+    {
+        const string folder = @"Q:\Fiction\steamapps\common\Editor";
+        const string manifest = @"Q:\Fiction\steamapps\appmanifest_42.acf";
+        var index = Snapshot((manifest, false, false), (folder, true, false),
+            (folder + @"\Editor.exe", false, false), (folder + @"\EditorRemove.exe", false, false),
+            (folder + @"\EditorDeploy.exe", false, false));
+        var doc = JsonNode.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory,
+            "Plugins", "Configuration", "defaults.json")))!;
+        doc["executablePatterns"]!["sourceMaintenance"] = "^EditorDeploy$";
+        var settings = PluginSettings.ParseWithAdditions(Encoding.UTF8.GetBytes(doc.ToJsonString()),
+            Encoding.UTF8.GetBytes("""{"version":1,"maintenancePairs":[{"uninstall":"Remove","setup":"Deploy"}]}"""));
+        var report = UnconventionalEvidence.Evaluate(index,
+            [Steam(manifest, "42", "Editor", "Editor"), Registry("Editor", folder)], true, null, false, settings);
+        Assert.Equal(2, report.Candidates.Length);
+        Assert.All(report.Candidates, c => Assert.Equal(folder + @"\Editor.exe", Assert.Single(c.Executables)));
+    }
+
+    [Fact]
+    public void AnOlderPeerCannotCompleteAPairThroughANewerAlias()
+    {
+        const string root = @"Q:\Fiction";
+        const string alias = @"R:\Fiction";
+        const string folder = root + @"\Editor";
+        var index = new PathIndexDocument(1, [root],
+        [
+            new(folder, true, Time, Time, false),
+            new(folder + @"\EditorRemove.exe", false, Time, Time, false),
+            new(folder + @"\EditorDeploy.exe", false, Time, Time.AddMinutes(-1), false)
+        ], [], Time)
+        {
+            AllVolumes = true,
+            Topology = new(Time, [new("fiction", [root, alias], root, true, Time, null)], [])
+        };
+        var report = UnconventionalEvidence.Evaluate(index,
+            [Registry("Direct", folder), Registry("Alias", alias + @"\Editor")], true, null, false, MaintenanceSettings());
+        Assert.Empty(report.Candidates.Single(c => c.Name == "Direct").Executables);
+        Assert.Equal(folder + @"\EditorRemove.exe", Assert.Single(report.Candidates.Single(c => c.Name == "Alias").Executables));
+    }
+
     [Fact]
     public void RegistryExecutablesUseOnlyConfiguredBinaryDirectories()
     {

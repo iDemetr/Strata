@@ -142,24 +142,9 @@ public static class ApplicationDiscovery
         var name = new DirectoryInfo(folder.Path).Name;
         var executables = folder.Files.Where(f => Path.GetExtension(f.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).ToArray();
-        static string NameKey(CandidateFile f) => Path.Combine(Path.GetDirectoryName(f.Path)!,
-            DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)));
-        var local = executables.Where(e => e.LaunchLocation).ToArray();
-        var allNames = local.Select(NameKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var pairs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in local)
-            if (DiscoverySignals.MaintenancePairProduct(file.Path, allNames, settings) is { } product)
-                pairs[file.Path] = product;
-        bool RemovalName(CandidateFile f)
-        {
-            var stem = Path.GetFileNameWithoutExtension(f.Path);
-            return settings.ExecutablePatterns.UninstallerPrefix.IsMatch(stem) ||
-                DiscoverySignals.NamedUninstallerPeer(stem, settings) != null;
-        }
-        var peerNames = local.Where(e => !pairs.ContainsKey(e.Path) && !RemovalName(e) &&
-                DiscoverySignals.IsApplicationExecutable(e.Path, settings) && !DiscoverySignals.IsAuxiliary(e.Path, settings))
-            .Select(NameKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        bool Maintenance(CandidateFile f) => pairs.ContainsKey(f.Path) || DiscoverySignals.IsMaintenance(f.Path, peerNames, settings);
+        var local = executables.Where(e => e.LaunchLocation).Select(e => e.Path).ToArray();
+        var tools = new MaintenanceEvidence(local, settings);
+        bool Maintenance(CandidateFile f) => tools.IsMaintenance(f.Path);
         bool UnresolvedName(CandidateFile f) => DiscoverySignals.IsUnresolvedMaintenanceName(f.Path, name, settings);
         var launch = executables.Where(f => f.LaunchLocation && !Maintenance(f) &&
             !UnresolvedName(f) && DiscoverySignals.IsApplicationExecutable(f.Path, settings)).ToArray();
@@ -195,7 +180,7 @@ public static class ApplicationDiscovery
                 ExecutableRole.MainCandidate => "Executable stem matches the folder name.",
                 _ => "Executable in a supported launch location; product identity is unresolved."
             };
-            return new ExecutableHypothesis(f.Path, role, stem, pairs.ContainsKey(f.Path)
+            return new ExecutableHypothesis(f.Path, role, stem, tools.IsPaired(f.Path)
                 ? [reason, "Matching setup and removal executables in the same folder support maintenance classification."]
                 : [reason]) { NestedArtifact = InNestedArtifact(f) };
         }).ToArray();
@@ -219,10 +204,7 @@ public static class ApplicationDiscovery
                 reasons.Add("Adjacent executable manifest: " + manifest.Path);
             return new ProductHypothesis(h.Path, role, reasons.ToArray());
         }).ToArray();
-        var installed = local.Any(f => Maintenance(f) && (DiscoverySignals.IsUninstaller(f.Path, settings) ||
-            !pairs.ContainsKey(f.Path) && RemovalName(f)));
-        if (!installed && pairs.Count > 0)
-            installed = pairs.Values.Intersect(launch.Select(NameKey), StringComparer.OrdinalIgnoreCase).Any();
+        var installed = tools.SuggestsInstallation(local, launch.Select(f => f.Path));
         var game = folder.Files.Any(f => f.LaunchLocation && DiscoverySignals.IsGameMarker(f.Path, settings));
         var package = DiscoverySignals.HasPackage(folder.Path, folder.Files, settings);
         var releases = folder.Files.Where(f => f.ReleasePath != null).Select(f => f.ReleasePath!)

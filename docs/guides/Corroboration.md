@@ -56,7 +56,14 @@ For manifests, the source must be indexed with a matching last-write timestamp.
 Stale source observations, missing timestamps, coverage issues and changed
 timestamps prevent confirmation. Candidate directories must be within selected
 roots and observed, with a current non-maintenance executable directly in the
-directory or its `bin` child. Observation timestamps different from the index refresh or
+directory or a configured binary subdirectory (by default `bin`).
+The [maintenance rules](Plugins.md) used by discovery also apply here. Only
+current executables in the same folder can form a maintenance pair. The
+`sourceMaintenance` pattern can exclude additional filenames. A directory
+containing only maintenance tools keeps its source claim with state `Incomplete`.
+All executable observations remain available in the report.
+
+Observation timestamps different from the index refresh or
 in the future invalidate evidence, subject to the source checks. The report
 retains separate source claims and flags conflicting observed product or
 directory claims. Independent Appx or Steam copies at distinct manifest paths
