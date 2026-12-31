@@ -89,8 +89,16 @@ public static class IndexedCards
                 .Select(c => new CardVersionEvidence(c.SourcePath, c.ProductId, c.Version!, c.ObservedUtc))
                 .Distinct().ToArray();
 
+        // Keep executable-specific evidence associated with its path until a copy is projected.
+        // The remaining folder evidence is contextual and can be shared by sibling copies.
+        var executableEvidence = catalog == null ? null : new Dictionary<CardEvidence, string>(ReferenceEqualityComparer.Instance);
+        var retainedObservations = catalog == null ? null : new HashSet<string>(Paths);
         foreach (var r in recognition)
         {
+            if (retainedObservations != null && (r.Stale || r.Incomplete || r.Reasons.Contains("PeOriginalFilenameConflict") ||
+                r.Reasons.Contains("ExtensionLaunchConflict") || r.Reasons.Contains("PackageManifestSet") ||
+                r.Reasons.Contains("TechnicalContext") || r.Reasons.Contains("SupportLocation")))
+                retainedObservations.Add(r.Path);
             var evidence = r.Reasons.Select(reason => new CardEvidence("IndexedRecognition", epoch, reason)).ToList();
             foreach (var c in claims[r.Path])
             {
@@ -102,16 +110,22 @@ public static class IndexedCards
             {
                 var report = modules.InspectFolder(new(r.Path, files[r.Path].Where(e => Current(e.Path))
                     .Select(e => Path.GetFileName(e.Path)).ToArray()), null);
+                if (report.PackConflicts.Any()) retainedObservations?.Add(r.Path);
                 foreach (var candidate in report.Candidates)
                     evidence.Add(new(candidate.Detector, epoch, $"Role hypothesis: {candidate.Role}; {string.Join(", ", candidate.Reasons)}"));
             }
             foreach (var exe in r.Executables)
             {
+                void AddExecutableEvidence(CardEvidence item)
+                {
+                    evidence.Add(item);
+                    if (executableEvidence != null) executableEvidence[item] = exe.Path;
+                }
                 if (lookup.CurrentPe(exe.Path) is { } pe)
-                    evidence.Add(new("PE: " + exe.Path, epoch,
+                    AddExecutableEvidence(new("PE: " + exe.Path, epoch,
                         $"Product: {pe.Product}; company: {pe.Company}; version: {pe.ProductVersion ?? pe.FileVersion}"));
                 foreach (var shortcut in lookup.CurrentShortcuts(exe.Path))
-                    evidence.Add(new("Shortcut: " + shortcut, epoch, "References " + exe.Path));
+                    AddExecutableEvidence(new("Shortcut: " + shortcut, epoch, "References " + exe.Path));
             }
             var instance = new IndexedCardInstance("observation:" + r.Path, r.Path, r.Classification.ToString(),
                 r.MainExecutable, r.Executables, evidence.ToArray()) { SourceVersions = Versions(claims[r.Path]) };
@@ -284,7 +298,10 @@ public static class IndexedCards
                         $"Role: {hint.Role}; owner hypothesis: {hint.Owner ?? "unknown"}; {string.Join(", ", hint.Evidence)}"));
                 }
                 foreach (var conflict in report.PackConflicts)
+                {
+                    retainedObservations?.Add(directory.Path);
                     ruleEvidence.Add(new(conflict.Source + "/" + conflict.RuleId, epoch, "Conflict: " + conflict.Reason));
+                }
             }
             if (ruleEvidence.Count == 0) continue;
             var evidence = ruleEvidence.Distinct().ToArray();
@@ -315,7 +332,7 @@ public static class IndexedCards
                 !string.IsNullOrWhiteSpace(p.ExecutablePath) && Current(p.ExecutablePath) &&
                 !entries[p.ExecutablePath].IsDirectory && p.ExecutablePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 .ToLookup(p => p.ExecutablePath, Paths);
-            var verifiedExecutables = new Dictionary<string, Guid>(Paths);
+            var verifiedCopyPaths = new Dictionary<string, string>(Paths);
             var observations = cards.SelectMany(c => c.Instances.Select(i => (Card: c, Instance: i)))
                 .SelectMany(x => x.Instance.Executables.Select(e => e.Path)
                     .Concat(x.Instance.MainExecutable == null ? [] : new[] { x.Instance.MainExecutable })
@@ -329,9 +346,13 @@ public static class IndexedCards
                 var executable = Path.Combine(e.Path, e.Executable);
                 var hashes = proofs[executable].Select(p => p.Sha256).Distinct(Paths).ToArray();
                 bool verified = catalogTargets[executable].Count() == 1 && hashes.Length == 1 && Paths.Equals(hashes[0], e.Sha256);
-                if (verified) verifiedExecutables[executable] = e.Id;
+                if (verified)
+                {
+                    verifiedCopyPaths[executable] = e.Path;
+                }
                 var observed = verified ? observations[executable].ToArray() : [];
-                var evidence = observed.SelectMany(x => x.Card.Evidence.Concat(x.Instance.Evidence))
+                var evidence = observed.SelectMany(x => x.Card.Evidence.Concat(x.Instance.Evidence.Where(item =>
+                        !executableEvidence!.TryGetValue(item, out var target) || Paths.Equals(target, executable))))
                     .Concat(verified ? external.Candidates.Where(c => c.CurrentSourceAndDirectory &&
                         Paths.Equals(c.Directory, e.Path)).SelectMany(c => new[] { new CardEvidence(c.SourcePath, c.ObservedUtc,
                             $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim); version: {c.Version ?? "unknown"}") }
@@ -342,6 +363,7 @@ public static class IndexedCards
                     evidence = [.. evidence, new("Passport", default, "Conflicting passport identity records")];
                 return new("catalog:" + e.Id, e.Path, verified ? "Verified" : "IdentityNotReverified",
                     verified ? executable : null, observed.SelectMany(x => x.Instance.Executables)
+                        .Where(x => Paths.Equals(x.Path, executable))
                         .DistinctBy(x => x.Path, Paths).ToArray(),
                     evidence)
                 {
@@ -363,8 +385,45 @@ public static class IndexedCards
                 var card = cards[i];
                 if (card.Key.StartsWith("product:", StringComparison.Ordinal) ||
                     card.Key.StartsWith("catalog:", StringComparison.Ordinal)) continue;
-                var remaining = card.Instances.Where(instance => instance.MainExecutable == null ||
-                    !verifiedExecutables.ContainsKey(instance.MainExecutable)).ToArray();
+                // Suppress only a lossless, single-target observation. A folder may contain
+                // other products or releases even when recognition chose a main executable.
+                bool Replaced(IndexedCardInstance instance)
+                {
+                    if (instance.State is not (nameof(IndexedRecognitionKind.ProductCandidate) or
+                        nameof(IndexedRecognitionKind.PossibleProduct))) return false;
+                    if (retainedObservations!.Contains(instance.Path) || instance.Executables.Length != 1 || instance.SourceVersions.Length != 0 ||
+                        claims.Contains(instance.Path) || packageClaims.Contains(instance.Path) ||
+                        conflictingPaths.Contains(instance.Path)) return false;
+                    if (instance.Executables[0].Role is not (ExecutableRole.MainCandidate or ExecutableRole.PossibleProduct))
+                        return false;
+                    if (instance.MainExecutable == null && DiscoverySignals.IsVersion(Path.GetFileName(instance.Path), settings))
+                        return false;
+                    var target = instance.Executables[0].Path;
+                    if (!verifiedCopyPaths.TryGetValue(target, out var copyPath) ||
+                        !Paths.Equals(Path.GetDirectoryName(target), instance.Path)) return false;
+                    if (instance.MainExecutable == null && DiscoverySignals.IsVersion(Path.GetFileName(copyPath), settings))
+                        return false;
+                    bool SameCopyDirectory()
+                    {
+                        if (!Current(copyPath) || !entries[copyPath].IsDirectory) return false;
+                        if (Paths.Equals(instance.Path, copyPath)) return true;
+                        if (index.Roots.Contains(instance.Path, Paths)) return false;
+                        string? binary = instance.Path;
+                        if (DiscoverySignals.IsArchitecture(Path.GetFileName(binary), settings))
+                        {
+                            if (index.Roots.Contains(binary, Paths)) return false;
+                            binary = Path.GetDirectoryName(binary);
+                            if (binary == null) return false;
+                        }
+                        return Paths.Equals(Path.GetDirectoryName(binary), copyPath) &&
+                            settings.Recognition.BinaryDirectories.Contains(Path.GetFileName(binary)) &&
+                            !index.Roots.Contains(binary, Paths) && Current(binary) && entries[binary].IsDirectory &&
+                            Current(instance.Path) && entries[instance.Path].IsDirectory;
+                    }
+                    return SameCopyDirectory() &&
+                        (instance.MainExecutable == null || Paths.Equals(instance.MainExecutable, target));
+                }
+                var remaining = card.Instances.Where(instance => !Replaced(instance)).ToArray();
                 if (remaining.Length == 0) cards.RemoveAt(i);
                 else if (remaining.Length != card.Instances.Length) cards[i] = card with { Instances = remaining };
             }

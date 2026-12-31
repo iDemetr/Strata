@@ -32,6 +32,11 @@ include saved choices. With a catalog, `--verify-catalog` explicitly requests
 executable identity verification during refresh. Replay accepts `--catalog`,
 `--history` and `--registry` and never verifies catalog executables. Verified
 catalog identities require fresh verification during each refresh.
+With `inventory --verify-catalog`, a verified copy receives PE and shortcut
+evidence only for its selected executable. Ambiguous shared-directory observations
+remain separate. A redundant single-executable observation is folded into the
+verified copy only when its evidence can be retained without loss, including in
+a configured binary directory or an architecture directory beneath it.
 Inventory collects bounded, normalized evidence from fresh indexed Steam and
 application manifests. `--registry` additionally requests read-only uninstall
 registration observations and `--packages` requests current-user Windows package

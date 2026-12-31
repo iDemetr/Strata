@@ -66,6 +66,58 @@ public sealed class InventorySourcesTests
     }
 
     [Fact]
+    public void CliVerificationKeepsSiblingCopiesAndSharedObservationSeparate()
+    {
+        using var fixture = new ConfinedFixture();
+        var root = fixture.DirectoryAt("apps");
+        var suite = fixture.DirectoryAt("apps/Suite");
+        fixture.DirectoryAt("apps/Suite/bin");
+        fixture.Write("apps/Suite/bin/Orbit.exe", "fictional orbit"u8.ToArray());
+        fixture.Write("apps/Suite/bin/Comet.exe", "fictional comet"u8.ToArray());
+        var orbit = fixture.PathFor("apps/Suite/bin/Orbit.exe");
+        var comet = fixture.PathFor("apps/Suite/bin/Comet.exe");
+        var catalog = fixture.FileAt("catalog.json");
+        CatalogStore.Initialize(catalog);
+        var first = CatalogStore.Add(catalog, suite, Path.Combine("bin", "Orbit.exe"), "Orbit");
+        var second = CatalogStore.Add(catalog, suite, Path.Combine("bin", "Comet.exe"), "Comet");
+        var db = fixture.FileAt("index.sqlite");
+        var observations = fixture.FileAt("observations.json");
+        var mount = Path.GetPathRoot(root)!;
+        var modules = ModuleRegistry.CreateBundled(PluginSettings.Current, new FictionTopology(mount),
+            (m, id) => m == mount && id == "fiction-volume");
+        using var output = new StringWriter();
+        Assert.True(InventoryCommands.Run(["index", "inventory", db, "--root", root, "--catalog", catalog,
+            "--verify-catalog", "--observations", observations], modules, output));
+        using var report = JsonDocument.Parse(output.ToString());
+        static JsonElement[] Instances(JsonDocument doc, bool copies) => doc.RootElement.GetProperty("report")
+            .GetProperty("cards").EnumerateArray().Where(c => (c.GetProperty("kind").GetString() == "CatalogCopy") == copies)
+            .SelectMany(c => c.GetProperty("instances").EnumerateArray()).ToArray();
+        static JsonElement Copy(JsonDocument doc, Guid id) => Instances(doc, true)
+            .Single(i => i.GetProperty("catalogId").GetGuid() == id);
+        foreach (var (id, executable) in new[] { (first.Id, orbit), (second.Id, comet) })
+        {
+            var copy = Copy(report, id);
+            Assert.Equal("Verified", copy.GetProperty("state").GetString());
+            Assert.Equal(executable, copy.GetProperty("mainExecutable").GetString());
+            Assert.Equal(executable, Assert.Single(copy.GetProperty("executables").EnumerateArray()).GetProperty("path").GetString());
+        }
+        var shared = Assert.Single(Instances(report, false), i => i.GetProperty("path").GetString() == Path.Combine(suite, "bin"));
+        Assert.Contains(shared.GetProperty("executables").EnumerateArray(), e => e.GetProperty("path").GetString() == orbit);
+        Assert.Contains(shared.GetProperty("executables").EnumerateArray(), e => e.GetProperty("path").GetString() == comet);
+
+        using var replayOutput = new StringWriter();
+        Assert.True(InventoryCommands.Run(["index", "inventory-report", db, observations, "--catalog", catalog], modules, replayOutput));
+        using var replay = JsonDocument.Parse(replayOutput.ToString());
+        foreach (var id in new[] { first.Id, second.Id })
+        {
+            var copy = Copy(replay, id);
+            Assert.Equal("IdentityNotReverified", copy.GetProperty("state").GetString());
+            Assert.Equal(JsonValueKind.Null, copy.GetProperty("mainExecutable").ValueKind);
+            Assert.Empty(copy.GetProperty("executables").EnumerateArray());
+        }
+    }
+
+    [Fact]
     public void ReplayRejectsMalformedAndNullObservations()
     {
         using var fixture = new ConfinedFixture();

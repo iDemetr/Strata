@@ -26,7 +26,7 @@ public sealed class IndexedCardTests
               "launchRanking": { "architectureSuffixes": ["X64"], "supportSuffixes": ["HELPER"],
                 "technicalNames": ["SERVICE"], "utilitySuffixes": ["CLI"],
                 "interfaceSuffixes": ["UI"], "shellSuffixes": ["CMD"] },
-              "executablePatterns": { "utility": "^utility$", "uninstaller": "^uninstaller$",
+              "executablePatterns": { "utility": "^utility$", "uninstaller": "^uninstaller[.]exe$",
                 "bareUninstall": "^bare$", "version": "^version$", "shipping": "^shipping$",
                 "updater": "^updater$", "auxiliary": "^auxiliary$", "sourceMaintenance": "^maintenance$" },
               "recognition": { "gameMarkers": ["Game.dll"], "platformApis": ["Platform.dll"],
@@ -189,5 +189,146 @@ public sealed class IndexedCardTests
         var report = IndexedCards.Build(index, catalog: new ProductCatalog([], [copy]),
             identityProofs: [new(executable, hash, epoch)]);
         Assert.Null(Assert.Single(report.Cards, c => c.Kind == "CatalogCopy").Instances[0].MainExecutable);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CopiesInSharedBinKeepOnlyTheirOwnExecutableEvidence(bool verifySecond)
+    {
+        var epoch = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Fiction";
+        const string parent = root + @"\Suite";
+        const string bin = parent + @"\bin";
+        const string orbit = bin + @"\Orbit.exe";
+        const string comet = bin + @"\Comet.exe";
+        const string orbitLink = root + @"\Orbit.lnk";
+        const string cometLink = root + @"\Comet.lnk";
+        var index = new PathIndexDocument(1, [root],
+        [
+            new(root, true, epoch, epoch, false), new(parent, true, epoch, epoch, false),
+            new(bin, true, epoch, epoch, false),
+            new(orbit, false, epoch, epoch, false)
+                { Metadata = new(new ExecutableMetadata("Orbit", "Orbit Co", "Orbit.exe", "1.0", null), null, null) },
+            new(comet, false, epoch, epoch, false)
+                { Metadata = new(new ExecutableMetadata("Comet", "Comet Co", "Comet.exe", "2.0", null), null, null) },
+            new(orbitLink, false, epoch, epoch, false) { Metadata = new(null, orbit, null) },
+            new(cometLink, false, epoch, epoch, false) { Metadata = new(null, comet, null) }
+        ], [], epoch);
+        var orbitHash = new string('A', 64);
+        var cometHash = new string('B', 64);
+        var first = new CatalogEntry(Guid.NewGuid(), bin, "Orbit.exe", orbitHash, "Orbit", null, null, [], true, false);
+        var second = new CatalogEntry(Guid.NewGuid(), bin, "Comet.exe", cometHash, "Comet", null, null, [], true, false);
+        var report = IndexedCards.Build(index, catalog: new ProductCatalog([], [first, second]),
+            identityProofs: [new(orbit, orbitHash, epoch), new(comet, verifySecond ? cometHash : orbitHash, epoch)],
+            settings: Settings());
+        var copies = report.Cards.Where(c => c.Kind == "CatalogCopy").SelectMany(c => c.Instances).ToArray();
+        var orbitCopy = Assert.Single(copies, c => c.CatalogId == first.Id);
+        var cometCopy = Assert.Single(copies, c => c.CatalogId == second.Id);
+        Assert.Equal("Verified", orbitCopy.State);
+        Assert.Equal(orbit, orbitCopy.MainExecutable);
+        Assert.Equal(orbit, Assert.Single(orbitCopy.Executables).Path);
+        Assert.Contains(orbitCopy.Evidence, e => e.Source == "PE: " + orbit);
+        Assert.Contains(orbitCopy.Evidence, e => e.Source == "Shortcut: " + orbitLink);
+        Assert.DoesNotContain(orbitCopy.Evidence, e => e.Source == "PE: " + comet || e.Source == "Shortcut: " + cometLink);
+        Assert.DoesNotContain(orbitCopy.Executables, e => e.Path == comet);
+        var observation = Assert.Single(report.Cards.Where(c => c.Kind != "CatalogCopy").SelectMany(c => c.Instances),
+            i => i.Path == bin);
+        Assert.Null(observation.MainExecutable);
+        Assert.Contains(observation.Executables, e => e.Path == orbit);
+        Assert.Contains(observation.Executables, e => e.Path == comet);
+        if (verifySecond)
+        {
+            Assert.Equal("Verified", cometCopy.State);
+            Assert.Equal(comet, cometCopy.MainExecutable);
+            Assert.Equal(comet, Assert.Single(cometCopy.Executables).Path);
+            Assert.Contains(cometCopy.Evidence, e => e.Source == "PE: " + comet);
+            Assert.Contains(cometCopy.Evidence, e => e.Source == "Shortcut: " + cometLink);
+            Assert.DoesNotContain(cometCopy.Evidence, e => e.Source == "PE: " + orbit || e.Source == "Shortcut: " + orbitLink);
+        }
+        else
+        {
+            Assert.Equal("IdentityNotReverified", cometCopy.State);
+            Assert.Null(cometCopy.MainExecutable);
+            Assert.Empty(cometCopy.Executables);
+            Assert.DoesNotContain(cometCopy.Evidence, e => e.Source.StartsWith("PE: ") || e.Source.StartsWith("Shortcut: "));
+            Assert.Contains(report.Cards.Where(c => c.Kind != "CatalogCopy").SelectMany(c => c.Instances),
+                i => i.Executables.Any(e => e.Path == comet));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SimpleCopyConsumesObservationOnlyWhenHashMatches(bool matches)
+    {
+        var epoch = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Fiction";
+        const string folder = root + @"\Orbit";
+        const string executable = folder + @"\Orbit.exe";
+        var index = new PathIndexDocument(1, [root],
+        [
+            new(root, true, epoch, epoch, false), new(folder, true, epoch, epoch, false),
+            new(executable, false, epoch, epoch, false)
+        ], [], epoch);
+        var hash = new string('A', 64);
+        var copy = new CatalogEntry(Guid.NewGuid(), folder, "Orbit.exe", hash, "Orbit", null, null, [], true, false);
+        var observations = IndexedCards.Build(index, settings: Settings()).Cards;
+        Assert.Null(Assert.Single(observations, c => c.Instances.Any(i => i.Path == folder)).Instances[0].MainExecutable);
+        var report = IndexedCards.Build(index, catalog: new ProductCatalog([], [copy]),
+            identityProofs: [new(executable, matches ? hash : new string('B', 64), epoch)], settings: Settings());
+        Assert.Single(report.Cards, c => c.Kind == "CatalogCopy");
+        Assert.Equal(!matches, report.Cards.Where(c => c.Kind != "CatalogCopy")
+            .SelectMany(c => c.Instances).Any(i => i.Path == folder));
+    }
+
+    [Theory]
+    [InlineData(@"bin\Orbit.exe", "simple", true)]
+    [InlineData(@"bin\arch64\Orbit.exe", "simple", true)]
+    [InlineData(@"other\Orbit.exe", "simple", false)]
+    [InlineData(@"bin\Orbit.exe", "separateRoot", false)]
+    [InlineData(@"bin\Orbit.exe", "incomplete", false)]
+    [InlineData(@"bin\arch64\Orbit.exe", "missingDirectory", false)]
+    [InlineData(@"bin\Orbit.exe", "maintenance", false)]
+    public void NestedCopyConsumesOnlyUnambiguousLocalObservation(string relative, string context, bool consumes)
+    {
+        var epoch = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Fiction";
+        const string folder = root + @"\Orbit";
+        var executable = Path.Combine(folder, relative);
+        var binary = Path.GetDirectoryName(executable)!;
+        var entries = new List<IndexEntry>
+        {
+            new(root, true, epoch, epoch, false), new(folder, true, epoch, epoch, false)
+        };
+        var directories = new Stack<string>();
+        for (var p = binary; p != folder; p = Path.GetDirectoryName(p)!)
+            directories.Push(p);
+        foreach (var directory in directories)
+            if (context != "missingDirectory" || directory != folder + @"\bin")
+                entries.Add(new(directory, true, epoch, epoch, false));
+        entries.Add(new(executable, false, epoch, epoch, false));
+        if (context == "maintenance")
+        {
+            entries.Add(new(Path.Combine(binary, "uninstaller.exe"), false, epoch, epoch, false));
+            entries.Add(new(Path.Combine(binary, "Game.dll"), false, epoch, epoch, false));
+        }
+        var index = new PathIndexDocument(1, context == "separateRoot" ? [root, binary] : [root],
+            entries.ToArray(), context == "incomplete" ? [new(binary, "Incomplete")] : [], epoch);
+        var hash = new string('A', 64);
+        var copy = new CatalogEntry(Guid.NewGuid(), folder, relative, hash, "Orbit", null, null, [], true, false);
+        var report = IndexedCards.Build(index, catalog: new ProductCatalog([], [copy]),
+            identityProofs: [new(executable, hash, epoch)], settings: Settings());
+        Assert.Equal(context == "incomplete" ? "IdentityNotReverified" : "Verified",
+            Assert.Single(report.Cards, c => c.Kind == "CatalogCopy").Instances[0].State);
+        Assert.Equal(!consumes, report.Cards.Where(c => c.Kind != "CatalogCopy")
+            .SelectMany(c => c.Instances).Any(i => i.Path == binary));
+        if (context == "maintenance")
+        {
+            var observation = Assert.Single(report.Cards.Where(c => c.Kind != "CatalogCopy").SelectMany(c => c.Instances),
+                i => i.Path == binary);
+            Assert.Contains(observation.Executables, e => e.Path == Path.Combine(binary, "uninstaller.exe")
+                && e.Role == ExecutableRole.Maintenance);
+        }
     }
 }
