@@ -25,6 +25,7 @@ internal static class IndexCommands
       index unknown <index> <absolute-directory> [--limit <positive-integer>]
       index applications <index> <history>
       index data <index> <absolute-path> <evidence-json>
+      index suggest <index> <installation-id> [--evidence <json>] [--catalog <json>] [--selections <json>] [--pick <absolute-path> ...]
       index continuity <index> <absolute-directory> <observations-json>
     """;
 
@@ -37,6 +38,7 @@ internal static class IndexCommands
         if (IndexJournalCommands.Run(args)) return true;
         if (ReviewCommands.Run(args)) return true;
         if (ProductDataCommands.Run(args)) return true;
+        if (SuggestCommands.Run(args)) return true;
         if (ContinuityCommands.Run(args)) return true;
         switch (args)
         {
