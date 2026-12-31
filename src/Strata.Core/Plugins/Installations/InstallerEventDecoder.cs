@@ -4,9 +4,15 @@ namespace CORE.Plugins.Installations;
 internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Action<string> onGap)
 {
     private static readonly long LastFileTime = DateTimeOffset.MaxValue.ToFileTime();
-    private readonly Dictionary<ulong, (string Path, ulong Sequence)> paths = new();
+    // Concurrent writes share the identity of this open, even after close or object reuse.
+    private sealed record OpenPath(string Path, ulong Sequence)
+    {
+        internal ulong Key { get; set; }
+    }
+
+    private readonly Dictionary<ulong, OpenPath> paths = new();
     private readonly Dictionary<ulong, (ulong Object, string Path, ulong Sequence)> opens = new();
-    private readonly Dictionary<ulong, (ulong Key, ulong Sequence)> writes = new();
+    private readonly Dictionary<ulong, OpenPath> writes = new();
     private readonly Dictionary<ulong, ulong> renames = new();
     private ulong renameSequence;
     private readonly Dictionary<ulong, ulong> pendingObjects = new();
@@ -153,7 +159,7 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
                 if (status == 0 && info is 0 or 1 or 2 or 3)
                 {
                     if (paths.Count >= 100000) { Gap("File object limit reached"); return; }
-                    paths[open.Object] = (open.Path, open.Sequence);
+                    paths[open.Object] = new(open.Path, open.Sequence);
                 }
             }
             evidence.FileEnd(irp, time, status, info);
@@ -242,9 +248,15 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
             if (irp == 0 || obj == 0) { Gap("Malformed file request"); return; }
             if (!paths.TryGetValue(obj, out var path)) { Gap("Write path unavailable"); return; }
             ulong key = number("FileKey");
-            if (PathChanged(key, path.Sequence)) { Gap("File path changed during tracking"); return; }
+            if (key != 0 && path.Key != 0 && path.Key != key)
+            {
+                Gap("File identity changed during tracking");
+                return;
+            }
+            if (key != 0) path.Key = key;
+            if (PathChanged(path.Key, path.Sequence)) { Gap("File path changed during tracking"); return; }
             requests.Add(irp);
-            writes[irp] = (key, path.Sequence);
+            writes[irp] = path;
             evidence.FileBegin(irp, processId, time, path.Path, false);
         }
     }

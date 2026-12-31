@@ -288,6 +288,59 @@ public sealed class InstallerObjectReuseTests
         Assert.Contains(replay.Report().Files, f => f.Operation == "Write" && f.Path == @"X:\Fiction\old");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MissingWriteKeyDoesNotHideRenameOfKnownFile(bool renameWhileWriting)
+    {
+        var replay = new Replay();
+        replay.Create(1, 10, 1, 11, @"X:\Fiction\old");
+        replay.End(2, 1, info: 1);
+        replay.Write(3, 2, 11, 42);
+        replay.End(4, 2);
+        if (!renameWhileWriting) replay.Rename(19, 5, 99, 42);
+        replay.Write(6, 3, 11, 0);
+        if (renameWhileWriting) replay.Rename(19, 7, 99, 42);
+        replay.End(8, 3);
+        Assert.Contains("File path changed during tracking", replay.Report().Gaps);
+        Assert.Empty(replay.Report().Files);
+    }
+
+    [Fact]
+    public void PendingWriteSharesKeyLearnedBeforeCloseButNotFromReusedObject()
+    {
+        var replay = new Replay();
+        replay.Create(1, 10, 1, 11, @"X:\Fiction\old");
+        replay.End(2, 1, info: 1);
+        replay.Write(3, 2, 11, 0);
+        replay.Write(4, 3, 11, 42);
+        replay.End(5, 3);
+        replay.Close(6, 11);
+        replay.Create(7, 10, 4, 11, @"X:\Fiction\new");
+        replay.End(8, 4, info: 1);
+        replay.Write(9, 5, 11, 43);
+        replay.End(10, 5);
+        Assert.Equal("Incomplete file requests", Assert.Single(replay.Report().Gaps));
+        replay.Rename(19, 11, 99, 42);
+        replay.End(12, 2);
+        Assert.Contains("File path changed during tracking", replay.Report().Gaps);
+        Assert.Empty(replay.Report().Files);
+    }
+
+    [Fact]
+    public void ConflictingKeysOnOneOpenPreventAttribution()
+    {
+        var replay = new Replay();
+        replay.Create(1, 10, 1, 11, @"X:\Fiction\file");
+        replay.End(2, 1, info: 1);
+        replay.Write(3, 2, 11, 42);
+        replay.End(4, 2);
+        replay.Write(5, 3, 11, 43);
+        replay.End(6, 3);
+        Assert.Contains("File identity changed during tracking", replay.Report().Gaps);
+        Assert.Empty(replay.Report().Files);
+    }
+
     [Fact]
     public void FreshOpenAfterRenameCanUseSameKey()
     {
