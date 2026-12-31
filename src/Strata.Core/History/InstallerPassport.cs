@@ -5,7 +5,10 @@ namespace CORE.History;
 // The report is supplied by the operator. Its structure is checked, but its origin
 // is not cryptographically authenticated. It never authorizes ownership or actions.
 public sealed record PassportInstallerEvidence(DateTimeOffset ConfirmedUtc, string Source,
-    string CatalogExecutable, string CatalogSha256, InstallerTraceReport Report);
+    string CatalogExecutable, string CatalogSha256, InstallerTraceReport Report)
+{
+    public int? AfterSnapshotCount { get; init; }
+}
 
 public static partial class CollectionHistory
 {
@@ -77,14 +80,30 @@ public static partial class CollectionHistory
         return true;
     }
 
-    private static bool ValidInstallerEvidence(InstallationPassport passport) =>
+    private static bool MatchesInstallerSnapshot(IReadOnlyList<Snapshot> snapshots, string catalogId,
+        PassportInstallerEvidence evidence)
+    {
+        bool Matches(Snapshot snapshot) => snapshot.Installations?.Any(item =>
+            !item.PassportIdentityAmbiguous && Paths.Equals(item.CatalogId, catalogId) &&
+            Paths.Equals(item.MainExecutable, evidence.CatalogExecutable) &&
+            Paths.Equals(item.SelectedSha256, evidence.CatalogSha256)) == true;
+
+        // Older attachments did not record a snapshot number. Require the path
+        // and hash together on one verified observation of the same copy.
+        return evidence.AfterSnapshotCount is { } count
+            ? count > 0 && count <= snapshots.Count && Matches(snapshots[count - 1])
+            : snapshots.Any(Matches);
+    }
+
+    private static bool ValidInstallerEvidence(InstallationPassport passport, IReadOnlyList<Snapshot> snapshots) =>
         passport.InstallerEvidence != null &&
         (passport.CatalogId != null || passport.InstallerEvidence.Length == 0) &&
         passport.InstallerEvidence.All(e => e != null && e.ConfirmedUtc != default &&
             e.Source == "Operator supplied installer trace" &&
             !string.IsNullOrWhiteSpace(e.CatalogExecutable) && Path.IsPathFullyQualified(e.CatalogExecutable) &&
             e.CatalogSha256 is { Length: 64 } && e.CatalogSha256.All(Uri.IsHexDigit) &&
-            ValidInstallerReport(e.Report, e.ConfirmedUtc, allowLegacyChildren: true));
+            MatchesInstallerSnapshot(snapshots, passport.CatalogId!, e) &&
+            ValidInstallerReport(e.Report, e.ConfirmedUtc, allowLegacyChildren: e.AfterSnapshotCount == null));
 
     // Only the latest saved, confirmed catalog observation can be explicitly linked.
     // No executable, recorded file, or installer path is opened here.
@@ -113,7 +132,7 @@ public static partial class CollectionHistory
             history.Passports[index] = passport with
             {
                 InstallerEvidence = [.. passport.InstallerEvidence, new(now, "Operator supplied installer trace",
-                    matches[0].MainExecutable!, hash, report)]
+                    matches[0].MainExecutable!, hash, report) { AfterSnapshotCount = history.Snapshots.Count }]
             };
         });
     }

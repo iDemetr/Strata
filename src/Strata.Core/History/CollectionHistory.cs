@@ -382,8 +382,6 @@ public static partial class CollectionHistory
             string.IsNullOrWhiteSpace(history.Root) || !Path.IsPathFullyQualified(history.Root))
             throw new InvalidDataException("Повреждённая или неподдерживаемая история коллекции.");
 
-        ValidatePassports(history);
-
         var storedRoots = history.Roots ?? [history.Root];
         if ((history.CatalogPath != null && !Path.IsPathFullyQualified(history.CatalogPath)) ||
             history.Uninstalls == null || history.Uninstalls.Any(e => e == null ||
@@ -449,6 +447,7 @@ public static partial class CollectionHistory
                  !installations.SelectMany(i => i.Paths).ToHashSet(Paths).SetEquals(snapshot.Products)))
                 throw new InvalidDataException("Некорректные сведения об установках.");
         }
+        ValidatePassports(history);
         ValidateRelationships(history);
         return history;
     }

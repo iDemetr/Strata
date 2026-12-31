@@ -107,8 +107,12 @@ session IDs. A root launch is
 identified by its process ID and start time and can be associated only once per
 history, even with a different consent time, session ID or passport.
 The report is operator supplied and its origin is not
-authenticated. Association records the saved catalog executable and hash
-without opening any recorded path. It does not establish ownership or authorize
+authenticated. Association records the saved catalog executable, hash and
+snapshot number (`AfterSnapshotCount`). On reload, all three must agree with
+the same catalog copy in that snapshot, even after a later move or change of
+entry point. Older attachments without a snapshot number require a matching
+path and hash together in at least one verified snapshot of that copy.
+This check opens no recorded path. It does not establish ownership or authorize
 cleanup. Keep reports and history private.
 
 Reports record the consented root process and observed descendants with their

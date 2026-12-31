@@ -99,6 +99,7 @@ public sealed class InstallerPassportTests
         var passport = legacy["Passports"]!.AsArray().Single(p => p!["Id"]!.GetValue<Guid>() == app.Id)!;
         var evidence = passport["InstallerEvidence"]!.AsArray().Single()!;
         Assert.True(evidence["Report"]!.AsObject().Remove("Processes"));
+        Assert.True(evidence.AsObject().Remove("AfterSnapshotCount"));
         var legacyHistory = fixture.FileAt("legacy.json");
         fixture.Write("legacy.json", Encoding.UTF8.GetBytes(legacy.ToJsonString()));
         var saved = Assert.Single(CollectionHistory.ShowPassport(legacyHistory, app.Id).InstallerEvidence).Report;
@@ -168,6 +169,9 @@ public sealed class InstallerPassportTests
             var firstPassport = passports.Single(p => p!["Id"]!.GetValue<Guid>() == first.Id)!;
             var secondPassport = passports.Single(p => p!["Id"]!.GetValue<Guid>() == second.Id)!;
             var copied = firstPassport["InstallerEvidence"]!.AsArray().Single()!.DeepClone();
+            copied["CatalogExecutable"] = Path.Combine(fixture.PathFor("apps/Two"), "Two.exe");
+            copied["CatalogSha256"] = second.Sha256;
+            copied.AsObject().Remove("AfterSnapshotCount");
             var copiedReport = copied["Report"]!;
             if (duplicateSession)
             {
@@ -193,5 +197,91 @@ public sealed class InstallerPassportTests
             fixture.Write("single-" + fileName, Encoding.UTF8.GetBytes(document.ToJsonString()));
             Assert.Single(CollectionHistory.ShowPassport(fixture.PathFor("single-" + fileName), second.Id).InstallerEvidence);
         }
+    }
+
+    [Fact]
+    public void SavedEvidenceMustMatchItsPassportAndVerifiedSnapshot()
+    {
+        using var fixture = new ConfinedFixture();
+        fixture.DirectoryAt("apps");
+        fixture.DirectoryAt("apps/One");
+        fixture.DirectoryAt("apps/Two");
+        fixture.Write("apps/One/One.exe", Encoding.UTF8.GetBytes("fictional one"));
+        fixture.Write("apps/Two/Two.exe", Encoding.UTF8.GetBytes("fictional two"));
+        var catalog = fixture.FileAt("catalog.json");
+        var history = fixture.FileAt("history.json");
+        CatalogStore.Initialize(catalog);
+        var first = CatalogStore.Add(catalog, fixture.PathFor("apps/One"), "One.exe");
+        var second = CatalogStore.Add(catalog, fixture.PathFor("apps/Two"), "Two.exe");
+        CollectionHistory.Update(fixture.PathFor("apps"), history, catalog);
+        var start = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var trace = new InstallerTraceEvidence(new(123, start, "fictional setup"), start.AddSeconds(1));
+        trace.FileBegin(1, 123, start.AddSeconds(2), @"D:\Fictional\data", true);
+        trace.FileEnd(1, start.AddSeconds(3), 0, 2);
+        trace.ProcessStop(123, start.AddSeconds(4));
+        CollectionHistory.AddPassportInstallerEvidence(history, first.Id, trace.Snapshot("Stopped"), true);
+        var original = File.ReadAllText(history);
+
+        JsonNode Document() => JsonNode.Parse(original)!;
+        JsonNode Passport(JsonNode document, Guid id) =>
+            document["Passports"]!.AsArray().Single(p => p!["Id"]!.GetValue<Guid>() == id)!;
+        JsonNode Evidence(JsonNode document) => Passport(document, first.Id)["InstallerEvidence"]!.AsArray().Single()!;
+        void Check(JsonNode document, string name, bool valid)
+        {
+            fixture.Write(name, Encoding.UTF8.GetBytes(document.ToJsonString()));
+            if (valid)
+                Assert.Single(CollectionHistory.ShowPassport(fixture.PathFor(name), first.Id).InstallerEvidence);
+            else
+                Assert.Throws<InvalidDataException>(() => CollectionHistory.ListPassports(fixture.PathFor(name)));
+        }
+
+        var saved = Document();
+        Assert.Equal(saved["Snapshots"]!.AsArray().Count, Evidence(saved)["AfterSnapshotCount"]!.GetValue<int>());
+
+        var moved = Document();
+        var copied = Evidence(moved).DeepClone();
+        Passport(moved, first.Id)["InstallerEvidence"]!.AsArray().Clear();
+        Passport(moved, second.Id)["InstallerEvidence"]!.AsArray().Add(copied);
+        Check(moved, "moved.json", false);
+
+        var wrongPath = Document();
+        Evidence(wrongPath)["CatalogExecutable"] = Path.Combine(fixture.PathFor("apps/Two"), "Two.exe");
+        Check(wrongPath, "wrong-path.json", false);
+        var wrongHash = Document();
+        Evidence(wrongHash)["CatalogSha256"] = second.Sha256;
+        Check(wrongHash, "wrong-hash.json", false);
+        var wrongCount = Document();
+        Evidence(wrongCount)["AfterSnapshotCount"] = 0;
+        Check(wrongCount, "wrong-count.json", false);
+        var futureCount = Document();
+        Evidence(futureCount)["AfterSnapshotCount"] = futureCount["Snapshots"]!.AsArray().Count + 1;
+        Check(futureCount, "future-count.json", false);
+        var missingProcesses = Document();
+        Assert.True(Evidence(missingProcesses)["Report"]!.AsObject().Remove("Processes"));
+        Check(missingProcesses, "missing-processes.json", false);
+
+        var legacy = Document();
+        Assert.True(Evidence(legacy).AsObject().Remove("AfterSnapshotCount"));
+        Check(legacy, "legacy-valid.json", true);
+        Evidence(legacy)["CatalogExecutable"] = Path.Combine(fixture.PathFor("apps/Two"), "Two.exe");
+        Check(legacy, "legacy-wrong-path.json", false);
+        Evidence(legacy)["CatalogExecutable"] = Path.Combine(fixture.PathFor("apps/One"), "One.exe");
+        Evidence(legacy)["CatalogSha256"] = second.Sha256;
+        Check(legacy, "legacy-wrong-hash.json", false);
+
+        // A later catalog choice must neither rewrite the attachment nor
+        // allow a valid snapshot number to point at the wrong executable.
+        fixture.Write("apps/One/Alternate.exe", Encoding.UTF8.GetBytes("fictional alternate"));
+        CatalogStore.Edit(catalog, first.Id, new(Executable: "Alternate.exe"));
+        CollectionHistory.Update(fixture.PathFor("apps"), history, catalog);
+        var attachment = Assert.Single(CollectionHistory.ShowPassport(history, first.Id).InstallerEvidence);
+        Assert.Equal(1, attachment.AfterSnapshotCount);
+        Assert.Equal(first.Sha256, attachment.CatalogSha256);
+        var later = JsonNode.Parse(File.ReadAllText(history))!;
+        Assert.Equal(2, later["Snapshots"]!.AsArray().Count);
+        Evidence(later)["AfterSnapshotCount"] = 2;
+        Check(later, "wrong-snapshot.json", false);
+        Evidence(later).AsObject().Remove("AfterSnapshotCount");
+        Check(later, "legacy-earlier-snapshot.json", true);
     }
 }
