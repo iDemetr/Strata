@@ -7,6 +7,7 @@ namespace CORE.Modules;
 
 public sealed partial class ModuleRegistry
 {
+    internal static readonly IBackupModule BuiltInZip = new ZipBackupModule();
     public const int CurrentApiVersion = 1;
     public const string FolderModule = "folder-inspector";
     public const string CacheModule = "cache-suggestion";
@@ -51,6 +52,7 @@ public sealed partial class ModuleRegistry
         registry.Register(new IndexMonitorModule());
         registry.Register(new InventoryModule(testTopology == null ? null : () => testTopology, testMatches));
         registry.Register(new IndexedCardsModule());
+        registry.Register(BuiltInZip);
         var rules = settings.ApplicationRules;
         if (!rules.IsEmpty)
             registry.AddRecognitionPack(JsonSerializer.Serialize(new
