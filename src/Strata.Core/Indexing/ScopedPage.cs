@@ -10,7 +10,11 @@ public enum IndexFreshness { All, Fresh, Stale }
 public sealed record ScopedRelationship(string Kind, string Target, string Source, string Status);
 public sealed record ScopedPageEntry(string Path, bool IsDirectory, string Role, long? SizeBytes,
     bool Stale, DateTimeOffset LastSeenUtc, ExecutableMetadata? Pe, string? ShortcutTarget,
-    ShortcutConflict? ShortcutConflict, ScopedRelationship[] Relationships);
+    ShortcutConflict? ShortcutConflict, ScopedRelationship[] Relationships)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MetadataOutcome { get; init; }
+}
 public sealed record ScopedPageReport(string Scope, bool CoveredByRoot, DateTimeOffset RefreshedUtc,
     ScopedPageEntry[] Entries, long Total, int Offset, int Limit, bool Truncated, IndexIssue[] Issues, string[] PathGaps, bool GapsTruncated, long StaleEntries, bool ScopeObserved)
 {
@@ -150,7 +154,10 @@ public static partial class PathIndex
             }
             page.Add(new(e.Path, e.IsDirectory, e.IsDirectory ? "Directory" : StorageRoles.Classify(e.Path),
                 e.SizeBytes, e.Stale, e.LastSeenUtc, e.Metadata?.Pe, e.Metadata?.ShortcutTarget,
-                e.Metadata?.Conflict, links.ToArray()));
+                e.Metadata?.Conflict, links.ToArray())
+            {
+                MetadataOutcome = MetadataOutcomeFor(e, Path.GetExtension(e.Path.AsSpan()))?.ToString()
+            });
         }
         seenScope = scopeObserved ?? seenScope;
         if (missingRoots != null)

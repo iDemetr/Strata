@@ -59,6 +59,27 @@ public sealed class MetadataCoverageTests
 
     [Fact]
     [Trait("Requirement", "COV-2")]
+    public void PageOutcomesAccountForEveryCoverageBucket()
+    {
+        using var fixture = new ConfinedFixture();
+        var root = fixture.PathFor("fictional");
+        var document = Example(root);
+        var database = fixture.FileAt("index.sqlite");
+        PathIndex.WriteDatabase(database, document, null);
+        var metadata = PathIndex.Coverage(database).Totals.Metadata!;
+        foreach (var freshness in new[] { IndexFreshness.Fresh, IndexFreshness.Stale })
+        {
+            var page = PathIndex.ScopedPage(database, root, freshness: freshness);
+            var expected = freshness == IndexFreshness.Fresh ? metadata.Fresh : metadata.Stale;
+            foreach (var bucket in typeof(MetadataCounts).GetProperties())
+                Assert.Equal((long)bucket.GetValue(expected)!, page.Entries.LongCount(e => e.MetadataOutcome == bucket.Name));
+            Assert.All(page.Entries.Where(e => e.IsDirectory || e.Path.EndsWith(".txt")),
+                e => Assert.Null(e.MetadataOutcome));
+        }
+    }
+
+    [Fact]
+    [Trait("Requirement", "COV-2")]
     public void SqliteMatchesMemoryForScopedAndWholeReports()
     {
         using var fixture = new ConfinedFixture();
