@@ -262,9 +262,10 @@ public sealed class IndexMonitor : IDisposable
             metadataRefreshRequired = false;
         }
         metadataInvalidations.Clear();
-        // A watcher can overflow while the listing is being rebuilt. Preserve the
-        // uncertainty through this checkpoint and require another reconciliation.
-        if (Interlocked.Exchange(ref lost, 0) != 0)
+        // The next reconciliation may run in a different process. Invalidate
+        // observations in the same checkpoint that records a late overflow.
+        var lateOverflow = Interlocked.Exchange(ref lost, 0) != 0;
+        if (lateOverflow)
         {
             metadataRefreshRequired = true;
             foreach (var root in roots) Gap(root, lastCheckpoint, now, "EventOverflow");
@@ -272,7 +273,7 @@ public sealed class IndexMonitor : IDisposable
         }
         cancellation.ThrowIfCancellationRequested();
         scope = PathIndex.MonitorCheckpoint(path, gaps.ToArray(), now, scope,
-            topologyUnresolved ? null : observation);
+            topologyUnresolved ? null : observation, lateOverflow);
         lastCheckpoint = now;
         interrupted = false;
         return notices;

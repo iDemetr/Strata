@@ -168,6 +168,61 @@ public sealed class IndexMonitorTests
         Assert.Single(PathIndex.ReadJournal(PathIndex.Load(database), now.AddSeconds(3)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LateOverflowInvalidatesEvidenceAtCheckpointEvenIfMonitorRestarts(bool offline)
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("restart.sqlite");
+        var root = fixture.PathFor("fictional");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var link = Path.Combine(root, "Editor.lnk");
+        var exe = Path.Combine(root, "Editor.exe");
+        var other = Path.Combine(root, "Other.exe");
+        var source = new ModelSource(root);
+        source.Nodes.AddRange([new(link, false, now), new(exe, false, now), new(other, false, now)]);
+        var index = PathIndex.Build([root], source, now: now);
+        PathIndex.WriteDatabase(db, index with
+        {
+            Entries = index.Entries.Select(e => e.Path == link ? e with { Metadata = new(null, exe, null) }
+                : e.Path == exe ? e with { Metadata = new(null, null, "PeEmpty") } : e).ToArray()
+        }, null);
+        using (var monitor = new IndexMonitor(db, source))
+        {
+            source.Offline = offline;
+            source.OnRead = () => source.Send(null, IndexChangeKind.Offline);
+            monitor.Tick(now.AddSeconds(1));
+        }
+
+        void CheckSavedEvidence(bool stale)
+        {
+            var saved = PathIndex.Load(db);
+            Assert.Contains(saved.MonitorGaps!, g => g.Reason == "EventOverflow" && g.UntilUtc == now.AddSeconds(1));
+            foreach (var path in new[] { exe, link })
+            {
+                var entry = saved.Entries.Single(e => e.Path == path);
+                Assert.Equal(stale, entry.Stale);
+                if (stale)
+                    Assert.Equal(path == exe ? "PeEmpty" : exe,
+                        entry.Metadata?.Issue ?? entry.Metadata?.ShortcutTarget);
+                else
+                {
+                    Assert.Null(entry.Metadata);
+                    Assert.Equal(MetadataAbsence.Invalidated, entry.MissingMetadata);
+                }
+            }
+            Assert.Equal(MetadataAbsence.NotRequested, saved.Entries.Single(e => e.Path == other).MissingMetadata);
+        }
+
+        CheckSavedEvidence(offline);
+        var restarted = new ModelSource(root);
+        restarted.Nodes.AddRange(source.Nodes);
+        using var next = new IndexMonitor(db, restarted);
+        next.Tick(now.AddSeconds(2));
+        CheckSavedEvidence(false);
+    }
+
     [Fact]
     public void OverflowDuringReconciliationForcesAnotherScan()
     {

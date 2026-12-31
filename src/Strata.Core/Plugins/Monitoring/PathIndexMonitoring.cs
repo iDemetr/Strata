@@ -111,7 +111,7 @@ public static partial class PathIndex
 
     // Advancing the checkpoint also invalidates the stored inventory.
     internal static string MonitorCheckpoint(string path, MonitorGap[] gaps, DateTimeOffset checkpoint, string scope,
-        VolumeEnumeration? observation = null)
+        VolumeEnumeration? observation = null, bool lateOverflow = false)
     {
         path = Full(path);
         EnsurePlainParent(path);
@@ -130,6 +130,20 @@ public static partial class PathIndex
         };
         Validate(updated);
         ClearInventory(connection, transaction, hasInventory);
+        if (lateOverflow)
+        {
+            // Only observed metadata is affected. Preserve stale history, legacy
+            // NULLs and the distinction between never requested and invalidated.
+            using var invalidate = connection.CreateCommand();
+            invalidate.Transaction = transaction;
+            invalidate.CommandText = """
+                UPDATE Entries SET Metadata=$invalidated
+                WHERE Stale=0 AND IsDirectory=0 AND Metadata NOT IN ($unrequested, $invalidated)
+                """;
+            invalidate.Parameters.AddWithValue("$unrequested", NotRequested);
+            invalidate.Parameters.AddWithValue("$invalidated", Invalidated);
+            invalidate.ExecuteNonQuery();
+        }
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "UPDATE Header SET Revision=$next, Document=$document WHERE Id=1 AND Revision=$old";
