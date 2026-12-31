@@ -84,6 +84,13 @@ WindowsPackageManager name or known version, the card retains the conflict as
 evidence. The conflict prevents automatic grouping and leaves the inferred
 package version unset. User-confirmed catalog choices are preserved.
 
+On all-volume snapshots, registry locations, package directories and manifest
+paths can refer to another saved mount of the same volume. Reports resolve
+these paths against the saved map and retain the original location in the
+evidence. A trailing directory separator is accepted. An offline mount, a gap
+along the path or an observation older than the mount assignment prevents
+an alias match. Selected-root indexes do not expand their scope.
+
 ## Recognition packs
 
 `index cards`, `index inventory` and `index inventory-report` accept repeatable

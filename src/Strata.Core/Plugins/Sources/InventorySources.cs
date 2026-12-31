@@ -155,7 +155,7 @@ public static class InventorySources
                 static string Quote(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
                 content = "\"AppState\" { \"appid\" " + Quote(candidate.ProductId["steam:".Length..]) +
                     " \"name\" " + Quote(candidate.Name) + " \"installdir\" " +
-                    Quote(Path.GetFileName(candidate.Directory)) + " }";
+                    Quote(Path.GetFileName(candidate.RecordedDirectory ?? candidate.Directory)) + " }";
             }
             normalized.Add(source with { Content = content });
         }

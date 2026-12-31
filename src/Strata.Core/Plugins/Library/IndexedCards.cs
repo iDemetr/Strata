@@ -46,7 +46,8 @@ public static class IndexedCards
         settings ??= modules?.Settings ?? PluginSettings.Current;
         var epoch = index.RefreshedUtc;
         var entries = index.Entries.ToDictionary(e => e.Path, Paths);
-        var lookup = new IndexedFileEvidenceLookup(index);
+        var scopes = new PathIndex.SavedScopeResolver(index);
+        var lookup = new IndexedFileEvidenceLookup(index, scopes);
         var recognition = IndexedRecognition.Build(index, lookup, settings);
         var applicationFolders = (modules?.RecognitionPackFolders() ?? Enumerable.Empty<string>())
             .Concat(settings.ApplicationRules.Select(r => r.Folder))
@@ -73,9 +74,13 @@ public static class IndexedCards
         bool Current(string path)
         {
             if (!entries.TryGetValue(path, out var entry) || entry.Stale) return false;
+            return !Blocked(path);
+        }
+        bool Blocked(string path)
+        {
             for (string? p = path; p != null; p = Path.GetDirectoryName(p))
-                if (blocked.Contains(p)) return false;
-            return true;
+                if (blocked.Contains(p)) return true;
+            return false;
         }
         bool HasParentFile(string folder, string name)
         {
@@ -89,6 +94,9 @@ public static class IndexedCards
             candidates.Where(c => c.CurrentSourceAndDirectory && c.Version != null)
                 .Select(c => new CardVersionEvidence(c.SourcePath, c.ProductId, c.Version!, c.ObservedUtc))
                 .Distinct().ToArray();
+        static IEnumerable<CardEvidence> RecordedDirectoryEvidence(UnconventionalCandidate candidate) =>
+            candidate.RecordedDirectory == null ? [] :
+                [new(candidate.SourcePath, candidate.ObservedUtc, "Recorded install directory: " + candidate.RecordedDirectory)];
 
         // Keep executable-specific evidence associated with its path until a copy is projected.
         // The remaining folder evidence is contextual and can be shared by sibling copies.
@@ -105,6 +113,7 @@ public static class IndexedCards
             {
                 evidence.Add(new(c.SourcePath, c.ObservedUtc,
                     $"{c.Kind}: {c.ProductId} / {c.Name} ({c.State}); version: {c.Version ?? "unknown"}"));
+                evidence.AddRange(RecordedDirectoryEvidence(c));
                 foreach (var conflict in c.Conflicts) evidence.Add(new(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict));
             }
             if (modules != null)
@@ -142,9 +151,12 @@ public static class IndexedCards
         var attachedPackages = new HashSet<IndexedPackageRecord>();
         var packageClaims = (packages ?? []).Where(p => p != null && !string.IsNullOrWhiteSpace(p.Identity)
             && !string.IsNullOrWhiteSpace(p.Name) && !string.IsNullOrWhiteSpace(p.Source)
-            && !string.IsNullOrWhiteSpace(p.InstallDirectory)
-            && p.ObservedUtc == epoch && Current(p.InstallDirectory!) && entries[p.InstallDirectory!].IsDirectory)
-            .ToLookup(p => p.InstallDirectory!, Paths);
+            && !string.IsNullOrWhiteSpace(p.InstallDirectory) && p.ObservedUtc == epoch)
+            .Select(p => (Package: p, Resolved: scopes.TryResolveObservation(p.InstallDirectory!, p.ObservedUtc, Blocked, out var resolved)
+                ? resolved : null))
+            .Where(x => x.Resolved != null && Current(x.Resolved) && entries[x.Resolved].IsDirectory &&
+                scopes.ObservationCurrent(x.Package.InstallDirectory!, x.Resolved, entries[x.Resolved].LastSeenUtc))
+            .ToLookup(x => x.Resolved!, x => x.Package, Paths);
         var conflictingPaths = external.Candidates.Where(c => c.CurrentSourceAndDirectory && c.Conflicts.Length != 0)
             .Select(c => c.Directory).ToHashSet(Paths);
         CardVersionEvidence[] PackageVersions(string path) => packageClaims[path]
@@ -194,7 +206,9 @@ public static class IndexedCards
             if (matching.Length == 0) return instance;
             var evidence = matching.SelectMany(p => (p.Evidence ?? []).Select(e =>
                 new CardEvidence(p.Source, p.ObservedUtc, e)).Prepend(
-                    new(p.Source, p.ObservedUtc, $"Package identity claim: {p.Identity} / {p.Name} / version: {p.Version ?? "unknown"}"))).ToList();
+                    new(p.Source, p.ObservedUtc, $"Package identity claim: {p.Identity} / {p.Name} / version: {p.Version ?? "unknown"}"))
+                .Concat(!Paths.Equals(p.InstallDirectory, instance.Path)
+                    ? new[] { new CardEvidence(p.Source, p.ObservedUtc, "Recorded install directory: " + p.InstallDirectory) } : [])).ToList();
             var identities = matching.Select(p => p.Identity).Distinct(Paths).ToArray();
             var names = matching.Select(p => p.Name).Distinct(Paths).ToArray();
             var versions = matching.Select(p => p.Version ?? "").Distinct(StringComparer.Ordinal).ToArray();
@@ -249,6 +263,7 @@ public static class IndexedCards
             if (byPath.ContainsKey(group.Key)) continue;
             var evidence = group.SelectMany(c => new[] { new CardEvidence(c.SourcePath, c.ObservedUtc,
                     $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim; no launch evidence); version: {c.Version ?? "unknown"}") }
+                .Concat(RecordedDirectoryEvidence(c))
                 .Concat(c.Conflicts.Select(conflict => new CardEvidence(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict))))
                 .Distinct().ToArray();
             var instance = new IndexedCardInstance("observation:" + group.Key, group.Key,
@@ -361,6 +376,7 @@ public static class IndexedCards
                     .Concat(verified ? external.Candidates.Where(c => c.CurrentSourceAndDirectory &&
                         Paths.Equals(c.Directory, e.Path)).SelectMany(c => new[] { new CardEvidence(c.SourcePath, c.ObservedUtc,
                             $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim); version: {c.Version ?? "unknown"}") }
+                        .Concat(RecordedDirectoryEvidence(c))
                         .Concat(c.Conflicts.Select(conflict => new CardEvidence(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict)))) : [])
                     .Concat(verified ? ManifestPackageConflicts(e.Path) : [])
                     .Prepend(new("UserCatalog", default, "User-confirmed catalog copy", true)).Distinct().ToArray();

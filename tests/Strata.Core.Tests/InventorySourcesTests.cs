@@ -288,6 +288,34 @@ public sealed class InventorySourcesTests
     }
 
     [Fact]
+    public void SteamNormalizationPreservesInstallFolderWhenItIsAMount()
+    {
+        const string steam = @"Q:\steamapps\appmanifest_42.acf";
+        const string mount = @"Q:\steamapps\common\Star";
+        var index = new PathIndexDocument(1, [@"Q:\", @"R:\"], [
+            new(@"Q:\", true, Time, Time, false),
+            new(@"Q:\steamapps", true, Time, Time, false),
+            new(@"Q:\steamapps\common", true, Time, Time, false),
+            new(steam, false, Time, Time, false, 100),
+            new(@"R:\", true, Time, Time, false),
+            new(@"R:\Star.exe", false, Time, Time, false)
+        ], [], Time)
+        {
+            AllVolumes = true,
+            Topology = new(Time, [new("library", [@"Q:\"], @"Q:\", true, Time, null),
+                new("game", [@"R:\", mount], @"R:\", true, Time, null)], [])
+        };
+        var result = InventorySources.Collect(index, _ =>
+            """ "AppState" { "appid" "42" "name" "Star Game" "installdir" "Star" } """,
+            new Native(), false, false);
+        var source = Assert.Single(result.Sources);
+        var candidate = Assert.Single(UnconventionalEvidence.Evaluate(index, [source]).Candidates);
+        Assert.Equal(mount, candidate.RecordedDirectory);
+        Assert.Equal(@"R:\", candidate.Directory);
+        Assert.Equal(@"R:\Star.exe", Assert.Single(candidate.Executables));
+    }
+
+    [Fact]
     public void SteamNormalizationDiscardsUnrelatedFields()
     {
         const string root = @"Q:\Fiction";

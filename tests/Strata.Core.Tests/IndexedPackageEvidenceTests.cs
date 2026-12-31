@@ -17,6 +17,105 @@ public sealed class IndexedPackageEvidenceTests
     private static IndexedPackageRecord Package(string id, string name, string? version, string directory = Folder,
         DateTimeOffset? observed = null) => new(id, name, version, directory, "FictionSource", observed ?? Epoch, ["Registration"]);
 
+    private const string Alias = @"R:\Alias";
+    private static PathIndexDocument VolumeIndex() => new(1, [Root],
+        [new(Root, true, Epoch, Epoch, false), new(Folder, true, Epoch, Epoch, false),
+            new(Path.Combine(Folder, "Example.exe"), false, Epoch, Epoch, false),
+            new(Path.Combine(Folder, "AppxManifest.xml"), false, Epoch, Epoch, false)], [], Epoch)
+    {
+        AllVolumes = true,
+        Topology = new(Epoch, [new("fiction-volume", [Root, Alias], Root, true, Epoch, null)], [])
+    };
+
+    private static UnconventionalSource RegistryAt(string path) => new(UnconventionalSourceKind.Registry,
+        @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Fiction",
+        System.Text.Json.JsonSerializer.Serialize(new { DisplayName = "Example", InstallLocation = path, DisplayVersion = "1" }),
+        Epoch, null);
+
+    [Fact]
+    public void AliasDirectoryClaimsJoinOneObservationAndRetainRecordedLocation()
+    {
+        var raw = Alias + @"\Example\";
+        var source = RegistryAt(raw);
+        var package = Package("example", "Example", "1", raw);
+        var candidate = Assert.Single(UnconventionalEvidence.Evaluate(VolumeIndex(), [source], true).Candidates);
+        Assert.Equal(Folder, candidate.Directory);
+        Assert.Equal(raw, candidate.RecordedDirectory);
+        var report = IndexedCards.Build(VolumeIndex(), [source], packages: [package], includeRegistry: true);
+        var instance = Assert.Single(report.Cards.SelectMany(c => c.Instances), i => i.Path == Folder);
+        Assert.Contains(instance.Evidence, e => e.Detail.Contains(raw, StringComparison.Ordinal));
+        Assert.Contains(instance.Evidence, e => e.Detail.Contains("example / Example / version: 1"));
+        Assert.DoesNotContain(report.Cards, c => c.Kind == "Package");
+    }
+
+    [Fact]
+    public void AliasManifestConflictsWithCurrentPackageVersion()
+    {
+        var source = new UnconventionalSource(UnconventionalSourceKind.ApplicationManifest,
+            Alias + @"\Example\AppxManifest.xml",
+            """<Package><Identity Name="Example" Version="1.0.0.0" /></Package>""", Epoch, Epoch);
+        var package = Package("example", "Example", "2.0.0.0", Alias + @"\Example\") with
+            { Source = "WindowsPackageManager" };
+        var candidate = Assert.Single(UnconventionalEvidence.Evaluate(VolumeIndex(), [source]).Candidates);
+        Assert.Equal(Folder, candidate.Directory);
+        Assert.True(candidate.CurrentSourceAndDirectory);
+        var report = IndexedCards.Build(VolumeIndex(), [source], packages: [package]);
+        var card = Assert.Single(report.Cards, c => c.Instances.Any(i => i.Path == Folder));
+        Assert.Equal("Unresolved", card.Kind);
+        var instance = Assert.Single(card.Instances);
+        Assert.Null(instance.Version);
+        Assert.Contains(instance.Evidence, e => e.Detail.Contains("Conflict: AppX identity Example") &&
+            e.Detail.Contains("1.0.0.0") && e.Detail.Contains("2.0.0.0"));
+    }
+
+    [Fact]
+    public void SelectedRootWithTrailingSeparatorIsAClaimOnlyForThatRoot()
+    {
+        var index = new PathIndexDocument(1, [Root], [new(Root, true, Epoch, Epoch, false),
+            new(Folder, true, Epoch, Epoch, false)], [], Epoch);
+        var candidate = Assert.Single(UnconventionalEvidence.Evaluate(index, [RegistryAt(Root + @"\")], true).Candidates);
+        Assert.Equal(Root, candidate.Directory);
+        Assert.True(candidate.CurrentSourceAndDirectory);
+        var report = IndexedCards.Build(index, [RegistryAt(Root + @"\")], includeRegistry: true);
+        Assert.Contains(report.Cards.SelectMany(c => c.Instances), i => i.Path == Root && i.State == "DirectoryClaim");
+        Assert.DoesNotContain(report.Cards.SelectMany(c => c.Instances), i => i.Path == Folder);
+    }
+
+    [Fact]
+    public void InvalidBlockedOfflineAndOlderLocationsCannotJoin()
+    {
+        var index = VolumeIndex();
+        var raw = Alias + @"\Example\";
+        var offline = index with { Topology = index.Topology! with
+        {
+            Volumes = [index.Topology.Volumes[0] with { Available = false }]
+        } };
+        var blockedRaw = index with { Issues = [new(Alias, "Fictional issue")] };
+        var blockedTarget = index with { Issues = [new(Root, "Fictional issue")] };
+        var oldTarget = index with { Entries = index.Entries.Select(e =>
+            e.Path == Folder ? e with { LastSeenUtc = Epoch.AddDays(-1) } : e).ToArray() };
+        foreach (var (snapshot, location) in new[]
+        {
+            (index, Alias + @"\..\Example"), (blockedRaw, raw), (blockedTarget, raw),
+            (offline, raw), (oldTarget, raw)
+        })
+        {
+            var report = IndexedCards.Build(snapshot, [RegistryAt(location)],
+                packages: [Package("example", "Example", "1", location)], includeRegistry: true);
+            Assert.Contains(report.Cards, c => c.Kind == "Package");
+            Assert.DoesNotContain(report.Cards.SelectMany(c => c.Instances), i =>
+                i.Path == Folder && i.Evidence.Any(e => e.Detail.Contains("example / Example / version: 1")));
+            Assert.DoesNotContain(report.Cards.SelectMany(c => c.Instances), i =>
+                i.Path == Folder && i.Evidence.Any(e => e.Source.Contains("Uninstall")));
+        }
+        var oldAlias = IndexedCards.Build(index, [RegistryAt(raw) with { ObservedUtc = Epoch.AddDays(-1) }],
+            packages: [Package("example", "Example", "1", raw, Epoch.AddDays(-1))], includeRegistry: true);
+        Assert.Contains(oldAlias.Cards, c => c.Kind == "Package");
+        Assert.DoesNotContain(oldAlias.Cards.SelectMany(c => c.Instances), i =>
+            i.Path == Folder && i.Evidence.Any(e => e.Source.Contains("Uninstall") ||
+                e.Detail.Contains("example / Example / version: 1")));
+    }
+
     [Fact]
     public void DirectoryClaimKeepsEveryConflictingPackageWithoutLaunchOrVersion()
     {

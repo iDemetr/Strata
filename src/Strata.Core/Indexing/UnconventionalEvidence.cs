@@ -21,6 +21,8 @@ public sealed record UnconventionalCandidate(string ProductId, string Name, stri
     UnconventionalSourceKind Kind, string SourcePath, DateTimeOffset ObservedUtc,
     UnconventionalState State, string[] Conflicts, string[] Executables)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RecordedDirectory { get; init; }
     public string? Version { get; init; }
     public bool CurrentSourceAndDirectory { get; init; }
 }
@@ -52,6 +54,7 @@ public static class UnconventionalEvidence
         ArgumentNullException.ThrowIfNull(sources);
         if (sources.Count > MaxSources) throw new ArgumentException("Too many sources.");
         var entries = indexedEntries ?? index.Entries.ToDictionary(e => e.Path, Paths);
+        var resolver = new PathIndex.SavedScopeResolver(index);
         var issues = index.Issues.Select(i => i.Path).ToHashSet(Paths);
         bool Within(string p, string root) => Paths.Equals(p, root) ||
             p.StartsWith(Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar,
@@ -86,38 +89,47 @@ public static class UnconventionalEvidence
                     UnconventionalSourceKind.SteamManifest => ParseSteam(source),
                     _ => throw new FormatException()
                 };
-                if (!Canonical(parsed.Directory)) throw new FormatException();
-                var dir = Path.TrimEndingDirectorySeparator(parsed.Directory);
+                var recordedDir = Path.TrimEndingDirectorySeparator(parsed.Directory);
+                if (!Canonical(source.Kind == UnconventionalSourceKind.Registry ? recordedDir : parsed.Directory))
+                    throw new FormatException();
+                bool resolved = resolver.TryResolveObservation(parsed.Directory, source.ObservedUtc, Blocked, out var dir);
                 var state = UnconventionalState.Observed;
-                if (!index.Roots.Any(root => Within(dir, root)))
+                if (!resolved || !index.Roots.Any(root => Within(dir, root)))
                     state = UnconventionalState.Incomplete;
-                else if (Blocked(dir)) state = UnconventionalState.Incomplete;
                 else if (!entries.TryGetValue(dir, out var target) || !target.IsDirectory)
                     state = UnconventionalState.Missing;
                 else if (target.Stale) state = UnconventionalState.Stale;
-                // A supplied observation from an older snapshot cannot bind a new copy.
-                if (source.ObservedUtc != index.RefreshedUtc || source.ObservedUtc > DateTimeOffset.UtcNow)
-                    state = UnconventionalState.Invalidated;
-
+                else if (!resolver.ObservationCurrent(parsed.Directory, dir, target.LastSeenUtc))
+                    state = UnconventionalState.Incomplete;
                 if (source.Kind != UnconventionalSourceKind.Registry)
                 {
-                    if (!Canonical(source.SourcePath) || !entries.TryGetValue(source.SourcePath, out var file) || file.IsDirectory)
+                    if (!Canonical(source.SourcePath) ||
+                        !resolver.TryResolveObservation(source.SourcePath, source.ObservedUtc, Blocked, out var sourceFile) ||
+                        !entries.TryGetValue(sourceFile, out var file) || file.IsDirectory)
                         state = UnconventionalState.Incomplete;
-                    else if (file.Stale || Blocked(file.Path)) state = UnconventionalState.Stale;
-                    else if (source.SourceLastWriteUtc == null || file.LastWriteUtc == null)
+                    else if (file.Stale) state = UnconventionalState.Stale;
+                    else if (!resolver.ObservationCurrent(source.SourcePath, sourceFile, file.LastSeenUtc) ||
+                             source.SourceLastWriteUtc == null || file.LastWriteUtc == null)
                         state = UnconventionalState.Incomplete;
                     else if (file.LastWriteUtc != source.SourceLastWriteUtc)
                         state = UnconventionalState.Invalidated;
                 }
-                var executables = currentExecutables[dir].Concat((settings ?? PluginSettings.Current).Recognition.BinaryDirectories
-                        .SelectMany(binary => currentExecutables[Path.Combine(dir, binary)]))
-                    .Select(e => e.Path).Order(Paths).ToArray();
+                // An invalidated claim remains visible at its recorded location only.
+                if (source.ObservedUtc != index.RefreshedUtc || source.ObservedUtc > DateTimeOffset.UtcNow)
+                    state = UnconventionalState.Invalidated;
                 bool currentSourceAndDirectory = state == UnconventionalState.Observed;
-                if (state == UnconventionalState.Observed && executables.Length == 0)
+                if (!currentSourceAndDirectory) dir = recordedDir;
+                var executables = !currentSourceAndDirectory ? [] : currentExecutables[dir]
+                    .Concat((settings ?? PluginSettings.Current).Recognition.BinaryDirectories
+                        .SelectMany(binary => currentExecutables[Path.Combine(dir, binary)]))
+                    .Where(e => resolver.ObservationCurrent(parsed.Directory, dir, e.LastSeenUtc))
+                    .Select(e => e.Path).Order(Paths).ToArray();
+                if (currentSourceAndDirectory && executables.Length == 0)
                     state = UnconventionalState.Incomplete;
                 result.Add(new(parsed.Id, parsed.Name, dir, source.Kind, source.SourcePath,
                     source.ObservedUtc, state, [], executables)
-                    { Version = VersionEvidence(parsed.Version), CurrentSourceAndDirectory = currentSourceAndDirectory });
+                    { RecordedDirectory = !Paths.Equals(parsed.Directory, dir) ? parsed.Directory : null,
+                        Version = VersionEvidence(parsed.Version), CurrentSourceAndDirectory = currentSourceAndDirectory });
             }
             catch (Exception ex) when (ex is FormatException or JsonException or XmlException or ArgumentException or
                 NotSupportedException or IOException or InvalidOperationException)

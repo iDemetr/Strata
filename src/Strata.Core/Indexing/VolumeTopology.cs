@@ -177,6 +177,7 @@ public static partial class PathIndex
     internal sealed class SavedScopeResolver
     {
         private readonly HashSet<string> roots;
+        private readonly DateTimeOffset mappingSince;
         private readonly (IndexedVolume Volume, string Mount)[] mounts;
 
         internal SavedScopeResolver(PathIndexDocument index)
@@ -189,6 +190,7 @@ public static partial class PathIndex
                 return;
             }
             var topology = index.Topology;
+            mappingSince = topology.MappingSinceUtc;
             if (!topology.Valid() || !roots.SetEquals(
                     topology.Volumes.Where(v => v.Root != null).Select(v => v.Root!)))
                 throw new InvalidDataException("Invalid saved volume topology.");
@@ -199,6 +201,24 @@ public static partial class PathIndex
         internal string Resolve(string scope) => Resolve(scope, out _);
 
         internal string Resolve(string scope, out bool available) => Resolve(scope, out available, out _);
+
+        internal bool ObservationCurrent(string raw, string resolved, DateTimeOffset seenUtc) =>
+            seenUtc >= mappingSince || Paths.Equals(Path.TrimEndingDirectorySeparator(raw), resolved);
+
+        // A source can name a different mount of the indexed volume. Reject gaps at
+        // every step, including intermediate mounts in a nested alias chain.
+        internal bool TryResolveObservation(string path, DateTimeOffset observedUtc,
+            Func<string, bool> blocked, out string resolved)
+        {
+            resolved = Path.TrimEndingDirectorySeparator(path);
+            if (!Canonical(resolved)) return false;
+            try
+            {
+                resolved = Resolve(resolved, out var available, out _, blocked);
+                return available && ObservationCurrent(path, resolved, observedUtc);
+            }
+            catch (InvalidDataException) { return false; }
+        }
 
         internal bool SameTarget(SavedScopeResolver next, string path)
         {
@@ -211,11 +231,11 @@ public static partial class PathIndex
             catch (InvalidDataException) { return false; }
         }
 
-        private string Resolve(string scope, out bool available, out string? identity)
+        private string Resolve(string scope, out bool available, out string? identity, Func<string, bool>? blocked = null)
         {
             if (!Canonical(scope)) throw new ArgumentException("Select an absolute canonical scope.", nameof(scope));
             identity = null;
-            available = true;
+            available = blocked?.Invoke(scope) != true;
             if (mounts.Length == 0) return scope;
             HashSet<string>? visited = null;
             var path = scope;
@@ -252,6 +272,7 @@ public static partial class PathIndex
                 path = relative.Length == 0 ? root : Path.Combine(root, relative);
                 if (!Canonical(path) || !Within(path, root))
                     throw new InvalidDataException("Invalid saved volume alias.");
+                if (blocked?.Invoke(path) == true) available = false;
             }
         }
     }
