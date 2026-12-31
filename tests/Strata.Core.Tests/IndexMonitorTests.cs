@@ -62,6 +62,86 @@ public sealed class IndexMonitorTests
     }
 
     [Fact]
+    public void MoveFollowedByRecreatedSourceReconcilesWithoutInventingEvents()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("recreated.sqlite");
+        var root = fixture.PathFor("fictional");
+        var old = Path.Combine(root, "old.dat");
+        var target = Path.Combine(root, "new.dat");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new ModelSource(root);
+        source.Nodes.Add(new(old, false, now, SizeBytes: 4));
+        var index = PathIndex.ConfigureJournal(PathIndex.Build([root], source, now: now), [root], TimeSpan.FromDays(1), now);
+        PathIndex.WriteDatabase(database, index, null);
+        using var monitor = new IndexMonitor(database, source);
+        monitor.Tick(now.AddSeconds(1));
+        source.Nodes[0] = new(target, false, now, SizeBytes: 4);
+        source.Nodes.Add(new(old, false, now, SizeBytes: 4));
+        source.SendMove(old, target);
+        source.Send(old, IndexChangeKind.Create);
+        monitor.Tick(now.AddSeconds(2));
+        var saved = PathIndex.Load(database);
+        Assert.Contains(saved.Entries, e => e.Path == old);
+        Assert.Contains(saved.Entries, e => e.Path == target);
+        Assert.Empty(PathIndex.ReadJournal(saved, now.AddSeconds(2)));
+        Assert.Contains(saved.MonitorGaps!, g => g.Root == root && g.Reason == "ReconciledWithoutEvents" &&
+            g.FromUtc == now.AddSeconds(1) && g.UntilUtc == now.AddSeconds(2));
+    }
+
+    [Fact]
+    public void IncomingMoveWithoutAnIndexedSourceRefreshesOnlyTheSavedScope()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("incoming.sqlite");
+        var root = fixture.PathFor("fictional");
+        var file = Path.Combine(root, "arrival.dat");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new ModelSource(root);
+        PathIndex.WriteDatabase(database, PathIndex.Build([root], source, now: now), null);
+        using var monitor = new IndexMonitor(database, source);
+        monitor.Tick(now.AddSeconds(1));
+        source.Nodes.Add(new(file, false, now, SizeBytes: 4));
+        source.SendMove(fixture.PathFor("outside.dat"), file);
+        monitor.Tick(now.AddSeconds(2));
+        var saved = PathIndex.Load(database);
+        Assert.Contains(saved.Entries, e => e.Path == file);
+        Assert.Equal(root, Assert.Single(saved.Roots));
+        Assert.Contains(saved.MonitorGaps!, g => g.Root == root && g.Reason == "ReconciledWithoutEvents");
+    }
+
+    [Fact]
+    public void FailedReconciliationAfterDrainingHintsRequiresRetryAndRecordsGap()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("interrupted.sqlite");
+        var root = fixture.PathFor("fictional");
+        var file = Path.Combine(root, "sample.dat");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var source = new ModelSource(root);
+        source.Nodes.Add(new(file, false, now, SizeBytes: 4));
+        PathIndex.WriteDatabase(database, PathIndex.Build([root], source, now: now), null);
+        using var monitor = new IndexMonitor(database, source);
+        monitor.Tick(now.AddSeconds(1));
+        source.Nodes[0] = new(file, false, now.AddSeconds(2), SizeBytes: 8);
+        source.Send(file, IndexChangeKind.Modify);
+        source.OnRead = () =>
+        {
+            source.OnRead = null;
+            throw new InvalidDataException("Fictional interrupted listing.");
+        };
+        Assert.Throws<InvalidDataException>(() => monitor.Tick(now.AddSeconds(2)));
+        monitor.Tick(now.AddSeconds(3));
+        var saved = PathIndex.Load(database);
+        Assert.Equal(8L, Assert.Single(saved.Entries, e => e.Path == file).SizeBytes);
+        Assert.Contains(saved.MonitorGaps!, g => g.Root == root && g.Reason == "ReconciledWithoutEvents" &&
+            g.FromUtc == now.AddSeconds(1) && g.UntilUtc == now.AddSeconds(3));
+        var reads = source.Reads;
+        monitor.Tick(now.AddSeconds(4));
+        Assert.Equal(reads, source.Reads);
+    }
+
+    [Fact]
     public void RenameRequiresMatchingObservedMetadata()
     {
         using var fixture = new ConfinedFixture();

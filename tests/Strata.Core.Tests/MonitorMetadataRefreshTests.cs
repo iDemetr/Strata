@@ -1,4 +1,5 @@
 using CORE.Indexing;
+using CORE.Plugins.Library;
 using CORE.Plugins.Monitoring;
 using Xunit;
 
@@ -128,6 +129,55 @@ public sealed class MonitorMetadataRefreshTests
         source.Offline = false;
         monitor.Tick(Time.AddSeconds(7));
         Assert.Equal(2, reads.Count);
+    }
+
+    [Fact]
+    public void MoveAndRecreationWithSameStatsRefreshBothShortcutTargets()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("recreated-link.sqlite");
+        var root = fixture.PathFor("fictional");
+        var link = Path.Combine(root, "app.lnk");
+        var moved = Path.Combine(root, "moved.lnk");
+        var first = Path.Combine(root, "first.exe");
+        var second = Path.Combine(root, "second.exe");
+        var source = new Source(root);
+        source.Nodes.Add(new(first, false, Time, SizeBytes: 16));
+        source.Nodes.Add(new(second, false, Time, SizeBytes: 16));
+        source.Nodes.Add(new(link, false, Time, SizeBytes: 4));
+        PathIndex.WriteDatabase(db, PathIndex.Build([root], source, now: Time), null);
+        var recreated = false;
+        var reads = new List<string>();
+        using var monitor = new IndexMonitor(db, source, (_, entry) =>
+        {
+            if (entry.Path == first || entry.Path == second) return new(null, null, "PeEmpty");
+            reads.Add(entry.Path);
+            return new(null, recreated && entry.Path == link ? second : first, null);
+        });
+        monitor.Tick(Time.AddSeconds(1));
+        Assert.Equal(first, PathIndex.Load(db).Entries.Single(e => e.Path == link).Metadata?.ShortcutTarget);
+
+        // The moved shortcut and its replacement have identical file statistics.
+        recreated = true;
+        reads.Clear();
+        source.Nodes.Add(new(moved, false, Time, SizeBytes: 4));
+        source.Notify!(new(link, IndexChangeKind.Move, moved));
+        source.Notify!(new(link, IndexChangeKind.Create));
+        monitor.Tick(Time.AddSeconds(2));
+
+        Assert.Contains(link, reads);
+        Assert.Contains(moved, reads);
+        var saved = PathIndex.Load(db);
+        Assert.Equal(second, saved.Entries.Single(e => e.Path == link).Metadata?.ShortcutTarget);
+        Assert.Equal(first, saved.Entries.Single(e => e.Path == moved).Metadata?.ShortcutTarget);
+        var executables = IndexedCards.Build(saved).Cards.SelectMany(c => c.Instances)
+            .SelectMany(i => i.Executables).ToArray();
+        var original = Assert.Single(executables, e => e.Path == first);
+        var replacement = Assert.Single(executables, e => e.Path == second);
+        Assert.Contains("Shortcut references this path: " + moved, original.Evidence);
+        Assert.DoesNotContain("Shortcut references this path: " + link, original.Evidence);
+        Assert.Contains("Shortcut references this path: " + link, replacement.Evidence);
+        Assert.DoesNotContain("Shortcut references this path: " + moved, replacement.Evidence);
     }
 
     [Fact]

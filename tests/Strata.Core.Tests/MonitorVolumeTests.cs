@@ -47,6 +47,35 @@ public sealed class MonitorVolumeTests
     }
 
     [Fact]
+    public void ReusedMoveSourceRecordsEveryAffectedRootAndSkipsUnrelatedVolumes()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("moves.sqlite");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-2);
+        var source = new ModelVolumes
+        {
+            Volumes = [new("first", [@"Q:\"]), new("second", [@"R:\"]), new("third", [@"S:\"])]
+        };
+        const string old = @"Q:\old.dat";
+        const string moved = @"R:\new.dat";
+        source.Listings[@"Q:\"] = [new(old, false, now, SizeBytes: 4)];
+        var index = PathIndex.BuildAllVolumes(source, source.VerifiedSource(source.Enumerate(now)), now: now);
+        source.Bind(index);
+        PathIndex.WriteDatabase(db, index, null);
+        using var monitor = new IndexMonitor(db, source);
+        monitor.Tick(now.AddSeconds(1));
+        source.Listings[@"R:\"] = [new(moved, false, now, SizeBytes: 4)];
+        source.Notify!(new(old, IndexChangeKind.Move, moved));
+        source.Notify!(new(old, IndexChangeKind.Create));
+        monitor.Tick(now.AddSeconds(2));
+        var saved = PathIndex.Load(db);
+        Assert.Contains(saved.Entries, e => e.Path == moved);
+        Assert.Contains(saved.Entries, e => e.Path == old);
+        Assert.Equal(new[] { @"Q:\", @"R:\" }, saved.MonitorGaps!
+            .Where(g => g.Reason == "ReconciledWithoutEvents").Select(g => g.Root).Order());
+    }
+
+    [Fact]
     public void IdleCheckpointPreservesAliasShortcutEvidenceAfterReload()
     {
         using var fixture = new ConfinedFixture();

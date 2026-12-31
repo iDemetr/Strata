@@ -26,6 +26,7 @@ public sealed class IndexMonitor : IDisposable
     private DateTimeOffset lastCheckpoint;
     private DateTimeOffset lastReconcile;
     private bool started;
+    private bool interrupted;
     private string[] rebound = [];
 
     public IndexMonitor(string path) : this(path, false) { }
@@ -80,23 +81,20 @@ public sealed class IndexMonitor : IDisposable
     /// <summary>Perform one monitoring cycle. Sources can be mocked without starting a watcher.</summary>
     public IReadOnlyList<MonitorNotice> Tick(DateTimeOffset now, CancellationToken cancellation = default)
     {
-        try { return TickCore(now, cancellation); }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-            // A cancelled cycle may already have drained notifications. Reconcile on retry.
-            Interlocked.Exchange(ref lost, 1);
-            throw;
-        }
-    }
-
-    private IReadOnlyList<MonitorNotice> TickCore(DateTimeOffset now, CancellationToken cancellation)
-    {
         cancellation.ThrowIfCancellationRequested();
         now = now.ToUniversalTime();
         if (now < lastCheckpoint) throw new InvalidOperationException("The clock moved backwards.");
+        // A failed cycle may have drained hints or committed only part of the batch.
+        // Clear this marker only after the checkpoint itself has committed.
+        bool reconcile = interrupted;
+        if (interrupted)
+        {
+            metadataRefreshRequired = true;
+            foreach (var root in roots) Gap(root, lastCheckpoint, now, "ReconciledWithoutEvents");
+        }
+        interrupted = true;
         if (topologyUnresolved)
             foreach (var root in roots) Gap(root, lastCheckpoint, now, "TopologyUnresolved");
-        bool reconcile = false;
         if (rebound.Length > 0)
         {
             metadataRefreshRequired = true;
@@ -151,36 +149,48 @@ public sealed class IndexMonitor : IDisposable
             reconcile = true;
         }
         var pending = new Dictionary<string, MonitorHint>(StringComparer.OrdinalIgnoreCase);
+        var touched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool RecordPath(string candidate)
+        {
+            if (PathIndex.MonitorExcluded(candidate, path)) return false;
+            var covered = false;
+            foreach (var root in roots)
+            {
+                if (!PathIndex.MonitorWithin(candidate, root)) continue;
+                touched.Add(root);
+                covered = true;
+            }
+            if (covered && IsMetadataCandidate(candidate)) metadataInvalidations.Add(candidate);
+            return covered;
+        }
         while (hints.TryDequeue(out var hint))
         {
             Interlocked.Decrement(ref queued);
-            if (hint.Path == null) { metadataRefreshRequired = true; reconcile = true; continue; }
-            if (!roots.Any(r => PathIndex.MonitorWithin(hint.Path, r)) ||
-                PathIndex.MonitorExcluded(hint.Path, path)) continue;
-            void Invalidate(string candidate)
+            if (hint.Path == null)
             {
-                if (candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                    candidate.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
-                    metadataInvalidations.Add(candidate);
+                metadataRefreshRequired = true;
+                touched.UnionWith(roots);
+                reconcile = true;
+                continue;
             }
-            Invalidate(hint.Path);
-            if (hint.Destination != null && (!roots.Any(r => PathIndex.MonitorWithin(hint.Destination, r)) ||
-                PathIndex.MonitorExcluded(hint.Destination, path)))
+            var inside = RecordPath(hint.Path);
+            if (hint.Destination != null && RecordPath(hint.Destination) != inside)
             {
                 reconcile = true;
                 continue;
             }
-            if (hint.Destination != null) Invalidate(hint.Destination);
-            if (pending.TryGetValue(hint.Path, out var earlier) && earlier.Kind == IndexChangeKind.Create && hint.Kind == IndexChangeKind.Modify) continue;
+            if (!inside) continue;
+            if (pending.TryGetValue(hint.Path, out var earlier))
+            {
+                if (earlier.Kind == IndexChangeKind.Create && hint.Kind == IndexChangeKind.Modify) continue;
+                // Reusing the source path must not erase the move destination.
+                if (earlier.Kind == IndexChangeKind.Move)
+                {
+                    reconcile = true;
+                    continue;
+                }
+            }
             pending[hint.Path] = hint;
-        }
-        // A previous cancelled cycle may have drained hints before committing their invalidations.
-        if (metadataInvalidations.Count > 0)
-        {
-            var destinations = pending.Values.Where(h => h.Destination != null)
-                .Select(h => h.Destination!).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (metadataInvalidations.Any(p => !pending.ContainsKey(p) && !destinations.Contains(p)))
-                reconcile = true;
         }
         if (!reconcile)
         {
@@ -195,10 +205,7 @@ public sealed class IndexMonitor : IDisposable
         if (now - lastReconcile >= TimeSpan.FromMinutes(5)) reconcile = true;
         if (reconcile)
         {
-            if (pending.Count > 0)
-                foreach (var root in roots.Where(r => pending.Values.Any(h => h.Path != null &&
-                    PathIndex.MonitorWithin(h.Path, r))))
-                    Gap(root, lastCheckpoint, now, "ReconciledWithoutEvents");
+            foreach (var root in touched) Gap(root, lastCheckpoint, now, "ReconciledWithoutEvents");
             if (observation != null && source is IVolumeMonitorSource volumes)
             {
                 try
@@ -245,6 +252,7 @@ public sealed class IndexMonitor : IDisposable
         scope = PathIndex.MonitorCheckpoint(path, gaps.ToArray(), now, scope,
             topologyUnresolved ? null : observation);
         lastCheckpoint = now;
+        interrupted = false;
         return notices;
     }
 

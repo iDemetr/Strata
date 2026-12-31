@@ -128,6 +128,13 @@ Intervals without events remain gaps even after a successful listing. Offline
 observations remain stale. All-volume indexes also check volume topology;
 mount reuse must not transfer old evidence to a different volume.
 
+If a file moves and the original name is reused in the same batch, the monitor
+checks the listing again and records a `ReconciledWithoutEvents` gap. It does
+not infer a sequence of journal events from the final names. If a Core caller
+retries an interrupted cycle on the same monitor, the next successful cycle
+refreshes the listing and records the same gap from the last checkpoint.
+Restarting the monitor records `MonitorStopped`.
+
 With `--metadata`, monitoring refreshes eligible EXE and LNK files within the saved
 roots at startup, after event loss and on reconnect. Verified live changes refresh
 the individual file. When the target mount changes hands, reconciliation
