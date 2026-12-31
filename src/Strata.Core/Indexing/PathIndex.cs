@@ -217,7 +217,7 @@ public static partial class PathIndex
         ArgumentNullException.ThrowIfNull(source);
         var selected = roots.Select(Full).Distinct(Paths).Order(Paths).ToArray();
         if (selected.Length == 0) throw new ArgumentException("Select at least one root.");
-        if (previous != null) Validate(previous);
+        if (previous != null) Validate(previous, progress);
         var timestamp = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
         if (previous?.Journal is { } journal && (timestamp < previous.RefreshedUtc ||
             journal.Roots.Any(p => !selected.Any(root => Within(p, root)))))
@@ -244,11 +244,6 @@ public static partial class PathIndex
             try
             {
                 children = source.ReadDirectory(directory);
-                if (children == null || children.Any(n => n == null || !Canonical(n.Path) ||
-                    !Paths.Equals(Path.GetDirectoryName(n.Path), directory) || n.SizeBytes is < 0 ||
-                    n.IsDirectory && n.SizeBytes != null) ||
-                    children.Select(n => n.Path).Distinct(Paths).Count() != children.Count)
-                    throw new IOException("Invalid directory listing.");
             }
             catch (UnauthorizedAccessException)
             {
@@ -285,12 +280,33 @@ public static partial class PathIndex
                 issues.Add(new(directory, "ReadFailed"));
                 continue;
             }
+            var childPaths = new HashSet<string>(Paths);
+            var validListing = children != null;
+            if (children != null)
+                for (var i = 0; i < children.Count; i++)
+                {
+                    if ((i & 1023) == 0) { progress.Check(); progress.Tick(); }
+                    var n = children[i];
+                    if (n == null || !Canonical(n.Path) || !Paths.Equals(Path.GetDirectoryName(n.Path), directory) ||
+                        n.SizeBytes is < 0 || n.IsDirectory && n.SizeBytes != null || !childPaths.Add(n.Path))
+                    {
+                        validListing = false;
+                        break;
+                    }
+                }
+            if (!validListing)
+            {
+                progress.Issues++; progress.Tick();
+                coverage[directory] = false;
+                issues.Add(new(directory, "ReadFailed"));
+                continue;
+            }
             coverage[directory] = true;
             progress.Directories++;
             if (!entries.ContainsKey(directory))
                 entries[directory] = new(directory, true, null, timestamp, false);
             var nodeCount = 0;
-            foreach (var node in children)
+            foreach (var node in children!)
             {
                 progress.Check();
                 if ((++nodeCount & 1023) == 0) progress.Tick();
@@ -362,10 +378,59 @@ public static partial class PathIndex
 
     private static bool Canonical(string? path)
     {
+        if (IsPlainLongTildePath(path)) return true;
         try { return !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) && Paths.Equals(Full(path), path); }
         catch (ArgumentException) { return false; }
         catch (NotSupportedException) { return false; }
         catch (PathTooLongException) { return false; }
+    }
+
+    // Avoid Windows short-name expansion in GetFullPath for ordinary absolute
+    // paths whose tilde components cannot be 8.3 names. Everything else uses Full.
+    internal static bool IsPlainLongTildePath(string? path)
+    {
+        if (!OperatingSystem.IsWindows() || path == null || path.Length < 4 || path.Length >= 32767 ||
+            path[0] is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z') ||
+            path[1] != ':' || path[2] != '\\' || !path.Contains('~')) return false;
+        var start = 3;
+        var longTilde = false;
+        while (start < path.Length)
+        {
+            var end = path.IndexOf('\\', start);
+            if (end < 0) end = path.Length;
+            if (end == start || path[end - 1] is '.' or ' ') return false;
+            var dot = -1;
+            var dots = 0;
+            var tilde = false;
+            for (var i = start; i < end; i++)
+            {
+                var c = path[i];
+                if (c == '.') { if (dot < 0) dot = i; dots++; }
+                else if (c == '~') tilde = true;
+                else if (!(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '_' or '-' or ' '))
+                    return false;
+            }
+            var baseLength = (dot < 0 ? end : dot) - start;
+            if (baseLength == 0) return false;
+            var baseName = path.AsSpan(start, baseLength);
+            if (baseName[^1] == ' ') return false;
+            if (baseName.Equals("CON", StringComparison.OrdinalIgnoreCase) ||
+                baseName.Equals("PRN", StringComparison.OrdinalIgnoreCase) ||
+                baseName.Equals("AUX", StringComparison.OrdinalIgnoreCase) ||
+                baseName.Equals("NUL", StringComparison.OrdinalIgnoreCase) ||
+                baseLength == 4 && (baseName[..3].Equals("COM", StringComparison.OrdinalIgnoreCase) ||
+                baseName[..3].Equals("LPT", StringComparison.OrdinalIgnoreCase)) && baseName[3] is >= '1' and <= '9')
+                return false;
+            if (tilde)
+            {
+                // A possible short name anywhere in the path requires the normal check.
+                if (baseLength <= 8 && dots <= 1 && (dot < 0 || end - dot - 1 <= 3)) return false;
+                longTilde = true;
+            }
+            if (end == path.Length) return longTilde;
+            start = end + 1;
+        }
+        return false; // trailing separator
     }
 
     private static bool Within(string path, string root)

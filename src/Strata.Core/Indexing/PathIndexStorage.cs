@@ -110,7 +110,7 @@ public static partial class PathIndex
             index.Roots == null || index.Roots.Length == 0 && !(index.AllVolumes && index.Topology != null) || index.Roots.Any(r => !Canonical(r)) ||
             index.Roots.Distinct(Paths).Count() != index.Roots.Length ||
             index.Entries == null || index.Issues == null ||
-            index.Entries.Any(e => !ValidEntry(e, index.Roots)) ||
+            !ValidEntries(index.Entries, index.Roots, progress) ||
             (!StrictlyOrdered(index.Entries, progress) && !UniquePaths(index.Entries, progress)) ||
             index.Issues.Any(i => i == null || !Canonical(i.Path) || string.IsNullOrWhiteSpace(i.Reason) ||
                 !WithinRoots(i.Path)))
@@ -127,6 +127,16 @@ public static partial class PathIndex
                 g.Reason is not ("MonitorStopped" or "SourceUnavailable" or "EventOverflow" or
                     "TopologyUnresolved" or "ReconciledWithoutEvents" or "SourceRebound"))))
             throw new InvalidDataException("Invalid monitor history.");
+    }
+
+    private static bool ValidEntries(IndexEntry[] entries, string[] roots, IndexBuildProgress? progress)
+    {
+        for (var i = 0; i < entries.Length; i++)
+        {
+            if ((i & 1023) == 0) { progress?.Check(); progress?.Tick(); }
+            if (!ValidEntry(entries[i], roots)) return false;
+        }
+        return true;
     }
 
     // Saved indexes normally arrive in path order. Reuse that array for sparse
@@ -337,8 +347,28 @@ public static partial class PathIndex
             // Read local volumes by their GUID. Ordinary redirects remain forbidden.
             if (volume.Volume.Identity.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
             {
-                var relative = Path.GetRelativePath(volume.Mount, path);
-                var physical = relative == "." ? volume.Volume.Identity : Path.Combine(volume.Volume.Identity, relative);
+                // Within above verified the mount boundary. Avoid GetRelativePath,
+                // which normalizes both paths and can expand Windows short names.
+                var offset = volume.Mount.Length;
+                if (offset < path.Length && path[offset] == Path.DirectorySeparatorChar) offset++;
+                if (offset < path.Length)
+                {
+                    var componentStart = offset;
+                    for (var i = offset; i <= path.Length; i++)
+                    {
+                        if (i < path.Length && path[i] != Path.DirectorySeparatorChar)
+                        {
+                            if (path[i] is ':' or '/') throw new IOException("Invalid volume-relative path.");
+                            continue;
+                        }
+                        var component = path.AsSpan(componentStart, i - componentStart);
+                        if (component.Length == 0 || component.SequenceEqual(".") || component.SequenceEqual(".."))
+                            throw new IOException("Invalid volume-relative path.");
+                        componentStart = i + 1;
+                    }
+                }
+                var physical = offset == path.Length ? volume.Volume.Identity :
+                    Path.Combine(volume.Volume.Identity, path[offset..]);
                 children = source.ReadDirectory(physical).Select(n => n with
                 {
                     Path = Path.Combine(path, Path.GetFileName(n.Path))
