@@ -17,6 +17,7 @@ public sealed class IndexMonitor : IDisposable
     private bool topologyUnresolved;
     private string scope;
     private readonly ConcurrentQueue<MonitorHint> hints = new();
+    // Both individual files and entire unwatched roots can lose metadata continuity.
     // Keep invalidations until a reconciliation commits, including across cancellation.
     private readonly HashSet<string> metadataInvalidations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> unavailable = new(StringComparer.OrdinalIgnoreCase);
@@ -27,6 +28,7 @@ public sealed class IndexMonitor : IDisposable
     private DateTimeOffset lastReconcile;
     private bool started;
     private bool interrupted;
+    private bool connectionLostAfterListing;
     private string[] rebound = [];
 
     public IndexMonitor(string path) : this(path, false) { }
@@ -86,7 +88,8 @@ public sealed class IndexMonitor : IDisposable
         if (now < lastCheckpoint) throw new InvalidOperationException("The clock moved backwards.");
         // A failed cycle may have drained hints or committed only part of the batch.
         // Clear this marker only after the checkpoint itself has committed.
-        bool reconcile = interrupted;
+        bool reconcile = interrupted || connectionLostAfterListing;
+        connectionLostAfterListing = false;
         if (interrupted)
         {
             metadataRefreshRequired = true;
@@ -128,6 +131,7 @@ public sealed class IndexMonitor : IDisposable
             if (!roots.Contains(notice.Root, StringComparer.OrdinalIgnoreCase)) continue;
             if (notice.Status != "Watching")
             {
+                metadataInvalidations.Add(notice.Root);
                 if (!unavailable.ContainsKey(notice.Root))
                 {
                     unavailable[notice.Root] = lastCheckpoint;
@@ -137,7 +141,7 @@ public sealed class IndexMonitor : IDisposable
             }
             else if (unavailable.Remove(notice.Root, out var from))
             {
-                metadataRefreshRequired = true;
+                metadataInvalidations.Add(notice.Root);
                 Gap(notice.Root, from, now, "SourceUnavailable");
                 reconcile = true;
             }
@@ -223,6 +227,15 @@ public sealed class IndexMonitor : IDisposable
                     }
                     volumes.Bind(header with { Entries = [] });
                     notices = source.Connect(roots, Hint);
+                    // A registration can fail after the listing, then recover before
+                    // the next tick. Checkpoint the gap now and recheck that root.
+                    foreach (var notice in notices)
+                    {
+                        if (notice.Status == "Watching" || !roots.Contains(notice.Root, StringComparer.OrdinalIgnoreCase))
+                            continue;
+                        if (unavailable.TryAdd(notice.Root, lastCheckpoint)) connectionLostAfterListing = true;
+                        Gap(notice.Root, unavailable[notice.Root], now, "SourceUnavailable");
+                    }
                 }
                 catch (InvalidOperationException)
                 {

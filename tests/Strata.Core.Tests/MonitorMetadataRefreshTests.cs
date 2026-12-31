@@ -14,10 +14,11 @@ public sealed class MonitorMetadataRefreshTests
         public readonly List<IndexNode> Nodes = [];
         public Action<MonitorHint>? Notify;
         public bool Offline;
+        public bool NotificationsUnavailable;
         public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> notify)
         {
             Notify = notify;
-            return [new(root, Offline ? "Unavailable" : "Watching")];
+            return [new(root, Offline || NotificationsUnavailable ? "Unavailable" : "Watching")];
         }
         public IReadOnlyList<IndexNode> ReadDirectory(string path)
         {
@@ -26,6 +27,62 @@ public sealed class MonitorMetadataRefreshTests
             return Nodes.ToArray();
         }
         public void Dispose() { }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReadableRootWithoutNotificationsRefreshesMetadataOnReconciliationOnly(bool metadataEnabled)
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("unavailable-notifications.sqlite");
+        var root = fixture.PathFor("fictional");
+        var link = Path.Combine(root, "app.lnk");
+        var source = new Source(root);
+        source.Nodes.Add(new(link, false, Time, SizeBytes: 4));
+        var initial = PathIndex.Build([root], source, now: Time);
+        const string previous = @"Q:\Apps\previous.exe";
+        PathIndex.WriteDatabase(db, initial with
+        {
+            Entries = initial.Entries.Select(e => e.Path == link
+                ? e with { Metadata = new(null, previous, null) } : e).ToArray()
+        }, null);
+        var reads = 0;
+        var target = @"Q:\Apps\first.exe";
+        IndexMetadata Read(PathIndexDocument _, IndexEntry entry)
+        {
+            Assert.Equal(link, entry.Path);
+            reads++;
+            return new(null, target, null);
+        }
+        using var monitor = new IndexMonitor(db, source, metadataEnabled ? Read : null);
+        monitor.Tick(Time.AddSeconds(1));
+        Assert.Equal(metadataEnabled ? 1 : 0, reads);
+        Assert.Equal(metadataEnabled ? target : previous,
+            PathIndex.Load(db).Entries.Single(e => e.Path == link).Metadata?.ShortcutTarget);
+
+        // The listing stays readable and the shortcut's statistics stay unchanged.
+        source.NotificationsUnavailable = true;
+        target = @"Q:\Apps\second.exe";
+        monitor.Tick(Time.AddSeconds(2));
+        Assert.Equal(metadataEnabled ? 2 : 0, reads);
+        var saved = PathIndex.Load(db);
+        Assert.Equal(metadataEnabled ? target : null, saved.Entries.Single(e => e.Path == link).Metadata?.ShortcutTarget);
+        Assert.Contains(saved.MonitorGaps!, g => g.Root == root && g.Reason == "SourceUnavailable");
+
+        target = @"Q:\Apps\third.exe";
+        monitor.Tick(Time.AddSeconds(3));
+        Assert.Equal(metadataEnabled ? 2 : 0, reads);
+        Assert.Equal(metadataEnabled ? @"Q:\Apps\second.exe" : null,
+            PathIndex.Load(db).Entries.Single(e => e.Path == link).Metadata?.ShortcutTarget);
+
+        monitor.Tick(Time.AddMinutes(6));
+        Assert.Equal(metadataEnabled ? 3 : 0, reads);
+        saved = PathIndex.Load(db);
+        Assert.Equal(metadataEnabled ? target : null, saved.Entries.Single(e => e.Path == link).Metadata?.ShortcutTarget);
+        var gap = Assert.Single(saved.MonitorGaps!, g => g.Root == root && g.Reason == "SourceUnavailable");
+        Assert.Equal(Time.AddSeconds(1), gap.FromUtc);
+        Assert.Equal(Time.AddMinutes(6), gap.UntilUtc);
     }
 
     private sealed class Volumes : IVolumeMonitorSource

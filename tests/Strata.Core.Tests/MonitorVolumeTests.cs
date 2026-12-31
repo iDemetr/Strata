@@ -11,6 +11,8 @@ public sealed class MonitorVolumeTests
         public VolumeObservation[] Volumes = [new("first", [@"Q:\"])];
         public string[] Failures = [];
         public int ListingCount;
+        public string? Unwatched;
+        public string? FailAfterBind;
         public Action<MonitorHint>? Notify;
         public PathIndexDocument? Bound;
         public readonly Dictionary<string, IndexNode[]> Listings = new(StringComparer.OrdinalIgnoreCase);
@@ -26,11 +28,17 @@ public sealed class MonitorVolumeTests
                 return model.Listings.TryGetValue(path, out var nodes) ? nodes : [];
             }
         }
-        public void Bind(PathIndexDocument header) => Bound = header;
+        public void Bind(PathIndexDocument header)
+        {
+            Bound = header;
+            if (FailAfterBind == null) return;
+            Unwatched = FailAfterBind;
+            FailAfterBind = null;
+        }
         public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> notify)
         {
             Notify = notify;
-            return roots.Select(r => new MonitorNotice(r, "Watching")).ToArray();
+            return roots.Select(r => new MonitorNotice(r, r == Unwatched ? "Unavailable" : "Watching")).ToArray();
         }
         public IReadOnlyList<IndexNode> ReadDirectory(string path)
         {
@@ -44,6 +52,45 @@ public sealed class MonitorVolumeTests
             return Listings.TryGetValue(path, out var nodes) ? nodes : [];
         }
         public void Dispose() { }
+    }
+
+    [Fact]
+    public void ReadableUnwatchedVolumeDoesNotReuseMetadataOrInvalidateOtherVolumes()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("unwatched.sqlite");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-10);
+        const string first = @"Q:\Editor.lnk";
+        const string second = @"R:\Editor.lnk";
+        var source = new ModelVolumes { Volumes = [new("first", [@"Q:\"]), new("second", [@"R:\"])] };
+        source.Listings[@"Q:\"] = [new(first, false, now, SizeBytes: 4)];
+        source.Listings[@"R:\"] = [new(second, false, now, SizeBytes: 4)];
+        var initial = PathIndex.BuildAllVolumes(source, source.VerifiedSource(source.Enumerate(now)), now: now);
+        source.Bind(initial);
+        PathIndex.WriteDatabase(db, initial, null);
+        var reads = new List<string>();
+        var target = @"Q:\Original.exe";
+        using var monitor = new IndexMonitor(db, source, (_, entry) =>
+        {
+            reads.Add(entry.Path);
+            return new(null, target, null);
+        });
+        monitor.Tick(now.AddSeconds(1));
+        reads.Clear();
+        source.FailAfterBind = @"Q:\";
+        var failure = now.AddMinutes(6);
+        var notices = monitor.Tick(failure);
+        Assert.Contains(notices, n => n.Root == @"Q:\" && n.Status == "Unavailable");
+        Assert.Contains(PathIndex.Load(db).MonitorGaps!, g => g.Root == @"Q:\" &&
+            g.Reason == "SourceUnavailable" && g.UntilUtc == failure);
+        target = @"Q:\Changed.exe";
+        source.Unwatched = null;
+        monitor.Tick(failure.AddSeconds(1));
+        Assert.Equal(first, Assert.Single(reads));
+        var saved = PathIndex.Load(db);
+        Assert.Equal(target, saved.Entries.Single(e => e.Path == first).Metadata?.ShortcutTarget);
+        Assert.Equal(@"Q:\Original.exe", saved.Entries.Single(e => e.Path == second).Metadata?.ShortcutTarget);
+        Assert.DoesNotContain(saved.MonitorGaps!, g => g.Root == @"R:\" && g.Reason == "SourceUnavailable");
     }
 
     [Fact]

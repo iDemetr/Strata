@@ -139,6 +139,13 @@ retries an interrupted cycle on the same monitor, the next successful cycle
 refreshes the listing and records the same gap from the last checkpoint.
 Restarting the monitor records `MonitorStopped`.
 
+If listings remain readable while notifications are unavailable, Strata records
+a `SourceUnavailable` gap. It rechecks the affected root when the interruption
+starts, at five-minute reconciliations and on reconnect. Unchanged size and
+timestamps cannot establish that the previous PE or shortcut data is current.
+Fresh listings discard that cached metadata unless it is collected again.
+Inaccessible entries retain their last observations as stale.
+
 With `--metadata`, monitoring refreshes eligible EXE and LNK files within the saved
 roots at startup, after event loss and on reconnect. Verified live changes refresh
 the individual file. When the target mount changes hands, reconciliation
