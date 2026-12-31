@@ -34,6 +34,45 @@ public sealed class VolumeCostTests
     }
 
     [Fact]
+    public void UnavailableNestedMountCannotFallBackToItsParent()
+    {
+        var source = new PathIndex.VerifiedVolumeSource(new([
+            new("parent", [@"Q:\"]), new("nested", [@"Q:\Mount"], false)
+        ], []), new Listing(_ => throw new InvalidOperationException()), (_, _) => true);
+        Assert.Throws<DriveNotFoundException>(() => source.ReadDirectory(@"Q:\Mount\Apps"));
+    }
+
+    [Theory]
+    [InlineData(@"\\?\Volume{12e43db3-b26a-4805-8ac3-ff9b72b91d10}\")]
+    [InlineData(@"network:\\fictional\share")]
+    public void MountReassignedDuringListingPreservesTheLastVerifiedObservation(string identity)
+    {
+        const string root = @"Q:\";
+        var volumes = new Volumes(new VolumeObservation(identity, [root]));
+        var available = true;
+        var changeDuringRead = false;
+        var reads = 0;
+        var source = new PathIndex.VerifiedVolumeSource(volumes.Enumerate(DateTimeOffset.UtcNow),
+            new Listing(path =>
+            {
+                reads++;
+                Assert.Equal(identity.StartsWith("network:") ? root : identity, path);
+                if (changeDuringRead) available = false;
+                return [new(Path.Combine(path, changeDuringRead ? "replacement.exe" : "original.exe"), false, null)];
+            }), (mount, owner) => mount == root && owner == identity && available);
+
+        var first = PathIndex.BuildAllVolumes(volumes, source);
+        Assert.Contains(first.Entries, e => e.Path == @"Q:\original.exe" && !e.Stale);
+        changeDuringRead = true;
+        var second = PathIndex.BuildAllVolumes(volumes, source, first);
+        Assert.Contains(second.Entries, e => e.Path == @"Q:\original.exe" && e.Stale);
+        Assert.DoesNotContain(second.Entries, e => e.Path == @"Q:\replacement.exe");
+        Assert.Contains(second.Issues, i => i.Path == root && i.Reason == "VolumeUnavailable");
+        Assert.Throws<DriveNotFoundException>(() => source.ReadDirectory(root));
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
     public void ExcludesOnlyDatabaseAndRecognizedSidecars()
     {
         const string root = @"Q:\";

@@ -312,7 +312,8 @@ public static partial class PathIndex
         var observation = volumes.Enumerate(now);
         progress.Check();
         var snapshot = new FixedTopologySource(observation);
-        return BuildAllVolumesCore(snapshot, new VerifiedVolumeSource(observation, source), previous, now, excludedPath, progress);
+        return BuildAllVolumesCore(snapshot, new VerifiedVolumeSource(observation, source,
+            WindowsVolumeTopologySource.Matches), previous, now, excludedPath, progress);
     }
 
     private sealed class FixedTopologySource(VolumeEnumeration observation) : IVolumeTopologySource
@@ -320,26 +321,33 @@ public static partial class PathIndex
         public VolumeEnumeration Enumerate(DateTimeOffset observedUtc) => observation;
     }
 
-    private sealed class VerifiedVolumeSource(VolumeEnumeration observation, IPathIndexSource source) : IPathIndexSource
+    internal sealed class VerifiedVolumeSource(VolumeEnumeration observation, IPathIndexSource source,
+        Func<string, string, bool> matches) : IPathIndexSource
     {
+        private readonly (VolumeObservation Volume, string Mount)[] mounts = observation.Volumes
+            .SelectMany(v => v.Mounts.Select(m => (Volume: v, Mount: m)))
+            .OrderByDescending(x => x.Mount.Length).ToArray();
+
         public IReadOnlyList<IndexNode> ReadDirectory(string path)
         {
-            var volume = observation.Volumes.Where(v => v.Available)
-                .SelectMany(v => v.Mounts.Select(m => (Volume: v, Mount: m)))
-                .Where(x => Within(path, x.Mount)).OrderByDescending(x => x.Mount.Length).FirstOrDefault();
-            if (volume.Volume == null || !WindowsVolumeTopologySource.Matches(volume.Mount, volume.Volume.Identity))
+            var volume = mounts.FirstOrDefault(x => Within(path, x.Mount));
+            if (volume.Volume is not { Available: true } || !matches(volume.Mount, volume.Volume.Identity))
                 throw new DriveNotFoundException();
+            IReadOnlyList<IndexNode> children;
             // Read local volumes by their GUID. Ordinary redirects remain forbidden.
             if (volume.Volume.Identity.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
             {
                 var relative = Path.GetRelativePath(volume.Mount, path);
                 var physical = relative == "." ? volume.Volume.Identity : Path.Combine(volume.Volume.Identity, relative);
-                return source.ReadDirectory(physical).Select(n => n with
+                children = source.ReadDirectory(physical).Select(n => n with
                 {
                     Path = Path.Combine(path, Path.GetFileName(n.Path))
                 }).ToArray();
             }
-            return source.ReadDirectory(path);
+            else children = source.ReadDirectory(path);
+            // The mapping can change during enumeration, including a network reconnect.
+            if (!matches(volume.Mount, volume.Volume.Identity)) throw new DriveNotFoundException();
+            return children;
         }
     }
     /// <summary>Re-read only explicitly supplied files that still match a fresh index observation.</summary>

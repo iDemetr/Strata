@@ -118,7 +118,9 @@ internal sealed class WindowsMonitorSource(PathIndexDocument index) : IVolumeMon
     public IReadOnlyList<IndexNode> ReadDirectory(string path)
     {
         if (!Available(path)) throw new DriveNotFoundException();
-        return PathIndex.MonitorReadDirectory(path);
+        var children = PathIndex.MonitorReadDirectory(path);
+        if (!Available(path)) throw new DriveNotFoundException();
+        return children;
     }
 
     public IReadOnlyList<MonitorNotice> Connect(string[] roots, Action<MonitorHint> notify)

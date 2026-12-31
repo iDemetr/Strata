@@ -17,7 +17,7 @@ public static partial class PathIndex
     internal static bool MonitorExcluded(string path, string output) => Excluded(path, output);
     internal static bool MonitorWithin(string path, string root) => Canonical(path) && Within(path, root);
     internal static IPathIndexSource MonitorVerifiedSource(VolumeEnumeration observation) =>
-        new VerifiedVolumeSource(observation, new FileSystemSource());
+        new VerifiedVolumeSource(observation, new FileSystemSource(), WindowsVolumeTopologySource.Matches);
 
     internal static PathIndexDocument MonitorReconcileVolumes(string path, VolumeEnumeration observation,
         IPathIndexSource source, DateTimeOffset now, string scope, CancellationToken cancellation,
