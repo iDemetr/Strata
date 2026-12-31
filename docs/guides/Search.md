@@ -154,6 +154,15 @@ Conflicting or stale links do not boost scores. Neither source establishes
 installation identity, changes catalog choices or establishes ownership.
 All three views work offline.
 
+For all-volume indexes, `index evidence` retains the recorded shortcut target
+and shows its resolved indexed path when a saved mount alias differs.
+`index recommend` and product cards use the same saved path mapping to match
+shortcuts to indexed executables. This does not verify the current mount or
+establish installation identity. Conflicting targets remain unresolved even
+if both resolve to the same path. Unavailable, stale or incomplete observations
+cannot corroborate a candidate. For an alias match, both the shortcut and
+executable observations must be at least as recent as the saved topology.
+
 Repeat `--metadata` on each enriched refresh. Plain builds omit optional
 fields on freshly listed files. Imported modify and move events invalidate
 the affected fields. An offline event retains observations as stale.

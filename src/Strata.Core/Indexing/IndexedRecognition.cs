@@ -46,6 +46,9 @@ public static class IndexedRecognition
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         if (!Path.IsPathFullyQualified(folder)) throw new ArgumentException("Expected an absolute indexed folder.");
         folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var scopes = new PathIndex.SavedScopeResolver(index);
+        folder = scopes.Resolve(folder, out var available);
+        if (!available) throw new InvalidOperationException("Volume unavailable for the selected folder.");
         var ancestors = Ancestors(folder).ToArray();
         var root = ancestors.FirstOrDefault(p => index.Roots.Contains(p, Paths))
             ?? throw new ArgumentException("Folder outside the index.");
@@ -120,7 +123,7 @@ public static class IndexedRecognition
                     candidates[i] = candidates[i] with { LaunchLocation = false };
         var observation = ApplicationDiscovery.Recognize(new(folder, candidates, Math.Max(1, scope.Count - 1)), settings);
         var ranking = LaunchRanking.Explain(observation, settings);
-        var lookup = new IndexedFileEvidenceLookup(index);
+        var lookup = new IndexedFileEvidenceLookup(index, scopes);
         var metadata = new Dictionary<string, ExecutableMetadata>(Paths);
         foreach (var alternative in ranking.Alternatives)
             if (lookup.CurrentPe(alternative.Path) is { } pe) metadata[alternative.Path] = pe;

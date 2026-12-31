@@ -25,6 +25,95 @@ public sealed class ShortcutRankingTests
 
     private static DiscoveryEntry Entry() => ApplicationDiscovery.Recognize(new(Folder, [new(Exe, true)]));
 
+    private const string AliasFolder = @"S:\Fiction\Orbit";
+    private const string AliasExe = AliasFolder + @"\Orbit.exe";
+    private static readonly DateTimeOffset TopologyTime = Now.AddMinutes(1);
+
+    private static PathIndexDocument MountedIndex(params IndexEntry[] files)
+    {
+        var index = Index(files);
+        return index with
+        {
+            AllVolumes = true,
+            Topology = new(TopologyTime, [
+                new("fiction-programs", [Root, @"S:\Fiction"], Root, true, TopologyTime, null),
+                new("fiction-links", [Links], Links, true, TopologyTime, null)
+            ], []),
+            Entries = index.Entries.Select(e => e with { LastSeenUtc = TopologyTime }).ToArray(),
+            RefreshedUtc = TopologyTime
+        };
+    }
+
+    [Fact]
+    public void MountedAliasScopeAndLinksUseTheSavedCanonicalPath()
+    {
+        var index = MountedIndex(Link("Alias", AliasExe), Link("Direct", Exe));
+        var canonical = IndexedRecognition.Recommend(index, Folder);
+        var alias = IndexedRecognition.Recommend(index, AliasFolder);
+        Assert.Equal(canonical.RecommendedTarget, alias.RecommendedTarget);
+        Assert.Equal(canonical.Alternatives.Select(a => a.Score), alias.Alternatives.Select(a => a.Score));
+        var baseline = Assert.Single(LaunchRanking.Explain(Entry()).Alternatives);
+        var candidate = Assert.Single(alias.Alternatives);
+        Assert.Equal(new[] { Links + @"\Alias.lnk", Links + @"\Direct.lnk" },
+            new IndexedFileEvidenceLookup(index).CurrentShortcuts(Exe));
+        Assert.Equal(baseline.Score + 2, candidate.Score);
+        Assert.Single(candidate.Reasons, r => r.Contains("(+2)"));
+        var evidence = Assert.Single(IndexedRecognition.Evidence(index, "Alias.lnk"), e => e.Path == Links + @"\Alias.lnk");
+        Assert.Equal("IndexedPathMatch", evidence.Status);
+        var details = string.Join("\n", evidence.Reasons);
+        Assert.Contains(AliasExe, details);
+        Assert.Contains(Exe, details);
+        var cardIndex = index with { Entries = index.Entries.Select(e => e.Path == Exe
+            ? e with { Metadata = new(new("Orbit", "Fiction", "Orbit.exe", "1.0", null), null, null) }
+            : e).ToArray() };
+        var card = Assert.Single(IndexedRecognition.Build(cardIndex), c => c.Path == Folder);
+        Assert.Contains("CurrentShortcutReferencesExecutable", card.Reasons);
+    }
+
+    [Fact]
+    public void ConflictingRawTargetsThatResolveToTheSameExecutableStayUnresolved()
+    {
+        var link = File(Links + @"\Conflict.lnk", new(null, null, "ShortcutConflict")
+            { Conflict = new(Exe, AliasExe) });
+        var index = MountedIndex(link);
+        var baseline = Assert.Single(LaunchRanking.Explain(Entry()).Alternatives);
+        Assert.Equal(baseline.Score, Assert.Single(IndexedRecognition.Recommend(index, Folder).Alternatives).Score);
+        var evidence = IndexedRecognition.Evidence(index, "Conflict.lnk");
+        Assert.Equal("ShortcutConflict", Assert.Single(evidence, e => e.Path == link.Path).Status);
+        Assert.Single(Assert.Single(evidence, e => e.Path == Exe).Reasons, r => r.Contains("Conflicting shortcut"));
+    }
+
+    [Theory]
+    [InlineData("offline")]
+    [InlineData("staleTarget")]
+    [InlineData("blockedAlias")]
+    [InlineData("oldLink")]
+    [InlineData("oldTarget")]
+    public void UnreliableAliasObservationsCannotCorroborate(string kind)
+    {
+        var index = MountedIndex(Link("Alias", AliasExe));
+        index = kind switch
+        {
+            "offline" => index with { Topology = index.Topology! with
+                { Volumes = index.Topology.Volumes.Select(v => v.Identity == "fiction-programs"
+                    ? v with { Available = false } : v).ToArray() } },
+            "blockedAlias" => index with { Issues = [new(@"S:\Fiction", "Unavailable")] },
+            _ => index with { Entries = index.Entries.Select(e =>
+                (kind == "staleTarget" || kind == "oldTarget") && e.Path == Exe
+                    ? kind == "staleTarget" ? e with { Stale = true } : e with { LastSeenUtc = Now }
+                    : kind == "oldLink" && e.Path == Links + @"\Alias.lnk"
+                        ? e with { LastSeenUtc = Now } : e).ToArray() }
+        };
+        Assert.Empty(new IndexedFileEvidenceLookup(index).CurrentShortcuts(Exe));
+        if (kind is "offline" or "staleTarget")
+        {
+            Assert.Throws<InvalidOperationException>(() => IndexedRecognition.Recommend(index, AliasFolder));
+            return;
+        }
+        var baseline = Assert.Single(LaunchRanking.Explain(Entry()).Alternatives);
+        Assert.Equal(baseline.Score, Assert.Single(IndexedRecognition.Recommend(index, Folder).Alternatives).Score);
+    }
+
     [Fact]
     public void SeparateRootDirectLinksAddOnlyTwoPoints()
     {
