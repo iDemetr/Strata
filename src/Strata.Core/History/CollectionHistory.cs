@@ -69,6 +69,24 @@ public static partial class CollectionHistory
         Func<string[], (InstallationObservation[] Products, HashSet<string> Unresolved)> observe) =>
         UpdateCore(roots, historyPath, true, null, observe);
 
+    private static Stream AcquireWriterLock(string historyPath) =>
+        AcquireWriterLock(() => new FileStream(historyPath + ".lock", FileMode.CreateNew,
+            FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose));
+
+    // Windows can briefly deny recreation while deletion of the previous lock is pending.
+    // Retry only acquisition. Never remove an existing lock or replay a history mutation.
+    internal static Stream AcquireWriterLock(Func<Stream> create)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { return create(); }
+            catch (UnauthorizedAccessException) when (attempt < 3)
+            {
+                Thread.Sleep(10 << attempt);
+            }
+        }
+    }
+
     private static CollectionDelta UpdateCore(IEnumerable<string> roots, string historyPath, bool multiRoot, string? catalogPath,
         Func<string[], (InstallationObservation[] Products, HashSet<string> Unresolved)>? observe = null)
     {
@@ -87,8 +105,7 @@ public static partial class CollectionHistory
         var parent = Path.GetDirectoryName(historyPath)
             ?? throw new ArgumentException("Укажите файл истории.", nameof(historyPath));
         Directory.CreateDirectory(parent);
-        using var writerLock = new FileStream(historyPath + ".lock", FileMode.CreateNew,
-            FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        using var writerLock = AcquireWriterLock(historyPath);
 
         var history = Read(historyPath, selected, multiRoot);
         catalogPath = catalogPath == null ? null : Path.GetFullPath(catalogPath);

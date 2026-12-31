@@ -9,6 +9,19 @@ public sealed record PassportInstallerEvidence(DateTimeOffset ConfirmedUtc, stri
 
 public static partial class CollectionHistory
 {
+    private static bool HasDuplicateInstallerEvidence(IEnumerable<InstallationPassport> passports,
+        InstallerTraceReport? incoming = null)
+    {
+        var sessions = new HashSet<Guid>();
+        var launches = new HashSet<(int ProcessId, DateTimeOffset StartedUtc)>();
+        bool Duplicate(InstallerTraceReport report) =>
+            (report.SessionId is { } session && !sessions.Add(session)) ||
+            !launches.Add((report.Launch.ProcessId, report.Launch.StartedUtc));
+
+        if (incoming != null) Duplicate(incoming);
+        return passports.SelectMany(p => p.InstallerEvidence).Any(e => Duplicate(e.Report));
+    }
+
     private static bool ValidInstallerReport(InstallerTraceReport? report, DateTimeOffset cutoff, bool allowLegacyChildren)
     {
         if (report == null || report.SessionId == Guid.Empty || report.Status != "Stopped" || report.Launch == null ||
@@ -95,10 +108,7 @@ public static partial class CollectionHistory
                 !Path.IsPathFullyQualified(matches[0].MainExecutable!) ||
                 matches[0].SelectedSha256 is not { Length: 64 } hash || !hash.All(Uri.IsHexDigit))
                 throw new InvalidOperationException("Current catalog identity could not be verified from the saved snapshot.");
-            if (history.Passports.SelectMany(p => p.InstallerEvidence).Any(e =>
-                (report.SessionId is { } sessionId && e.Report.SessionId == sessionId) ||
-                (e.Report.Launch.ProcessId == report.Launch.ProcessId &&
-                 e.Report.Launch.StartedUtc == report.Launch.StartedUtc)))
+            if (HasDuplicateInstallerEvidence(history.Passports, report))
                 throw new InvalidOperationException("Installer session is already associated with a passport.");
             history.Passports[index] = passport with
             {

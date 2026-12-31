@@ -179,8 +179,7 @@ public static partial class CollectionHistory
             throw new ArgumentException("Provide a valid installation ID.", nameof(installationId));
         installationId = parsed.ToString("N");
         historyPath = Path.GetFullPath(historyPath);
-        using var gate = new FileStream(historyPath + ".lock", FileMode.CreateNew,
-            FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        using var gate = AcquireWriterLock(historyPath);
         var history = Read(historyPath, null, false);
         var latest = history.Snapshots[^1];
         bool HasId(InstallationObservation i) => Paths.Equals(i.Id, installationId);

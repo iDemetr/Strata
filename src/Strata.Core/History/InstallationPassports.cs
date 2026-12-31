@@ -126,6 +126,7 @@ public static partial class CollectionHistory
                     string.IsNullOrWhiteSpace(a.Reference) || string.IsNullOrWhiteSpace(a.Evidence) ||
                     a.ConfirmedUtc == default) || p.CatalogId == null && p.Associations.Length != 0) ||
             history.Passports.Any(p => !ValidInstallerEvidence(p)) ||
+            HasDuplicateInstallerEvidence(history.Passports) ||
             history.Passports.Select(p => p.Id).Distinct().Count() != history.Passports.Count)
             throw new InvalidDataException("Invalid installation passports.");
     }
@@ -179,8 +180,7 @@ public static partial class CollectionHistory
     private static void ChangePassports(string historyPath, Action<HistoryFile> change)
     {
         historyPath = Path.GetFullPath(historyPath);
-        using var gate = new FileStream(historyPath + ".lock", FileMode.CreateNew,
-            FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        using var gate = AcquireWriterLock(historyPath);
         var history = Read(historyPath, null, false);
         change(history);
         ValidatePassports(history);

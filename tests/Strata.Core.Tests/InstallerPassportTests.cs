@@ -159,5 +159,39 @@ public sealed class InstallerPassportTests
             CollectionHistory.AddPassportInstallerEvidence(history, second.Id, repeated, true));
         Assert.Equal(before, File.ReadAllText(history));
         Assert.Empty(CollectionHistory.ShowPassport(history, second.Id).InstallerEvidence);
+
+        // A saved file must enforce the same uniqueness rules as the writer.
+        foreach (var duplicateSession in new[] { true, false })
+        {
+            var document = JsonNode.Parse(before)!;
+            var passports = document["Passports"]!.AsArray();
+            var firstPassport = passports.Single(p => p!["Id"]!.GetValue<Guid>() == first.Id)!;
+            var secondPassport = passports.Single(p => p!["Id"]!.GetValue<Guid>() == second.Id)!;
+            var copied = firstPassport["InstallerEvidence"]!.AsArray().Single()!.DeepClone();
+            var copiedReport = copied["Report"]!;
+            if (duplicateSession)
+            {
+                // Keep the session ID while changing the launch identity.
+                copiedReport.AsObject().Remove("Processes");
+                copiedReport["Launch"]!["ProcessId"] = 789;
+                foreach (var file in copiedReport["Files"]!.AsArray())
+                    file!["ProcessId"] = 789;
+            }
+            else
+            {
+                // Legacy reports have no session ID but still identify the launch.
+                copiedReport.AsObject().Remove("SessionId");
+                copiedReport.AsObject().Remove("Processes");
+            }
+            secondPassport["InstallerEvidence"]!.AsArray().Add(copied);
+            var fileName = duplicateSession ? "duplicate-session.json" : "duplicate-launch.json";
+            fixture.Write(fileName, Encoding.UTF8.GetBytes(document.ToJsonString()));
+            Assert.Throws<InvalidDataException>(() => CollectionHistory.ListPassports(fixture.PathFor(fileName)));
+
+            // Removing the original claim leaves a valid legacy report.
+            firstPassport["InstallerEvidence"]!.AsArray().Clear();
+            fixture.Write("single-" + fileName, Encoding.UTF8.GetBytes(document.ToJsonString()));
+            Assert.Single(CollectionHistory.ShowPassport(fixture.PathFor("single-" + fileName), second.Id).InstallerEvidence);
+        }
     }
 }

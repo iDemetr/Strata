@@ -2,8 +2,10 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using CORE.History;
+using CORE.Indexing;
 using CORE.Library;
 using CORE.Plugins.Installations;
+using CORE.Plugins.Library;
 using Xunit;
 
 namespace Strata.Core.Tests;
@@ -177,10 +179,14 @@ public sealed class InstallerBackendFlowTests
         fixture.DirectoryAt("Collection");
         fixture.DirectoryAt("Collection/SyntheticApp");
         fixture.Write("Collection/SyntheticApp/Synthetic.exe", Encoding.UTF8.GetBytes("fictional executable"));
+        fixture.DirectoryAt("Collection/OtherCopy");
+        fixture.Write("Collection/OtherCopy/Synthetic.exe", Encoding.UTF8.GetBytes("unrelated fictional executable"));
         var catalog = fixture.FileAt("catalog.json");
         var history = fixture.FileAt("history.json");
+        var indexPath = fixture.FileAt("index.db");
         CatalogStore.Initialize(catalog);
         var app = CatalogStore.Add(catalog, fixture.PathFor("Collection/SyntheticApp"), "Synthetic.exe");
+        var sibling = CatalogStore.Add(catalog, fixture.PathFor("Collection/OtherCopy"), "Synthetic.exe", app.DetectedName);
         CollectionHistory.Update(fixture.PathFor("Collection"), history, catalog);
 
         using var api = new TraceApi(closeResult);
@@ -231,5 +237,28 @@ public sealed class InstallerBackendFlowTests
         Assert.Equal(app.Sha256, saved.CatalogSha256);
         Assert.Equal(report.Files.ToArray(), saved.Report.Files.ToArray());
         Assert.Equal(report.Processes!.ToArray(), saved.Report.Processes!.ToArray());
+
+        // Save fictional observations without scanning any real program locations.
+        var epoch = T(20);
+        var index = new PathIndexDocument(1, [fixture.PathFor("Collection")],
+        [
+            new(app.Path, true, epoch, epoch, false),
+            new(Path.Combine(app.Path, app.Executable), false, epoch, epoch, false),
+            new(sibling.Path, true, epoch, epoch, false),
+            new(Path.Combine(sibling.Path, sibling.Executable), false, epoch, epoch, false)
+        ], [], epoch);
+        PathIndex.Save(indexPath, index);
+        var reopenedCatalog = new ProductCatalog(CatalogStore.ReadProducts(catalog), CatalogStore.Read(catalog));
+        var reopenedPassports = CollectionHistory.ListPassports(history);
+        var cards = IndexedCards.Build(PathIndex.Load(indexPath), catalog: reopenedCatalog, passports: reopenedPassports);
+        var copies = cards.Cards.Where(c => c.Kind == "CatalogCopy").SelectMany(c => c.Instances).ToArray();
+        var tracked = Assert.Single(copies, c => c.CatalogId == app.Id);
+        var unrelated = Assert.Single(copies, c => c.CatalogId == sibling.Id);
+        Assert.Equal(app.Id, tracked.PassportId);
+        Assert.Equal(report.Files.ToArray(), tracked.Passport!.InstallerEvidence.Single().Report.Files.ToArray());
+        Assert.Equal(sibling.Id, unrelated.PassportId);
+        Assert.Empty(unrelated.Passport!.InstallerEvidence);
+        Assert.Equal("IdentityNotReverified", tracked.State);
+        Assert.Null(tracked.MainExecutable);
     }
 }
