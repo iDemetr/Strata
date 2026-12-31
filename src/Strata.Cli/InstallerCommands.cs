@@ -36,10 +36,20 @@ internal static class InstallerCommands
             return new WatchScope();
         }
         backend ??= new WindowsInstallerTrackingBackend(report =>
-            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(report)));
+        {
+            using var output = Console.OpenStandardOutput();
+            WriteReport(output, report);
+        });
         return StartWatch(cancellation, new WindowsInstallerLaunchSource(), backend,
             () => Console.KeyAvailable ? Console.ReadKey(intercept: true) : null,
             Console.Error, DateTimeOffset.UtcNow);
+    }
+
+    internal static void WriteReport(Stream output, InstallerTraceReport report)
+    {
+        System.Text.Json.JsonSerializer.Serialize(output, report);
+        output.WriteByte((byte)'\n');
+        output.Flush();
     }
 
     internal static IDisposable StartWatch(CancellationToken cancellation, IInstallerLaunchSource source,

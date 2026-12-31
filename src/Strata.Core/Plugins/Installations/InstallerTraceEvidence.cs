@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace CORE.Plugins.Installations;
 
 public sealed record InstallerTraceFile(string Path, int ProcessId, DateTimeOffset Time, string Operation);
@@ -6,6 +8,7 @@ public sealed record InstallerTraceReport(string Status, IReadOnlyList<Installer
     IReadOnlyList<string> Gaps, InstallerLaunch Launch, DateTimeOffset ConsentUtc,
     DateTimeOffset? TraceStartedUtc = null, IReadOnlyList<InstallerTraceProcess>? Processes = null)
 {
+    public const int MaxJsonCharacters = 64 * 1024 * 1024;
     public Guid? SessionId { get; init; }
 }
 
@@ -15,6 +18,9 @@ public sealed class InstallerTraceEvidence
     private const int MaxProcesses = 4096;
     private const int MaxPending = 16384;
     private const int MaxFiles = 100000;
+    // Reserve room for 100,000 operation records, 4,096 processes and the report envelope.
+    private const int MaxEncodedPathBytes = InstallerTraceReport.MaxJsonCharacters - 16 * 1024 * 1024;
+    private int encodedPathBytes;
     private readonly DateTimeOffset consent;
     private readonly InstallerLaunch launch;
     private readonly Guid sessionId = Guid.NewGuid();
@@ -158,6 +164,15 @@ public sealed class InstallerTraceEvidence
             Gap("File evidence limit reached", time);
             return;
         }
+        // The default JSON encoder escapes Unicode and backslashes. Count the wire size
+        // so a completed trace always fits through the passport import boundary.
+        var pathBytes = JsonEncodedText.Encode(request.Path).EncodedUtf8Bytes.Length;
+        if (pathBytes > MaxEncodedPathBytes - encodedPathBytes)
+        {
+            Gap("File evidence size limit reached", time);
+            return;
+        }
+        encodedPathBytes += pathBytes;
         files.Add(new(request.Path, request.Pid, time, operation));
     }
 

@@ -152,6 +152,12 @@ demonstrably related processes. Each extended session writes one JSON report
 as a line on stdout. Redirect stdout to a private JSONL file if multiple sessions
 may be tracked. Keep the console interactive for consent.
 
+The collector retains up to 100,000 file operations and up to 48 MiB of
+JSON-escaped file paths per session. This leaves space for process and operation
+details within the passport import limit. If the next operation would exceed
+either limit, attribution stops and the report is marked partial.
+Partial reports cannot be attached to a passport.
+
 With the CLI already built, the following captures only the report stream in the
 isolated VM. Use a new private file and stop the watch before reading it.
 

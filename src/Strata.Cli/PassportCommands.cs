@@ -4,7 +4,6 @@ using CORE.Plugins.Installations;
 
 internal static class PassportCommands
 {
-    private const int MaxInstallerReportChars = 16 * 1024 * 1024;
     private static readonly JsonSerializerOptions InstallerReportOptions = new()
     {
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
@@ -90,57 +89,113 @@ internal static class PassportCommands
 
     private static InstallerTraceReport ReadInstallerReport(TextReader input)
     {
-        var buffer = new char[8192];
-        var json = new System.Text.StringBuilder();
-        int count;
-        while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
-        {
-            if (json.Length + count > MaxInstallerReportChars) throw new ArgumentException("Installer report is too large.");
-            json.Append(buffer, 0, count);
-        }
-        return ParseInstallerReport(json.ToString());
+        using var stream = new InstallerJsonStream(input, false);
+        return ParseInstallerReport(stream);
     }
 
-    private static InstallerTraceReport ParseInstallerReport(string json) =>
-        JsonSerializer.Deserialize<InstallerTraceReport>(json, InstallerReportOptions)
+    private static InstallerTraceReport ParseInstallerReport(Stream stream) =>
+        JsonSerializer.Deserialize<InstallerTraceReport>(stream, InstallerReportOptions)
         ?? throw new ArgumentException("Invalid installer report.");
 
     private static InstallerTraceReport ReadInstallerSession(TextReader input, Guid sessionId)
     {
         const int maxSessions = 4096;
-        var buffer = new char[8192];
-        var line = new System.Text.StringBuilder();
+        using var stream = new InstallerJsonStream(input, true);
         var seen = new HashSet<Guid>();
         InstallerTraceReport? selected = null;
-        void ConsumeLine()
+        while (stream.NextLine())
         {
-            if (line.Length > 0 && line[^1] == '\r') line.Length--;
-            if (line.Length > MaxInstallerReportChars) throw new ArgumentException("Installer report is too large.");
-            var json = line.ToString();
-            line.Clear();
-            if (string.IsNullOrWhiteSpace(json)) return;
-            var report = ParseInstallerReport(json);
+            var report = ParseInstallerReport(stream);
             if (report.SessionId is not { } id || id == Guid.Empty)
                 throw new ArgumentException("Each installer report must have a nonempty session ID.");
             if (!seen.Add(id)) throw new ArgumentException("Duplicate installer session ID.");
             if (seen.Count > maxSessions) throw new ArgumentException("Too many installer sessions.");
             if (id == sessionId) selected = report;
         }
-        int count;
-        while ((count = input.Read(buffer, 0, buffer.Length)) != 0)
-        {
-            for (var i = 0; i < count; i++)
-            {
-                var ch = buffer[i];
-                if (ch == '\n') ConsumeLine();
-                else
-                {
-                    if (line.Length >= MaxInstallerReportChars + 1) throw new ArgumentException("Installer report is too large.");
-                    line.Append(ch);
-                }
-            }
-        }
-        ConsumeLine();
         return selected ?? throw new ArgumentException("Installer session ID was not found.");
+    }
+
+    // Expose one JSON document at a time. Keep unread data after LF for the next
+    // session, and preserve split UTF-16 surrogate pairs across TextReader reads.
+    private sealed class InstallerJsonStream(TextReader input, bool lineMode) : Stream
+    {
+        private readonly System.Text.Encoder encoder = new System.Text.UTF8Encoding(false, true).GetEncoder();
+        private readonly char[] chars = new char[4096];
+        private readonly byte[] bytes = new byte[16384];
+        private int start, end, offset, length, characters;
+        private bool ended, eof;
+
+        private ReadOnlySpan<char> NextBlock()
+        {
+            if (start == end)
+            {
+                start = 0;
+                end = input.Read(chars, 0, chars.Length);
+                eof = end == 0;
+            }
+            var block = chars.AsSpan(start, end - start);
+            var newline = lineMode ? block.IndexOf('\n') : -1;
+            ended = newline >= 0 || eof;
+            if (newline >= 0) block = block[..newline];
+            start += block.Length + (newline >= 0 ? 1 : 0);
+            characters += block.Length;
+            // Allow one trailing CR at the limit even when LF arrives in the next block.
+            if (characters > InstallerTraceReport.MaxJsonCharacters &&
+                !(lineMode && characters == InstallerTraceReport.MaxJsonCharacters + 1 &&
+                  (block.IsEmpty || block[^1] == '\r')))
+                throw new ArgumentException("Installer report is too large.");
+            return block;
+        }
+
+        public bool NextLine()
+        {
+            while (!eof)
+            {
+                characters = 0;
+                var invalidWhitespace = false;
+                do
+                {
+                    var block = NextBlock();
+                    if (!block.IsWhiteSpace())
+                    {
+                        if (invalidWhitespace) throw new JsonException("Invalid whitespace in installer report.");
+                        length = encoder.GetBytes(block, bytes, ended);
+                        offset = 0;
+                        return true;
+                    }
+                    invalidWhitespace |= block.ContainsAnyExcept(' ', '\t', '\r');
+                } while (!ended);
+            }
+            return false;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> destination)
+        {
+            if (destination.Length == 0) return 0;
+            while (offset == length)
+            {
+                if (ended) return 0;
+                var block = NextBlock();
+                length = encoder.GetBytes(block, bytes, ended);
+                offset = 0;
+            }
+            var count = Math.Min(destination.Length, length - offset);
+            bytes.AsSpan(offset, count).CopyTo(destination);
+            offset += count;
+            return count;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

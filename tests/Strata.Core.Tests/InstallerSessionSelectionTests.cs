@@ -38,11 +38,41 @@ public sealed class InstallerSessionSelectionTests
         string.Join("\n", reports.Select(report => JsonSerializer.Serialize(report)));
 
     private static bool Import(string history, Guid passport, string input, Guid? session = null)
+        => Import(history, passport, new StringReader(input), session);
+
+    private static bool Import(string history, Guid passport, TextReader input, Guid? session = null)
     {
         string[] args = session is Guid id
             ? ["passport", "installer", history, passport.ToString(), "--session", id.ToString(), "--confirm"]
             : ["passport", "installer", history, passport.ToString(), "--confirm"];
-        return PassportCommands.Run(args, new StringReader(input));
+        return PassportCommands.Run(args, input);
+    }
+
+    private sealed class PaddingReader(int padding, string tail) : TextReader
+    {
+        private int remaining = padding;
+        private readonly StringReader suffix = new(tail);
+
+        public override int Read(char[] buffer, int index, int count)
+        {
+            if (remaining == 0) return suffix.Read(buffer, index, count);
+            var size = Math.Min(remaining, count);
+            Array.Fill(buffer, ' ', index, size);
+            remaining -= size;
+            return size;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) suffix.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class CharacterReader(string value) : StringReader(value)
+    {
+        public override int Read(char[] buffer, int index, int count) =>
+            base.Read(buffer, index, Math.Min(count, 1));
     }
 
     [Fact]
@@ -85,6 +115,95 @@ public sealed class InstallerSessionSelectionTests
         Assert.True(json.AsObject().Remove("SessionId"));
         Assert.True(Import(history, passport, json.ToJsonString()));
         Assert.Null(Assert.Single(CollectionHistory.ShowPassport(history, passport).InstallerEvidence).Report.SessionId);
+    }
+
+    [Fact]
+    public void LargeWatchOutputRoundTripsThroughSessionImportAndHistory()
+    {
+        using var fixture = new ConfinedFixture();
+        var (history, passport) = CreatePassport(fixture);
+        var trace = new InstallerTraceEvidence(new(123, Start, "fictional setup"), Start.AddSeconds(1));
+        const int operations = 8000;
+        var folder = @"D:\Fictional\" + new string('Ж', 180) + "\\" + new string('Я', 180);
+        for (var i = 0; i < operations; i++)
+        {
+            var time = Start.AddSeconds(2).AddTicks(2 * i);
+            trace.FileBegin(1, 123, time, Path.Combine(folder, $"{i}.dat"), true);
+            trace.FileEnd(1, time.AddTicks(1), 0, 2);
+        }
+        trace.ProcessStop(123, Start.AddSeconds(4));
+        var report = trace.Snapshot("Stopped");
+        Assert.Empty(report.Gaps);
+        Assert.Equal(operations, report.Files.Count);
+        using (var output = new FileStream(fixture.FileAt("reports.jsonl"), FileMode.CreateNew, FileAccess.Write))
+        {
+            InstallerCommands.WriteReport(output, report);
+            Assert.InRange(output.Length, 16 * 1024 * 1024 + 1, InstallerTraceReport.MaxJsonCharacters);
+            InstallerCommands.WriteReport(output, Report(456));
+        }
+        using var input = File.OpenText(fixture.PathFor("reports.jsonl"));
+        Assert.True(Import(history, passport, input, report.SessionId));
+        var saved = Assert.Single(CollectionHistory.ShowPassport(history, passport).InstallerEvidence);
+        Assert.Equal(report.Files.ToArray(), saved.Report.Files.ToArray());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReportsAbovePreviousLimitRemainImportable(bool selectSession)
+    {
+        using var fixture = new ConfinedFixture();
+        var (history, passport) = CreatePassport(fixture);
+        var report = Report(123);
+        var json = JsonSerializer.Serialize(report);
+        using var input = new PaddingReader(InstallerTraceReport.MaxJsonCharacters - json.Length,
+            selectSession ? json + "\r\n" : json);
+        Assert.True(Import(history, passport, input, selectSession ? report.SessionId : null));
+        Assert.Equal(report.SessionId, Assert.Single(CollectionHistory.ShowPassport(history, passport).InstallerEvidence).Report.SessionId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OversizedReportsLeaveHistoryUnchanged(bool selectSession)
+    {
+        using var fixture = new ConfinedFixture();
+        var (history, passport) = CreatePassport(fixture);
+        var report = Report(123);
+        var before = File.ReadAllText(history);
+        using var input = new PaddingReader(InstallerTraceReport.MaxJsonCharacters + 1, JsonSerializer.Serialize(report));
+        Assert.Throws<ArgumentException>(() => Import(history, passport, input, selectSession ? report.SessionId : null));
+        Assert.Equal(before, File.ReadAllText(history));
+    }
+
+    [Fact]
+    public void JsonLinesAcceptsSurrogatePairSplitAcrossReads()
+    {
+        using var fixture = new ConfinedFixture();
+        var (history, passport) = CreatePassport(fixture);
+        var report = Report(123);
+        var json = JsonSerializer.Serialize(report).Replace(@"D:\\Fictional\\data", @"D:\\Fictional\\data🚀");
+        Assert.Contains("🚀", json);
+        using var input = new CharacterReader(json + "\n");
+        Assert.True(Import(history, passport, input, report.SessionId));
+        Assert.EndsWith("🚀", Assert.Single(CollectionHistory.ShowPassport(history, passport).InstallerEvidence).Report.Files[0].Path);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void DuplicateAndUnknownFieldsLeaveHistoryUnchanged(bool selectSession, bool duplicate)
+    {
+        using var fixture = new ConfinedFixture();
+        var (history, passport) = CreatePassport(fixture);
+        var report = Report(123);
+        var json = JsonSerializer.Serialize(report);
+        json = (duplicate ? "{\"Status\":\"Stopped\"," : "{\"Unknown\":true,") + json[1..];
+        var before = File.ReadAllText(history);
+        Assert.Throws<JsonException>(() => Import(history, passport, json, selectSession ? report.SessionId : null));
+        Assert.Equal(before, File.ReadAllText(history));
     }
 
     [Fact]

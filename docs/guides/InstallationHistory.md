@@ -96,7 +96,9 @@ Get-Content "reports.jsonl" | dotnet run --no-build --project src/Strata.Cli -- 
 ```
 
 The selector reads standard input through the end of the file. It requires unique,
-nonempty session IDs, at most 4096 reports and at most 16 Mi characters per report.
+nonempty session IDs, at most 4096 reports and at most 64 Mi characters per report.
+The CLI streams JSON and keeps the selected report in memory. An invalid or
+oversized report anywhere in the input prevents changes to history.
 For a single report, including a legacy report without a session ID, use
 `passport installer <history> <passport-id> --confirm` with the report on standard
 input. Association applies only to the selected report. The command rejects incomplete reports

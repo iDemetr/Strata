@@ -10,6 +10,23 @@ public sealed class InstallerTraceEvidenceTests
     private static InstallerTraceEvidence NewTrace() => new(new InstallerLaunch(10, T(1), "setup"), T(5));
 
     [Fact]
+    public void EscapedPathsCannotGrowACompletedReportBeyondTheImportLimit()
+    {
+        var trace = NewTrace();
+        var path = @"D:\Fiction\" + new string('Я', 32000);
+        for (var i = 0; i < 300; i++)
+        {
+            trace.FileBegin(1, 10, T(6), path, true);
+            trace.FileEnd(1, T(6), 0, 2);
+        }
+        Assert.True(trace.IsClosed);
+        var report = trace.Snapshot("Partial");
+        Assert.Contains("File evidence size limit reached", report.Gaps);
+        Assert.InRange(report.Files.Count, 1, 299);
+        InstallerCommands.WriteReport(Stream.Null, report);
+    }
+
+    [Fact]
     public void UnrelatedProcessChurnDoesNotExhaustRelatedProcessLimit()
     {
         var trace = NewTrace();
