@@ -7,8 +7,11 @@ namespace CORE.Entities;
 public sealed record Evidence(string Source, DateTimeOffset ObservedUtc, string Scope, string Status, string Reason);
 public sealed record EntityFact(string Property, string Value, Evidence Evidence);
 public enum Relation { Member, Contains, Ownership, Usage, Provenance, Associated, CopyOf }
-public sealed record EntityLink(string From, Relation Kind, string To, Evidence Evidence);
+public sealed record EntityLink(string From, Relation Kind, string To, Evidence Evidence,
+    string? Binding = null, string? Assessment = null);
 public enum ObservationState { Fresh, Stale, Unobserved, KindChanged }
+[Flags]
+public enum Protection { None = 0, Unverified = 1, Personal = 2, MixedOrUncertain = 4, Shared = 8, UserSelected = 16 }
 public sealed record Resource(string Kind, string Location, long? LogicalBytes, ObservationState State)
 {
     public bool Supported => Kind is "File" or "Directory";
@@ -18,17 +21,25 @@ public sealed record Entity(string Id, string TypeId, string Label, Evidence Ori
     ImmutableArray<EntityFact> Facts, Resource? Resource = null)
 {
     // This graph contains observations and selections only. No exclusive-owner proof or action grant.
-    public bool Protected => true;
+    public Protection Safeguards { get; internal init; } = Protection.Unverified;
+    public bool Protected => Safeguards != Protection.None;
 }
 
 public sealed record ResourceSelection(ImmutableArray<Entity> Items, ImmutableArray<Entity> Unsupported,
     ImmutableArray<IndexIssue> Gaps, ImmutableArray<MonitorGap> HistoryGaps)
 {
     public long KnownFileBytes => Items.Where(i => i.Resource!.Kind == "File").Sum(i => i.Resource!.LogicalBytes ?? 0);
+    public long StaleFileBytes => Items.Where(i => i.Resource is { Kind: "File", State: ObservationState.Stale })
+        .Sum(i => i.Resource!.LogicalBytes ?? 0);
     public int UnknownFileSizes => Items.Count(i => i.Resource is { Kind: "File", LogicalBytes: null });
     public bool Supported => Unsupported.IsEmpty && !Items.IsEmpty;
-    public bool Incomplete => !Supported || !Gaps.IsEmpty || Items.Any(i => i.Resource!.State != ObservationState.Fresh);
+    public bool Incomplete => !Supported || !Gaps.IsEmpty || UnknownFileSizes != 0 ||
+        Items.Any(i => i.Resource!.State != ObservationState.Fresh);
     public bool Protected => Items.Any(i => i.Protected) || !Supported;
+    public ILookup<string, Entity> ByRole() =>
+        Items.SelectMany(item => item.Facts.Where(f => f.Property == "Role")
+            .Select(f => f.Value).Distinct().DefaultIfEmpty("Unknown").Select(role => (role, item)))
+            .ToLookup(pair => pair.role, pair => pair.item);
 }
 
 public sealed class EntityGraph
@@ -39,6 +50,7 @@ public sealed class EntityGraph
     public DateTimeOffset RefreshedUtc { get; }
     public ImmutableArray<IndexIssue> Gaps { get; }
     public ImmutableArray<MonitorGap> HistoryGaps { get; }
+    public ImmutableArray<string> VolumeFailures { get; }
     private readonly ILookup<string, EntityLink> membership;
 
     internal EntityGraph(IEnumerable<Entity> nodes, IEnumerable<EntityLink> links, PathIndexDocument index)
@@ -49,6 +61,7 @@ public sealed class EntityGraph
         RefreshedUtc = index.RefreshedUtc;
         Gaps = [.. index.Issues];
         HistoryGaps = [.. index.MonitorGaps ?? []];
+        VolumeFailures = [.. index.Topology?.Failures ?? []];
         membership = Links.Where(l => l.Kind is Relation.Member or Relation.Contains).ToLookup(l => l.From);
     }
 

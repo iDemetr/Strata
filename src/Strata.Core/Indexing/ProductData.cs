@@ -1,3 +1,5 @@
+using CORE.Plugins.Configuration;
+
 namespace CORE.Indexing;
 
 public sealed record ProductDataInstallation(string Id, string ProductId, string Executable,
@@ -41,7 +43,7 @@ public static class ProductData
         path.StartsWith(Path.EndsInDirectorySeparator(scope) ? scope : scope + Path.DirectorySeparatorChar,
             StringComparison.OrdinalIgnoreCase);
 
-    private static void Validate(ProductDataEvidence evidence)
+    internal static void Validate(ProductDataEvidence evidence)
     {
         ArgumentNullException.ThrowIfNull(evidence);
         if (evidence.Installations == null || evidence.Links == null || evidence.Installations.Length > 256 ||
@@ -89,7 +91,14 @@ public static class ProductData
     {
         Validate(evidence);
         if (!Canonical(path)) throw new ArgumentException("Select an absolute canonical local path.", nameof(path));
-        var indexed = entries.ToDictionary(e => e.Path, Paths);
+        return Project(path, evidence, entries.ToDictionary(e => e.Path, Paths), refreshedUtc, gaps,
+            PluginSettings.Current.StorageRoles, out _);
+    }
+
+    internal static ProductDataReport Project(string path, ProductDataEvidence evidence,
+        IReadOnlyDictionary<string, IndexEntry> indexed, DateTimeOffset refreshedUtc, string[] gaps,
+        StorageRoleSettings settings, out int pathRoleCount)
+    {
         indexed.TryGetValue(path, out var item);
         bool Blocked(string p) => gaps.Any(g => Within(p, g));
         string SourceState(string? p, long? size, DateTimeOffset? written) => p == null ? "SourceNotBound" :
@@ -115,21 +124,22 @@ public static class ProductData
         }).ToArray();
         if (item != null && !item.IsDirectory)
         {
-            var hint = StorageRoles.Explain(path);
+            var hint = StorageRoles.Explain(path, settings);
             roles.Add(new(hint.Role, "PathRules", hint.Reason));
             // Preserve protective evidence independently of the primary path classification.
-            if (StorageRoles.IsProtected(path, Path.GetFileName(path)))
+            if (StorageRoles.IsProtected(path, Path.GetFileName(path), settings))
                 roles.Add(new("Protected", "PathRules", "Potential personal or valuable content."));
-            if (StorageRoles.HasCacheOrTempFolder(path))
+            if (StorageRoles.HasCacheOrTempFolder(path, settings))
                 roles.Add(new("CacheOrTemporaryContext", "PathRules", "Folder context only."));
-            foreach (var assessment in rules.Where(r => r.Status == "CandidateOnly"))
-            {
-                var r = assessment.Rule;
-                roles.Add(new(r.Role, r.Source,
-                    $"Product rule for {r.InstallationId}; observed {r.ObservedUtc:O}; scope {r.Scope}."));
-            }
         }
         if (roles.Count == 0) roles.Add(new("Unknown", "Index", "No indexed file role established."));
+        pathRoleCount = roles.Count;
+        foreach (var assessment in rules.Where(r => r.Status == "CandidateOnly"))
+        {
+            var r = assessment.Rule;
+            roles.Add(new(r.Role, r.Source,
+                $"Product rule for {r.InstallationId}; observed {r.ObservedUtc:O}; scope {r.Scope}."));
+        }
         var links = evidence.Links.Where(l => Paths.Equals(l.Path, path)).Select(l =>
         {
             var binding = bindings[l.InstallationId];
@@ -141,7 +151,7 @@ public static class ProductData
                 l.Status == "Conflicting" ? "Conflicting" : "CandidateOnly";
             return new ProductDataRelationship(l, binding, assessment);
         }).ToArray();
-        bool personal = item != null && StorageRoles.HasPersonalContext(path, item.IsDirectory) ||
+        bool personal = item != null && StorageRoles.HasPersonalContext(path, item.IsDirectory, settings) ||
             roles.Any(r => r.Role is "Personal" or "Content" or "Protected" or "Save");
         bool uncertain = item == null || item.Stale || Blocked(path) || rules.Any(r => r.Status != "CandidateOnly") ||
             roles.Any(r => r.Role == "Unknown") || links.Any(l => l.Assessment != "CandidateOnly" ||
