@@ -19,6 +19,7 @@ Discovery hypotheses and explicit catalog identity have separate boundaries unde
 
 | Question | Entry point |
 | --- | --- |
+| How does manual backup work? | [BackupCommands](../../src/Strata.Cli/BackupCommands.cs), [BackupArchive](../../src/Strata.Core/Backup/BackupArchive.cs) and [ZIP module](../../src/Strata.Core/Plugins/Backup/ZipBackupModule.cs) |
 | Which handler reads or writes a path? | [Program.cs](../../src/Strata.Cli/Program.cs) |
 | How do CLI and WinUI discover products? | [ApplicationDiscovery.Discover and Browse](../../src/Strata.Core/Library/ApplicationDiscovery.cs) |
 | How does the window load and filter products? | [MainWindow.LoadAsync and ApplyFilter](../../src/Strata.Desktop/MainWindow.xaml.cs) |

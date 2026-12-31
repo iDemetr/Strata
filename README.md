@@ -64,6 +64,37 @@ A prefix or edit-distance match alone is insufficient.
 
 See [folder links](docs/guides/FolderLinks.md) for owner inspection, data search and corrections.
 
+### Manual backup and restore
+
+The first M4 delivery accepts explicit files and folders without an application
+binding or file journal. Use a new ZIP path in an existing directory outside all selected folders.
+These examples use fictional paths. Run write operations only in disposable
+isolation with fictional data and verified path boundaries.
+
+```powershell
+dotnet run --project src/Strata.Cli -- backup create "D:\Backups\snapshot.zip" "D:\Game\Saves" "D:\Project\settings.json"
+dotnet run --project src/Strata.Cli -- backup inspect "D:\Backups\snapshot.zip"
+dotnet run --project src/Strata.Cli -- backup verify "D:\Backups\snapshot.zip"
+dotnet run --project src/Strata.Cli -- backup restore "D:\Backups\snapshot.zip" "D:\Restore"
+```
+
+Restore previews file destinations under `<destination>/<root-id>/...`. Source paths
+in the manifest are hints and never authorize writes. Add `--apply` to restore
+after reviewing the preview. If files exist, choose another destination or add
+`--apply --skip-existing` to leave them intact. Restore never replaces or deletes
+existing files. Unsupported links and redirects stop the operation. Failed
+creation does not publish a partial ZIP or replace an earlier version.
+
+Use local drive paths. Archives are limited to 100,000 roots, 100,000 entries, 1 TiB of data and a 16 MiB manifest.
+Restore requires a stable destination without concurrent changes. A write failure may
+leave newly created files in place. Restore has no rollback.
+
+Inspect reads the manifest and checks the inventory. Verify also checks file hashes.
+The ZIP contains data, checksums and source-path hints that may reveal private
+information. Keep it private. Checksums detect corruption and do not authenticate
+the archive. Automatic discovery, link capture, smart destination mapping,
+replacement and exact restore remain deferred.
+
 ## Task guides
 
 Run examples from the repository root. Read the [safety invariant](AGENTS.md#mandatory-safety-invariant)

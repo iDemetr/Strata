@@ -61,6 +61,24 @@ Excluding these cases does not establish safety for the remaining fixtures.
 Pure file fixtures require a temporary sandbox with real path boundaries checked before
 and after resolving links. Process, OS and registry tests require isolation or mocks.
 
+## Manual backup and restore
+
+Inspect [BackupArchiveTests](Strata.Core.Tests/BackupArchiveTests.cs) and
+[CliBackupTests](Strata.Core.Tests/CliBackupTests.cs). These cases cover standalone
+archives, overlapping selections, equal bytes in distinct roots, Unicode, empty
+files, cache saves, corruption, traversal, conflicts and failed creation.
+They use `ConfinedFixture` and write fictional files. Inspect its implementation
+and the called code before running. Run only in disposable isolation after
+checking real path boundaries before and after resolving links. Do not run these
+tests against personal data.
+
+```powershell
+dotnet test tests/Strata.Core.Tests --filter "FullyQualifiedName~BackupArchiveTests|FullyQualifiedName~CliBackupTests"
+```
+
+A passing filtered run covers these cases only. Full M4 acceptance also requires
+the shared entity adapter and isolated native scenarios.
+
 ## Synthetic CLI smoke
 
 Use a disposable VM or equivalent isolation without host data.
