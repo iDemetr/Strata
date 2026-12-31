@@ -75,6 +75,25 @@ public sealed class InstallerTraceEvidenceTests
         Assert.Empty(trace.Snapshot("Stopped").Files);
     }
 
+    [Theory]
+    [InlineData(0xC0000034u, true, 0, false)]
+    [InlineData(0xC000003Au, true, 5, false)]
+    [InlineData(0xC0000034u, false, 0, true)]
+    [InlineData(0xC000003Au, false, 5, true)]
+    [InlineData(0xC0000034u, true, 2, true)]
+    [InlineData(0xC0000022u, true, 0, true)]
+    [InlineData(0xC0000001u, true, 0, true)]
+    public void OnlyMissingOpenResultsCanBeIgnored(uint status, bool create, int information, bool gap)
+    {
+        var trace = NewTrace();
+        trace.FileBegin(1, 10, T(6), "probe", create);
+        trace.FileEnd(1, T(7), unchecked((int)status), (ulong)information);
+        var report = trace.Snapshot("Stopped");
+        Assert.Empty(report.Files);
+        if (gap) Assert.Equal("File request failed", Assert.Single(report.Gaps));
+        else Assert.Empty(report.Gaps);
+    }
+
     [Fact]
     public void OpenDeniedIncompleteAndZeroByteWritesAreNotCreationEvidence()
     {

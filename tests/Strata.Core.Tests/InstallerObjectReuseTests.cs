@@ -112,15 +112,19 @@ public sealed class InstallerObjectReuseTests
         Assert.DoesNotContain(report.Files, f => f.Operation == "Write");
     }
 
-    [Fact]
-    public void NonzeroStatusCannotEstablishObjectPath()
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(0xC0000034u)]
+    [InlineData(0xC000003Au)]
+    public void NonzeroStatusCannotEstablishObjectPath(uint status)
     {
         var replay = new Replay();
         replay.Create(1, 10, 1, 11, @"X:\Fiction\failed");
-        replay.End(2, 1, status: 1);
+        replay.End(2, 1, status: status, info: 0);
         replay.Write(3, 2, 11);
         replay.End(4, 2);
-        Assert.DoesNotContain(replay.Report().Files, f => f.Operation == "Write");
+        Assert.Empty(replay.Report().Files);
+        Assert.Contains("Write path unavailable", replay.Report().Gaps);
     }
 
     [Theory]

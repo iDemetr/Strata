@@ -90,10 +90,10 @@ public sealed class InstallerBackendFlowTests
             End(second + 1, irp, 2);
         }
 
-        private void End(int second, ulong irp, ulong information) =>
+        private void End(int second, ulong irp, ulong information, ulong status = 0) =>
             Event(false, 24, second, 0, 0, new()
             {
-                ["Irp"] = irp, ["ExtraInformation"] = information, ["Status"] = 0
+                ["Irp"] = irp, ["ExtraInformation"] = information, ["Status"] = status
             });
 
         private void ProcessStart(int second, uint pid, uint parent) =>
@@ -117,6 +117,12 @@ public sealed class InstallerBackendFlowTests
                     buffer(logfile); // Same clock tick must not repeat the loss query.
                     ProcessStart(0, 22, 10);
                     Create(1, 10, 90, 90, @"X:\Fiction\before");
+                    Event(false, 12, 2, 10, 7, new()
+                    {
+                        ["Irp"] = 5, ["FileObject"] = 15, ["IssuingThreadId"] = 7,
+                        ["CreateOptions"] = 0
+                    }, @"X:\Fiction\root-file");
+                    End(3, 5, 0, 0xC0000034); // Missing file probe; identifiers can be reused after completion.
                     Create(3, 10, 1, 11, @"X:\Fiction\directory", true);
                     Create(4, 10, 5, 15, @"X:\Fiction\root-file");
                     ProcessStart(5, 20, 10);

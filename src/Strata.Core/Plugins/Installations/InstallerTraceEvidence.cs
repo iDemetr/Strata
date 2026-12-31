@@ -145,6 +145,13 @@ public sealed class InstallerTraceEvidence
         if (!Accept(time) || !pending.Remove(irp, out var request)) return;
         if (status != 0)
         {
+            // A completed lookup for a missing object is common before creation.
+            // A failed write, access denial or conflicting result still leaves a gap.
+            const uint ObjectNameNotFound = 0xC0000034;
+            const uint ObjectPathNotFound = 0xC000003A;
+            const ulong FileDoesNotExist = 5;
+            if (request.Create && unchecked((uint)status) is ObjectNameNotFound or ObjectPathNotFound &&
+                information is 0 or FileDoesNotExist) return;
             gaps.Add("File request failed");
             return;
         }

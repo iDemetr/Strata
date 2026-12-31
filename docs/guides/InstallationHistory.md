@@ -124,6 +124,12 @@ replacement of an existing file (`Supersede`) and overwriting it (`Overwrite`).
 Opening an existing file adds no change. A separate successful transfer of
 one or more bytes adds a `Write` event.
 
+A completed open request can report a missing name or path before the installer
+creates a file. With an empty result or `FILE_DOES_NOT_EXIST`, these
+[Windows status codes](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55)
+add neither a change nor a gap. A later write still requires a successful open.
+Access denial, failed writes and incomplete requests keep the report partial.
+
 A rename affecting a known tracked file object makes the trace incomplete.
 A rename through another handle with the same nonzero `FileKey` invalidates the
 old path attribution for subsequent writes. Without a key, the handles cannot
