@@ -40,6 +40,50 @@ public static class IndexedCards
 {
     private static readonly StringComparer Paths = StringComparer.OrdinalIgnoreCase;
 
+    private static HashSet<string> ApplicationFolders(ModuleRegistry? modules, PluginSettings settings) =>
+        (modules?.RecognitionPackFolders() ?? Enumerable.Empty<string>())
+            .Concat(settings.ApplicationRules.Select(r => r.Folder)).ToHashSet(Paths);
+
+    internal static PathIndexDocument ReadCardEvidence(string path, ModuleRegistry modules)
+    {
+        var settings = modules.Settings;
+        var artifacts = settings.Artifacts;
+        var applications = ApplicationFolders(modules, settings);
+        var folders = new HashSet<string>(Paths);
+        var inspected = folders.GetAlternateLookup<ReadOnlySpan<char>>();
+        var extensions = artifacts.PackageExtensions.Concat(artifacts.NugetExtensions)
+            .Concat(artifacts.PluginExtensions).ToHashSet(Paths).GetAlternateLookup<ReadOnlySpan<char>>();
+
+        // A signal can sort after its companions. Select whole direct folders first,
+        // including parents consulted by application rules and recognition packs.
+        void Observe(string file, bool directory)
+        {
+            if (directory)
+            {
+                if (!applications.Contains(Path.GetFileName(file))) return;
+                folders.Add(file);
+            }
+            else if (!IndexedRecognition.IsSignal(file, settings) &&
+                !Path.GetFileName(file.AsSpan()).Equals(artifacts.ExtensionManifest, StringComparison.OrdinalIgnoreCase))
+                return;
+            if (Path.GetDirectoryName(file) is { } parent) folders.Add(parent);
+        }
+
+        bool Retain(IndexEntry entry)
+        {
+            if (entry.IsDirectory || entry.Metadata != null) return true;
+            var file = entry.Path.AsSpan();
+            var parent = Path.GetDirectoryName(file);
+            if (inspected.Contains(parent) || extensions.Contains(Path.GetExtension(file))) return true;
+            foreach (var rule in settings.ArtifactRules)
+                if ((rule.Folder == null || Path.GetFileName(parent).Equals(rule.Folder, StringComparison.OrdinalIgnoreCase)) &&
+                    FileSystemName.MatchesSimpleExpression(rule.File, Path.GetFileName(file), ignoreCase: true))
+                    return true;
+            return false;
+        }
+        return PathIndex.ReadProjection(path, Observe, Retain);
+    }
+
     public static IndexedCardReport Build(PathIndexDocument index,
         IReadOnlyList<UnconventionalSource>? sources = null, ProductCatalog? catalog = null,
         IReadOnlyList<InstallationPassport>? passports = null, IReadOnlyList<IndexedPackageRecord>? packages = null,
@@ -53,9 +97,7 @@ public static class IndexedCards
         var scopes = new PathIndex.SavedScopeResolver(index);
         var lookup = new IndexedFileEvidenceLookup(index, scopes);
         var recognition = IndexedRecognition.Build(index, lookup, settings);
-        var applicationFolders = (modules?.RecognitionPackFolders() ?? Enumerable.Empty<string>())
-            .Concat(settings.ApplicationRules.Select(r => r.Folder))
-            .ToHashSet(Paths);
+        var applicationFolders = ApplicationFolders(modules, settings);
         var inspectedFolders = recognition.Select(r => r.Path).ToHashSet(Paths);
         foreach (var directory in index.Entries.Where(e => e.IsDirectory &&
                      applicationFolders.Contains(Path.GetFileName(e.Path))))

@@ -159,8 +159,19 @@ public static partial class PathIndex
         command.ExecuteNonQuery();
     }
 
+    // Both passes must see the same revision. Never expose a partial document
+    // through Load or use it as the basis for updating a saved index.
+    internal static PathIndexDocument ReadProjection(string path, Action<string, bool> observe,
+        Func<IndexEntry, bool> retain)
+    {
+        path = Full(path);
+        if (!IsDatabase(path)) return Decode(File.ReadAllBytes(path));
+        return ReadDatabaseCore(path, out _, out _, false, false, false, null, (observe, retain));
+    }
+
     private static PathIndexDocument ReadDatabaseCore(string path, out string revision, out byte[]? payload,
-        bool inventorySnapshot, bool includeStored, bool evidenceOnly, IndexBuildProgress? progress)
+        bool inventorySnapshot, bool includeStored, bool evidenceOnly, IndexBuildProgress? progress,
+        (Action<string, bool> Observe, Func<IndexEntry, bool> Retain)? projection = null)
     {
         try
         {
@@ -178,18 +189,34 @@ public static partial class PathIndex
             var filter = evidenceOnly
                 ? " WHERE (IsDirectory=1 AND Stale=1) OR (IsDirectory=0 AND lower(substr(Path,-4)) IN ('.exe','.lnk'))"
                 : "";
+            if (projection is { } plan)
+            {
+                command.CommandText = "SELECT Path, IsDirectory FROM Entries ORDER BY Path";
+                using var paths = command.ExecuteReader();
+                while (paths.Read()) plan.Observe(paths.GetString(0), paths.GetInt64(1) == 1);
+            }
             command.CommandText = $"SELECT {EntryColumns} FROM Entries{filter} ORDER BY Path";
             var entries = new List<IndexEntry>();
+            string? previous = null;
             using (var reader = command.ExecuteReader())
                 while (reader.Read())
                 {
                     progress?.Check();
-                    entries.Add(ReadEntry(reader));
+                    var entry = ReadEntry(reader);
+                    if (projection is { } selection)
+                    {
+                        if (!ValidEntry(entry, header.Document.Roots) ||
+                            previous != null && Paths.Compare(previous, entry.Path) >= 0)
+                            throw new InvalidDataException("Invalid path index.");
+                        previous = entry.Path;
+                        if (!selection.Retain(entry)) continue;
+                    }
+                    entries.Add(entry);
                     progress?.Loaded();
                 }
             progress?.Check();
             var document = header.Document with { Entries = entries.ToArray() };
-            Validate(document, progress);
+            if (projection == null) Validate(document, progress);
             progress?.Check();
             transaction.Commit();
             revision = header.Revision;

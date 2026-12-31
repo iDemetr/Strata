@@ -57,8 +57,7 @@ internal static class IndexedCardCommands
             }
             catch (JsonException ex) { throw new ArgumentException("Invalid sources JSON.", ex); }
         }
-        var index = PathIndex.Load(args[2]);
-        var report = modules.BuildIndexedCards(index, supplied,
+        var report = modules.BuildStoredCards(args[2], supplied,
             catalog == null ? null : CatalogStore.ReadCatalog(catalog),
             history == null ? null : CollectionHistory.ListPassports(history),
             includeRegistry: registry);

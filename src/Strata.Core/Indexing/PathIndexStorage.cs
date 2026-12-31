@@ -87,6 +87,16 @@ public static partial class PathIndex
         return stored.Index;
     }
 
+    private static bool ValidEntry(IndexEntry entry, string[] roots)
+    {
+        if (entry == null || !Canonical(entry.Path) || entry.LastSeenUtc == default ||
+            entry.SizeBytes is < 0 || entry.IsDirectory && (entry.SizeBytes != null || entry.Metadata != null) ||
+            !IndexMetadata.Valid(entry.Path, entry.Metadata)) return false;
+        foreach (var root in roots)
+            if (Within(entry.Path, root)) return true;
+        return false;
+    }
+
     private static void Validate(PathIndexDocument index, IndexBuildProgress? progress = null)
     {
         bool WithinRoots(string path)
@@ -100,10 +110,7 @@ public static partial class PathIndex
             index.Roots == null || index.Roots.Length == 0 && !(index.AllVolumes && index.Topology != null) || index.Roots.Any(r => !Canonical(r)) ||
             index.Roots.Distinct(Paths).Count() != index.Roots.Length ||
             index.Entries == null || index.Issues == null ||
-            index.Entries.Any(e => e == null || !Canonical(e.Path) || e.LastSeenUtc == default ||
-                e.SizeBytes is < 0 || e.IsDirectory && (e.SizeBytes != null || e.Metadata != null) ||
-                !IndexMetadata.Valid(e.Path, e.Metadata) ||
-                !WithinRoots(e.Path)) ||
+            index.Entries.Any(e => !ValidEntry(e, index.Roots)) ||
             (!StrictlyOrdered(index.Entries, progress) && !UniquePaths(index.Entries, progress)) ||
             index.Issues.Any(i => i == null || !Canonical(i.Path) || string.IsNullOrWhiteSpace(i.Reason) ||
                 !WithinRoots(i.Path)))

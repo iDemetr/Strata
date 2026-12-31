@@ -217,6 +217,11 @@ public static class IndexedRecognition
         return Build(index, new IndexedFileEvidenceLookup(index), PluginSettings.Current);
     }
 
+    internal static bool IsSignal(string path, PluginSettings settings) =>
+        path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+        DiscoverySignals.IsGameMarker(path, settings) || DiscoverySignals.IsPlatformApi(path, settings) ||
+        DiscoverySignals.IsPackageMarker(path, settings);
+
     internal static IndexedRecognitionEvidence[] Build(PathIndexDocument index, IndexedFileEvidenceLookup metadata) =>
         Build(index, metadata, PluginSettings.Current);
 
@@ -230,10 +235,7 @@ public static class IndexedRecognition
         var directories = index.Entries.Where(e => e.IsDirectory).ToDictionary(e => e.Path, Paths);
         // Only folders with a recognition signal are inspected. Keep every direct
         // file in those folders: sidecars, package names and stale files matter.
-        var signalFolders = index.Entries.Where(e => !e.IsDirectory &&
-                (e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                 DiscoverySignals.IsGameMarker(e.Path, settings) || DiscoverySignals.IsPlatformApi(e.Path, settings) ||
-                 DiscoverySignals.IsPackageMarker(e.Path, settings)))
+        var signalFolders = index.Entries.Where(e => !e.IsDirectory && IsSignal(e.Path, settings))
             .Select(e => Path.GetDirectoryName(e.Path)).OfType<string>().ToHashSet(Paths);
         var signals = signalFolders.GetAlternateLookup<ReadOnlySpan<char>>();
         var files = index.Entries.Where(e => !e.IsDirectory &&

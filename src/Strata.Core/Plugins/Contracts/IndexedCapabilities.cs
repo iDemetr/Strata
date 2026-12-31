@@ -49,6 +49,16 @@ public sealed partial class ModuleRegistry
         string database, IEnumerable<string>? roots, bool registry, bool packages, ProductCatalog catalog, Action<PathIndexProgress>? report = null, CancellationToken cancellationToken = default, bool saveObservations = false) =>
         Require<IInventoryModule>().RefreshVerified(database, roots, registry, packages, catalog, report, cancellationToken, saveObservations);
 
+    /// <summary>Build cards from a saved snapshot without opening indexed targets.</summary>
+    public IndexedCardReport BuildStoredCards(string path, IReadOnlyList<UnconventionalSource>? sources = null,
+        ProductCatalog? catalog = null, IReadOnlyList<InstallationPassport>? passports = null, bool includeRegistry = false)
+    {
+        var module = Require<IIndexedCardsModule>();
+        // Caller-supplied evidence can reference arbitrary files outside signal folders.
+        var index = sources is { Count: > 0 } ? PathIndex.Load(path) : IndexedCards.ReadCardEvidence(path, this);
+        return module.Build(index, sources, catalog, passports, null, this, includeRegistry, null);
+    }
+
     public IndexedCardReport BuildIndexedCards(PathIndexDocument index,
         IReadOnlyList<UnconventionalSource>? sources = null, ProductCatalog? catalog = null,
         IReadOnlyList<InstallationPassport>? passports = null, IReadOnlyList<IndexedPackageRecord>? packages = null,
