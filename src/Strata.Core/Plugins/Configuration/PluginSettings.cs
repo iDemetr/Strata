@@ -19,6 +19,7 @@ public sealed record StorageRoleSettings(FrozenSet<string> SaveFolders, FrozenSe
     FrozenSet<string> ResourceNames, FrozenSet<string> ResourceMedia, FrozenSet<string> CacheFolders,
     FrozenSet<string> TempFolders, FrozenSet<string> BackupExtensions, FrozenSet<string> TempExtensions,
     FrozenSet<string> LogExtensions);
+public sealed record MaintenancePair(string Uninstall, string Setup);
 public sealed record RecognitionSettings(FrozenSet<string> GameMarkers, FrozenSet<string> PlatformApis,
     FrozenSet<string> TechnicalDirectories, FrozenSet<string> Architectures, FrozenSet<string> SupportDirectories,
     FrozenSet<string> BinaryDirectories, FrozenSet<string> InterfaceDirectories, FrozenSet<string> ProductFolderSuffixes);
@@ -52,6 +53,7 @@ public sealed partial class PluginSettings
     public RecognitionSettings Recognition { get; }
     public LaunchRankingSettings LaunchRanking { get; }
     public ExecutablePatternSettings ExecutablePatterns { get; }
+    public ImmutableArray<MaintenancePair> MaintenancePairs { get; }
     public InstallerCandidateSettings InstallerCandidates { get; }
     public ArtifactSettings Artifacts { get; }
     public ImmutableArray<FolderProfileSettings> Profiles { get; }
@@ -78,6 +80,7 @@ public sealed partial class PluginSettings
             Set(roles.BackupExtensions), Set(roles.TempExtensions), Set(roles.LogExtensions));
         var r = doc.Recognition!;
         ExecutablePatterns = new(doc.ExecutablePatterns!);
+        MaintenancePairs = [.. doc.MaintenancePairs!];
         Recognition = new(Set(r.GameMarkers), Set(r.PlatformApis), Set(r.TechnicalDirectories!.Select(DiscoverySignals.Normalize).ToArray()),
             Set(r.Architectures), Set(r.SupportDirectories), Set(r.BinaryDirectories), Set(r.InterfaceDirectories),
             Set(r.ProductFolderSuffixes));
@@ -157,6 +160,12 @@ public sealed partial class PluginSettings
             doc.ApplicationRules is null || doc.ArtifactRules is null || doc.Recognition is null ||
             doc.ExecutablePatterns is null || doc.LaunchRanking is null || doc.StorageRoles is null)
             throw new InvalidDataException("Incomplete or unsupported plugin settings.");
+        if (doc.MaintenancePairs is not { Length: > 0 and <= 64 } || doc.MaintenancePairs.Any(p => p == null))
+            throw new InvalidDataException("Invalid maintenance pairs.");
+        var tokens = doc.MaintenancePairs.SelectMany(p => new[] { p.Uninstall, p.Setup }).ToArray();
+        ValidateStrings(tokens);
+        if (tokens.Any(t => !t.All(char.IsLetterOrDigit)))
+            throw new InvalidDataException("Maintenance pairs require single-word names.");
         var roles = doc.StorageRoles;
         foreach (var list in new[] { roles.SaveFolders, roles.PersonalFolders, roles.SettingsNames,
                      roles.ResourceNames, roles.CacheFolders, roles.TempFolders })
@@ -307,7 +316,7 @@ public sealed partial class PluginSettings
         Dictionary<string, JsonElement>? LegacyDetectors, ApplicationDocument[]? ApplicationRules,
         ArtifactRuleDocument[]? ArtifactRules, LegacyRootDocument[]? LegacyScanRoots, RecognitionDocument? Recognition,
         InstallerCandidateDocument? InstallerCandidates, ExecutablePatternDocument? ExecutablePatterns, LaunchRankingDocument? LaunchRanking,
-        StorageRoleDocument? StorageRoles);
+        StorageRoleDocument? StorageRoles, MaintenancePair[]? MaintenancePairs);
     private sealed record StorageRoleDocument(string[]? SaveFolders, string[]? PersonalFolders,
         string[]? PersonalExtensions, string[]? SaveExtensions, string[]? SettingsExtensions,
         string[]? ExecutableExtensions, string[]? ResourceExtensions, string[]? SettingsNames,
@@ -317,6 +326,7 @@ public sealed partial class PluginSettings
         string[]? TechnicalNames, string[]? UtilitySuffixes, string[]? InterfaceSuffixes, string[]? ShellSuffixes,
         string[]? LauncherSuffixes);
     internal sealed record ExecutablePatternDocument(string? Utility, string? Uninstaller, string? BareUninstall,
+        string? UninstallerPrefix, string? EmbeddedUninstall, string? SeparatedUninstall,
         string? Version, string? ProductVersionSuffix, string? Shipping, string? Updater, string? Auxiliary, string? SourceMaintenance);
     private sealed record InstallerCandidateDocument(string[]? NameSubstrings, string[]? ExactNames);
     private sealed record RecognitionDocument(string[]? GameMarkers, string[]? PlatformApis,

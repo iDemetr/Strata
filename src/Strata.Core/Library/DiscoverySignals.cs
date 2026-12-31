@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CORE.Plugins.Configuration;
 
 namespace CORE.Library;
@@ -36,14 +35,14 @@ internal static class DiscoverySignals
     internal static bool IsApplicationExecutable(string path, PluginSettings? settings = null)
     {
         var patterns = (settings ?? PluginSettings.Current).ExecutablePatterns;
-        return Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
-            !patterns.BareUninstall.IsMatch(Path.GetFileNameWithoutExtension(path)) &&
-            (!patterns.Utility.IsMatch(Path.GetFileName(path)) ||
-             Path.GetFileNameWithoutExtension(path).Contains("uninstall", StringComparison.OrdinalIgnoreCase) &&
-             !patterns.Uninstaller.IsMatch(Path.GetFileName(path)) &&
-             !Regex.IsMatch(Path.GetFileNameWithoutExtension(path), @"[._ -]uninstall(?:[._ -]|$)",
-                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
+        if (!Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase)) return false;
+        var file = Path.GetFileName(path);
+        var stem = Path.GetFileNameWithoutExtension(file);
+        return !patterns.BareUninstall.IsMatch(stem) && !patterns.Uninstaller.IsMatch(file) &&
+            (!patterns.Utility.IsMatch(file) || EmbeddedProductName(stem, patterns));
     }
+    private static bool EmbeddedProductName(string stem, ExecutablePatternSettings patterns) =>
+        patterns.EmbeddedUninstall.IsMatch(stem) && !patterns.SeparatedUninstall.IsMatch(stem);
     internal static string ProductStem(string folderName, PluginSettings settings)
     {
         var product = folderName;
@@ -55,31 +54,44 @@ internal static class DiscoverySignals
             ? product[..version.Index] : product;
     }
     internal static bool IsUninstaller(string path, PluginSettings? settings = null) => (settings ?? PluginSettings.Current).ExecutablePatterns.Uninstaller.IsMatch(Path.GetFileName(path));
-    internal static bool HasSetupPair(string path, IReadOnlySet<string> allNames)
+    internal static string? NamedUninstallerPeer(string stem, PluginSettings settings)
     {
-        var stem = Path.GetFileNameWithoutExtension(path);
-        const string suffix = "uninstall";
-        if (!stem.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) || stem.Length == suffix.Length) return false;
-        var prefix = stem[..^suffix.Length];
-        return allNames.Contains(Path.Combine(Path.GetDirectoryName(path)!, Normalize(prefix + "setup")));
+        foreach (var pair in settings.MaintenancePairs)
+            if (stem.Length > pair.Uninstall.Length && stem[pair.Uninstall.Length] == ' ' &&
+                stem.StartsWith(pair.Uninstall, StringComparison.OrdinalIgnoreCase))
+                return Normalize(stem[(pair.Uninstall.Length + 1)..]);
+        return null;
     }
-    internal static bool IsMaintenance(string path, IReadOnlySet<string> peers, IReadOnlySet<string> allNames, PluginSettings? settings = null)
+
+    // The returned key includes the directory. Only a matching application in
+    // that same directory can turn a tool pair into an installation hint.
+    internal static string? MaintenancePairProduct(string path, IReadOnlySet<string> allNames, PluginSettings settings)
     {
         var stem = Path.GetFileNameWithoutExtension(path);
-        if (IsUninstaller(path, settings)) return true;
-        if (HasSetupPair(path, allNames)) return true;
-        if ((settings ?? PluginSettings.Current).ExecutablePatterns.BareUninstall.IsMatch(stem)) return true;
-        if (stem.StartsWith("uninstall ", StringComparison.OrdinalIgnoreCase))
+        string? Match(string suffix, string partner)
         {
-            var peer = Normalize(stem["uninstall ".Length..]);
-            return peers.Contains(Path.Combine(Path.GetDirectoryName(path)!, peer));
+            if (!stem.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return null;
+            var product = Normalize(stem[..^suffix.Length]);
+            if (product.Length == 0) return null;
+            var key = Path.Combine(Path.GetDirectoryName(path)!, product);
+            return allNames.Contains(key + Normalize(partner)) ? key : null;
         }
-        if (stem.Contains("uninstall", StringComparison.OrdinalIgnoreCase) &&
-            !Regex.IsMatch(stem, @"[._ -]uninstall(?:[._ -]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))) return false;
-        return (settings ?? PluginSettings.Current).ExecutablePatterns.Utility.IsMatch(Path.GetFileName(path));
+        foreach (var pair in settings.MaintenancePairs)
+            if ((Match(pair.Uninstall, pair.Setup) ?? Match(pair.Setup, pair.Uninstall)) is { } key) return key;
+        return null;
+    }
+
+    internal static bool IsMaintenance(string path, IReadOnlySet<string> peers, PluginSettings settings)
+    {
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var patterns = settings.ExecutablePatterns;
+        if (IsUninstaller(path, settings) || patterns.BareUninstall.IsMatch(stem)) return true;
+        if (NamedUninstallerPeer(stem, settings) is { } peer)
+            return peer.Length > 0 && peers.Contains(Path.Combine(Path.GetDirectoryName(path)!, peer));
+        return patterns.Utility.IsMatch(Path.GetFileName(path)) && !EmbeddedProductName(stem, patterns);
     }
     internal static bool IsUnresolvedMaintenanceName(string path, string folderName, PluginSettings settings) =>
-        Path.GetFileNameWithoutExtension(path).StartsWith("uninstall ", StringComparison.OrdinalIgnoreCase) &&
+        NamedUninstallerPeer(Path.GetFileNameWithoutExtension(path), settings) != null &&
         Normalize(Path.GetFileNameWithoutExtension(path)) != Normalize(ProductStem(folderName, settings));
     internal static bool IsPlatformApi(string path, PluginSettings? settings = null) =>
         (settings ?? PluginSettings.Current).Recognition.PlatformApis.Contains(Path.GetFileName(path));

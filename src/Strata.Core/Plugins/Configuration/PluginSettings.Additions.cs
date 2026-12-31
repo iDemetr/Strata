@@ -30,7 +30,7 @@ public sealed partial class PluginSettings
             foreach (var property in root.EnumerateObject())
             {
                 if (property.Name == "version") continue;
-                if (property.Name is "applicationRules" or "artifactRules" or "profiles")
+                if (property.Name is "applicationRules" or "artifactRules" or "profiles" or "maintenancePairs")
                 {
                     AppendArray(effective, property);
                     continue;

@@ -146,7 +146,7 @@ two storage hints and an application rule for a fictional product.
 }
 ```
 
-Additions append to `applicationRules`, `artifactRules`, `profiles`, the existing
+Additions append to `applicationRules`, `artifactRules`, `profiles`, `maintenancePairs`, the existing
 arrays under `recognition`, `launchRanking`, `folders`, `storageRoles` and `environment`, and
 `artifacts.packageExtensions`, `artifacts.nugetExtensions` and
 `artifacts.pluginExtensions`. They cannot replace existing values. Each input
@@ -211,7 +211,16 @@ to match `Editor v1.2-Bundle` with `Editor` while keeping `EditorBundle` intact.
 The version suffix is evaluated after the word is removed. These comparisons
 leave the recorded path and installation identity unchanged.
 
-The required `executablePatterns` section contains nine .NET regular expressions.
+The required `maintenancePairs` array associates removal and setup names.
+For example, add `"maintenancePairs": [{"uninstall":"Remove","setup":"Deploy"}]`
+to `additions.json`. In one folder, `EditorRemove.exe` and `EditorDeploy.exe`
+then count as maintenance tools. A matching `Editor.exe` supports an installation
+hypothesis. The same rule recognizes `Remove Editor.exe` beside `Editor.exe`.
+Neither case verifies an installation identity or authorizes removal.
+Use 1 to 64 pairs in total. Each word must contain only letters or digits
+and be unique across both fields, ignoring case.
+
+The required `executablePatterns` section contains twelve .NET regular expressions.
 Matching is case-insensitive and culture-invariant. These patterns supply filename
 evidence and cannot authorize launching or cleanup.
 
@@ -219,6 +228,9 @@ evidence and cannot authorize launching or cleanup.
 | --- | --- |
 | `utility` | Executable filename, including extension |
 | `uninstaller` | Executable filename, including extension |
+| `uninstallerPrefix` | Stem of a potential removal tool, also excluded as a product peer |
+| `embeddedUninstall` | Part of a product stem such as `ExampleUninstaller` |
+| `separatedUninstall` | Separate maintenance word that prevents the embedded-name exception |
 | `bareUninstall` | Filename without extension |
 | `version` | Directory name |
 | `productVersionSuffix` | Trailing version including its separator in a product folder name |
@@ -241,7 +253,7 @@ for validation and [DiscoverySignals](../../src/Strata.Core/Library/DiscoverySig
 for how matches combine with other evidence.
 
 Older deployed version 1 configurations without `recognition`,
-`executablePatterns` or `launchRanking`, or without the required recognition
+`maintenancePairs`, a complete `executablePatterns` or `launchRanking`, or without the required recognition
 directory lists, `recognition.productFolderSuffixes`, `executablePatterns.productVersionSuffix`
 or `launchRanking.launcherSuffixes`, fail validation.
 When upgrading, use the new shipped file as the baseline and transfer any local

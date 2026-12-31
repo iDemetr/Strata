@@ -31,7 +31,11 @@
     "shellSuffixes": ["BASH", "CMD"],
     "launcherSuffixes": ["LAUNCHER"]
   },
+  "maintenancePairs": [{ "uninstall": "uninstall", "setup": "setup" }],
   "executablePatterns": {
+    "uninstallerPrefix": "^uninst",
+    "embeddedUninstall": "uninstall",
+    "separatedUninstall": "[._ -]uninstall(?:[._ -]|$)",
     "utility": "(?:setup|unins(?:tall(?:er)?)?\\d*|uninstall\\d*|install(?:er)?|updat(?:e|er)|patcher|crashreporter|crashhandler)(?:[._ 0-9-]*(?:x86|x64|arm64)?\\.exe)$",
     "uninstaller": "^unins(?:tall(?:er)?)?\\d*\\.exe$",
     "bareUninstall": "^uninst(?:all)?\\d*$",
