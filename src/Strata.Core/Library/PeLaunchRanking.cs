@@ -14,7 +14,7 @@ internal static class PeLaunchRanking
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(baseline);
         ArgumentNullException.ThrowIfNull(metadata);
-        var product = DiscoverySignals.Normalize(DiscoverySignals.ProductStem(entry.Name));
+        var product = DiscoverySignals.Normalize(DiscoverySignals.ProductStem(entry.Name, settings));
         if (product.Length == 0 || entry.Disposition != DiscoveryDisposition.Product)
             return baseline;
 
@@ -51,7 +51,7 @@ internal static class PeLaunchRanking
                 !StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(option.Path), entry.Path) ||
                 DiscoverySignals.IsTechnicalContext(Path.GetDirectoryName(option.Path) ?? entry.Path, settings) ||
                 !DiscoverySignals.IsApplicationExecutable(option.Path, settings) ||
-                DiscoverySignals.IsUnresolvedMaintenanceName(option.Path, entry.Name) ||
+                DiscoverySignals.IsUnresolvedMaintenanceName(option.Path, entry.Name, settings) ||
                 DiscoverySignals.IsAuxiliary(option.Path, settings) || DiscoverySignals.IsUpdater(option.Path, settings))
                 return option;
 

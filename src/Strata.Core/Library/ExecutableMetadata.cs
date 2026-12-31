@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CORE.Plugins.Configuration;
 
 namespace CORE.Library;
 
@@ -67,7 +68,7 @@ public sealed record ExecutableMetadata(string? Product, string? Company, string
         return PeLaunchRanking.Apply(entry, explained, metadata);
     }
 
-    internal string Describe(string folder, string path)
+    internal string Describe(string folder, string path, PluginSettings? settings = null)
     {
         var values = new List<string>();
         void Add(string name, string? value)
@@ -83,7 +84,7 @@ public sealed record ExecutableMetadata(string? Product, string? Company, string
         Add("product version", ProductVersion);
         if (values.Count == 0) return "No PE version fields observed.";
         if (!string.IsNullOrWhiteSpace(Product) && DiscoverySignals.Normalize(Product) is { Length: > 0 } name &&
-            name == DiscoverySignals.Normalize(DiscoverySignals.ProductStem(folder)))
+            name == DiscoverySignals.Normalize(DiscoverySignals.ProductStem(folder, settings ?? PluginSettings.Current)))
             values.Add("product matches folder");
         if (!string.IsNullOrWhiteSpace(OriginalFilename))
             values.Add(StringComparer.OrdinalIgnoreCase.Equals(OriginalFilename, Path.GetFileName(path))

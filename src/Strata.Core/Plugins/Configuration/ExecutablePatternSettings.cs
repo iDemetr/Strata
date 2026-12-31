@@ -9,6 +9,7 @@ public sealed class ExecutablePatternSettings
     public Regex Uninstaller { get; }
     public Regex BareUninstall { get; }
     public Regex Version { get; }
+    public Regex ProductVersionSuffix { get; }
     public Regex Shipping { get; }
     public Regex Updater { get; }
     public Regex Auxiliary { get; }
@@ -20,6 +21,7 @@ public sealed class ExecutablePatternSettings
         Uninstaller = Parse(doc.Uninstaller, nameof(Uninstaller));
         BareUninstall = Parse(doc.BareUninstall, nameof(BareUninstall));
         Version = Parse(doc.Version, nameof(Version));
+        ProductVersionSuffix = Parse(doc.ProductVersionSuffix, nameof(ProductVersionSuffix));
         Shipping = Parse(doc.Shipping, nameof(Shipping));
         Updater = Parse(doc.Updater, nameof(Updater));
         Auxiliary = Parse(doc.Auxiliary, nameof(Auxiliary));

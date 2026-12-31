@@ -1,4 +1,5 @@
 using CORE.Library;
+using CORE.Plugins.Configuration;
 
 namespace CORE.Indexing;
 
@@ -88,7 +89,7 @@ internal sealed class IndexedFileEvidenceLookup
             .Select(link => link.Path).OrderBy(p => p, Paths).ThenBy(p => p, StringComparer.Ordinal).ToArray();
     }
 
-    internal IEnumerable<string> ForExecutable(string path, string folderName)
+    internal IEnumerable<string> ForExecutable(string path, string folderName, PluginSettings? settings = null)
     {
         if (!executables.TryGetValue(path, out var entry)) yield break;
         if (!Current(entry))
@@ -97,7 +98,7 @@ internal sealed class IndexedFileEvidenceLookup
                 yield return "Stale or incomplete executable observation.";
             yield break;
         }
-        if (entry.Metadata?.Pe is { } pe) yield return pe.Describe(folderName, path);
+        if (entry.Metadata?.Pe is { } pe) yield return pe.Describe(folderName, path, settings);
         if (entry.Metadata?.Issue is { } issue) yield return "Metadata unavailable: " + issue;
         foreach (var link in links[path].OrderBy(e => e.Path, Paths))
             yield return CurrentJoin(link, link.Metadata!.ShortcutTarget!)

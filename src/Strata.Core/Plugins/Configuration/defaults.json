@@ -36,6 +36,7 @@
     "uninstaller": "^unins(?:tall(?:er)?)?\\d*\\.exe$",
     "bareUninstall": "^uninst(?:all)?\\d*$",
     "version": "^v?\\d+(?:[._-]\\d+){1,4}$",
+    "productVersionSuffix": "[._ -]+v?\\d+(?:[._-]\\d+)+$",
     "shipping": "-Win(?:32|64)-Shipping\\.exe$",
     "updater": "(?:updat(?:e|er)|patcher)(?:[._ 0-9-]*(?:x86|x64|arm64)?\\.exe)$",
     "auxiliary": "(?:helper|service|runtime|launcher|plugin|driver|.+host)(?:[._ 0-9-]*\\.exe)$",
@@ -52,6 +53,7 @@
       "mod", "mods", "plugin", "plugins", "extension", "extensions", "tools", "tooling", "dependencies", "vendor", "packages", "runtimes", "redist", "resources"],
     "architectures": ["x64", "x86", "arm64", "win-x64", "win-x86"],
     "binaryDirectories": ["bin"],
+    "productFolderSuffixes": ["portable"],
     "interfaceDirectories": ["ui"],
     "supportDirectories": ["Updater", "Update", "Support", "Tools", "Plugins", "Extensions", "Addons", "redist", "runtimes", "drivers", "services"]
   },

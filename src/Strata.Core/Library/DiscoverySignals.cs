@@ -44,10 +44,15 @@ internal static class DiscoverySignals
              !Regex.IsMatch(Path.GetFileNameWithoutExtension(path), @"[._ -]uninstall(?:[._ -]|$)",
                  RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)));
     }
-    internal static string ProductStem(string folderName)
+    internal static string ProductStem(string folderName, PluginSettings settings)
     {
-        var product = Regex.Replace(folderName, @"[._ -]+portable$", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        return Regex.Replace(product, @"[._ -]+v?\d+(?:[._-]\d+)+$", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        var product = folderName;
+        var separator = folderName.AsSpan().LastIndexOfAny("._ -");
+        if (separator >= 0 && settings.Recognition.ProductFolderSuffixes.Contains(folderName[(separator + 1)..]))
+            product = folderName.AsSpan(0, separator).TrimEnd("._ -").ToString();
+        var version = settings.ExecutablePatterns.ProductVersionSuffix.Match(product);
+        return version.Success && version.Index + version.Length == product.Length
+            ? product[..version.Index] : product;
     }
     internal static bool IsUninstaller(string path, PluginSettings? settings = null) => (settings ?? PluginSettings.Current).ExecutablePatterns.Uninstaller.IsMatch(Path.GetFileName(path));
     internal static bool HasSetupPair(string path, IReadOnlySet<string> allNames)
@@ -73,9 +78,9 @@ internal static class DiscoverySignals
             !Regex.IsMatch(stem, @"[._ -]uninstall(?:[._ -]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))) return false;
         return (settings ?? PluginSettings.Current).ExecutablePatterns.Utility.IsMatch(Path.GetFileName(path));
     }
-    internal static bool IsUnresolvedMaintenanceName(string path, string folderName) =>
+    internal static bool IsUnresolvedMaintenanceName(string path, string folderName, PluginSettings settings) =>
         Path.GetFileNameWithoutExtension(path).StartsWith("uninstall ", StringComparison.OrdinalIgnoreCase) &&
-        Normalize(Path.GetFileNameWithoutExtension(path)) != Normalize(ProductStem(folderName));
+        Normalize(Path.GetFileNameWithoutExtension(path)) != Normalize(ProductStem(folderName, settings));
     internal static bool IsPlatformApi(string path, PluginSettings? settings = null) =>
         (settings ?? PluginSettings.Current).Recognition.PlatformApis.Contains(Path.GetFileName(path));
     internal static bool IsGameMarker(string path, PluginSettings? settings = null) =>

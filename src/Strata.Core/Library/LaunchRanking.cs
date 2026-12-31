@@ -15,7 +15,7 @@ public static class LaunchRanking
     internal static LaunchRecommendation Explain(DiscoveryEntry entry, PluginSettings settings)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        var name = DiscoverySignals.ProductStem(entry.Name);
+        var name = DiscoverySignals.ProductStem(entry.Name, settings);
         var product = DiscoverySignals.Normalize(name);
         var words = name.Split([' ', '-', '_', '.'], StringSplitOptions.RemoveEmptyEntries)
             .Select(DiscoverySignals.Normalize).ToArray();
@@ -143,7 +143,7 @@ public static class LaunchRanking
             hypothesis.Role == ExecutableRole.ReleaseCandidate)
             return Result("Unresolved", 0, "Release or package identity needs separate evidence.");
         if (product.Length == 0 || !DiscoverySignals.IsApplicationExecutable(path, settings) ||
-            DiscoverySignals.IsUnresolvedMaintenanceName(path, entry.Name))
+            DiscoverySignals.IsUnresolvedMaintenanceName(path, entry.Name, settings))
             return Result("Unresolved", 0, "No supported product stem or executable.");
         var serviceProduct = product.StartsWith("SERVICE", StringComparison.Ordinal) ||
             product.EndsWith("SERVICE", StringComparison.Ordinal);

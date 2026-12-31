@@ -151,11 +151,11 @@ public static class ApplicationDiscovery
             .Select(e => Path.Combine(Path.GetDirectoryName(e.Path)!, DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(e.Path))))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool Maintenance(CandidateFile f) => DiscoverySignals.IsMaintenance(f.Path, peerNames, allNames, settings);
-        bool UnresolvedName(CandidateFile f) => DiscoverySignals.IsUnresolvedMaintenanceName(f.Path, name);
+        bool UnresolvedName(CandidateFile f) => DiscoverySignals.IsUnresolvedMaintenanceName(f.Path, name, settings);
         var launch = executables.Where(f => f.LaunchLocation && !Maintenance(f) &&
             !UnresolvedName(f) && DiscoverySignals.IsApplicationExecutable(f.Path, settings)).ToArray();
         var matching = launch.Where(f => DiscoverySignals.Normalize(Path.GetFileNameWithoutExtension(f.Path)) ==
-            DiscoverySignals.Normalize(DiscoverySignals.ProductStem(name))).ToArray();
+            DiscoverySignals.Normalize(DiscoverySignals.ProductStem(name, settings))).ToArray();
         // A matching stem does not erase other possible applications in the same folder.
         // A launcher can itself be the user-facing product. Keep this weak
         // hypothesis only for a single direct launcher without another main.

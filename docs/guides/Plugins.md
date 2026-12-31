@@ -184,7 +184,7 @@ before tracking can start. See [monitoring](IndexMonitoring.md#monitoring).
 
 The required `recognition` section in `defaults.json` contains `gameMarkers`,
 `platformApis`, `technicalDirectories`, `architectures`, `supportDirectories`,
-`binaryDirectories` and `interfaceDirectories`.
+`binaryDirectories`, `interfaceDirectories` and `productFolderSuffixes`.
 Each is a nonempty list of unique names, compared without case sensitivity.
 Technical directory names and path segments are normalized by keeping letters
 and digits and converting them to uppercase. For example, `Shared Tools` matches
@@ -203,7 +203,15 @@ Use literal folder names without paths or wildcards. Names must be distinct
 without case sensitivity across these two lists, `supportDirectories` and
 `architectures`. Empty lists and overlapping names fail validation.
 
-The required `executablePatterns` section contains eight .NET regular expressions.
+For product name comparisons, Strata removes one trailing word listed in
+`productFolderSuffixes` (shipped value `portable`) after a space, dot, underscore
+or hyphen. Each entry must contain only letters or digits. Add
+`"recognition": { "productFolderSuffixes": ["Bundle"] }` to `additions.json`
+to match `Editor v1.2-Bundle` with `Editor` while keeping `EditorBundle` intact.
+The version suffix is evaluated after the word is removed. These comparisons
+leave the recorded path and installation identity unchanged.
+
+The required `executablePatterns` section contains nine .NET regular expressions.
 Matching is case-insensitive and culture-invariant. These patterns supply filename
 evidence and cannot authorize launching or cleanup.
 
@@ -213,6 +221,7 @@ evidence and cannot authorize launching or cleanup.
 | `uninstaller` | Executable filename, including extension |
 | `bareUninstall` | Filename without extension |
 | `version` | Directory name |
+| `productVersionSuffix` | Trailing version including its separator in a product folder name |
 | `shipping` | Executable filename, including extension |
 | `updater` | Executable filename, including extension |
 | `auxiliary` | Executable filename, including extension |
@@ -233,7 +242,8 @@ for how matches combine with other evidence.
 
 Older deployed version 1 configurations without `recognition`,
 `executablePatterns` or `launchRanking`, or without the required recognition
-directory lists or `launchRanking.launcherSuffixes`, fail validation.
+directory lists, `recognition.productFolderSuffixes`, `executablePatterns.productVersionSuffix`
+or `launchRanking.launcherSuffixes`, fail validation.
 When upgrading, use the new shipped file as the baseline and transfer any local
 settings after reviewing the new sections. Keep a backup of the old configuration
 and restart the application after updating the deployed file.

@@ -204,7 +204,7 @@ public static class IndexedRecognition
         {
             Alternatives = ranking.Alternatives.Select(a => a with
             {
-                Reasons = [.. a.Reasons, .. lookup.ForExecutable(a.Path, observation.Name)]
+                Reasons = [.. a.Reasons, .. lookup.ForExecutable(a.Path, observation.Name, settings)]
             }).ToArray()
         };
         var peRanked = PeLaunchRanking.Apply(observation, explained, metadata, settings);
@@ -304,7 +304,7 @@ public static class IndexedRecognition
             var executables = recognized.ExecutableHypotheses.Where(e => Paths.Equals(Path.GetDirectoryName(e.Path), path)).Select(e =>
             {
                 var evidence = hypotheses[e.Path].Evidence.ToList();
-                evidence.AddRange(metadata.ForExecutable(e.Path, Path.GetFileName(path)));
+                evidence.AddRange(metadata.ForExecutable(e.Path, Path.GetFileName(path), settings));
                 var role = e.Role;
                 if (filesByPath.TryGetValue(e.Path + ".manifest", out var manifest) && !manifest.Stale &&
                     filesByPath.TryGetValue(e.Path + ".config", out var config) && !config.Stale)
@@ -367,11 +367,11 @@ public static class IndexedRecognition
                 {
                     var exe = plausible[0].Path;
                     var pe = metadata.CurrentPe(exe);
-                    var product = DiscoverySignals.Normalize(DiscoverySignals.ProductStem(Path.GetFileName(path)));
+                    var product = DiscoverySignals.Normalize(DiscoverySignals.ProductStem(Path.GetFileName(path), settings));
                     if (Paths.Equals(Path.GetDirectoryName(exe), path) &&
                         DiscoverySignals.IsApplicationExecutable(exe, settings) && !DiscoverySignals.IsAuxiliary(exe, settings) &&
                         !DiscoverySignals.IsUpdater(exe, settings) &&
-                        !DiscoverySignals.IsUnresolvedMaintenanceName(exe, Path.GetFileName(path)) &&
+                        !DiscoverySignals.IsUnresolvedMaintenanceName(exe, Path.GetFileName(path), settings) &&
                         product.Length > 0 && pe?.Product is { } name &&
                         DiscoverySignals.Normalize(name) == product &&
                         !string.IsNullOrWhiteSpace(pe.Company) &&
@@ -408,7 +408,7 @@ public static class IndexedRecognition
             if (incomplete) reasons.Add("CoverageIssue");
             var architecturePair = recognized.MainExecutable != null &&
                 (depth == 1 || Path.GetFileName(path).EndsWith("portable", StringComparison.OrdinalIgnoreCase)) &&
-                Paths.Equals(Path.GetFileNameWithoutExtension(recognized.MainExecutable), DiscoverySignals.ProductStem(Path.GetFileName(path))) &&
+                Paths.Equals(Path.GetFileNameWithoutExtension(recognized.MainExecutable), DiscoverySignals.ProductStem(Path.GetFileName(path), settings)) &&
                 recognized.ExecutableHypotheses.Any(h => !h.NestedArtifact &&
                     Paths.Equals(Path.GetFileName(h.Path), Path.GetFileName(recognized.MainExecutable)) &&
                     architectureDirectories.Contains(Path.GetDirectoryName(h.Path)!, Paths) &&
