@@ -200,8 +200,13 @@ does not establish that the installation owns a result.
 
 Review coverage issues and stale labels before interpreting results.
 `Covered by selected root` describes the configured path scope, which can still
-contain inaccessible or skipped directories. A missing result can reflect an
-incomplete or old index. Refresh and inspect status to evaluate coverage.
+contain inaccessible or skipped directories. Installation search distinguishes
+a scope inside a selected root, a parent containing selected roots and a scope
+outside the selection. It reports the snapshot time, whether the scope itself
+has a saved entry and the count of stale entries across the scope, even when
+the query returns no matches. A saved entry may itself be stale. Check standard
+error for missing observations, access issues and monitoring gaps before
+interpreting an empty result.
 
 See [storage views](StorageViews.md) for maps, unknown-role storage, volume topology,
 scoped pages and offline reports.

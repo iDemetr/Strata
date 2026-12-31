@@ -203,16 +203,24 @@ public static partial class PathIndex
         }
     }
 
+    private static string ScopeCoverage(PathIndexDocument header, string? scope) =>
+        scope == null ? (header.Topology != null && header.AllVolumes ? "AllVolumes" : "SelectedRoots") :
+        header.Roots.Any(r => Within(scope, r)) ? "WithinSelectedRoot" :
+        header.Roots.Any(r => Within(r, scope)) ? "Partial" : "OutsideSelectedRoots";
+
+    private static bool IntersectsScope(string path, string? scope) =>
+        scope == null || Within(path, scope) || Within(scope, path);
+
     private static IndexCoverageReport MeasureCoverage(PathIndexDocument header, IEnumerable<IndexEntry> entries,
         string? scope)
     {
         if (scope != null && !Canonical(scope))
             throw new ArgumentException("Select an absolute canonical scope.", nameof(scope));
         var selected = header.Roots.OrderByDescending(r => r.Length).ThenBy(r => r, Paths).ToArray();
-        var intersecting = selected.Where(r => scope == null || Within(scope, r) || Within(r, scope)).ToArray();
+        var intersecting = selected.Where(r => IntersectsScope(r, scope)).ToArray();
         var accumulators = intersecting.ToDictionary(r => r, _ => new CoverageAccumulator(), Paths);
         var total = new CoverageAccumulator();
-        var issues = header.Issues.Where(i => scope == null || Within(i.Path, scope) || Within(scope, i.Path))
+        var issues = header.Issues.Where(i => IntersectsScope(i.Path, scope))
             .OrderBy(i => i.Path, Paths).ThenBy(i => i.Reason, StringComparer.Ordinal).ToArray();
         var failed = header.Issues.Select(i => i.Path).ToHashSet(Paths);
         var gaps = issues.Select(i => i.Path).ToHashSet(Paths);
@@ -234,9 +242,7 @@ public static partial class PathIndex
         }
         foreach (var root in intersecting)
             if ((scope == null || Within(root, scope)) && !seenRoots.Contains(root)) gaps.Add(root);
-        var coverage = scope == null ? (header.Topology != null && header.AllVolumes ? "AllVolumes" : "SelectedRoots") :
-            selected.Any(r => Within(scope, r)) ? "WithinSelectedRoot" :
-            intersecting.Length > 0 ? "Partial" : "OutsideSelectedRoots";
+        var coverage = ScopeCoverage(header, scope);
         if (scope != null && !scopeSeen) gaps.Add(scope);
         var roots = intersecting.OrderBy(r => r, Paths).Select(r => new CoverageRoot(r,
             scope != null && Within(scope, r) ? scope : r, accumulators[r].Snapshot())).ToArray();
@@ -244,7 +250,7 @@ public static partial class PathIndex
         return new(scope, coverage, header.AllVolumes, header.RefreshedUtc, total.Snapshot(), roots, issues,
             gaps.Order(Paths).ToArray(), new(journal != null, journal?.Roots ?? [], journal?.Retention, "NotAssessed"))
         { Topology = header.Topology, MonitorCheckpointUtc = header.MonitorCheckpointUtc,
-            MonitorGaps = (header.MonitorGaps ?? []).Where(g => scope == null || Within(g.Root, scope) || Within(scope, g.Root)).ToArray() };
+            MonitorGaps = (header.MonitorGaps ?? []).Where(g => IntersectsScope(g.Root, scope)).ToArray() };
     }
 
     private static string ValidateScopedEntry(IndexEntry entry, string[] roots)

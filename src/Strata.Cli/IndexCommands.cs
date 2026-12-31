@@ -121,8 +121,14 @@ internal static class IndexCommands
                 {
                     var result = PathIndex.SearchInstallation(file, installation, query, mode);
                     Console.WriteLine($"Scope: {result.Scope} | Covered by selected root: {result.CoveredByRoot}");
+                    Console.WriteLine($"Coverage: {result.Coverage} | Snapshot: {result.RefreshedUtc:O} | " +
+                        $"Scope observed: {result.ScopeObserved} | Stale entries in scope: {result.StaleEntries}");
                     PrintEntries(result.Entries);
                     PrintIssues(result.Issues);
+                    foreach (var gap in result.PathGaps.Except(result.Issues.Select(i => i.Path), StringComparer.OrdinalIgnoreCase))
+                        Console.Error.WriteLine($"No saved observation: {gap}");
+                    foreach (var gap in result.MonitorGaps)
+                        Console.Error.WriteLine($"Monitoring gap: {gap.Root} | {gap.FromUtc:O} to {gap.UntilUtc:O} | {gap.Reason}");
                 }
                 break;
             case ["index", "status", var file]:

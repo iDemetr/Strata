@@ -56,8 +56,19 @@ public sealed class VolumeCoverageTests
         var offline = PathIndex.BuildAllVolumes(new Volumes([], "EnumerationFailed"), source, first, Now.AddMinutes(1));
         Assert.True(offline.Entries.Single(e => e.Path == file).Stale);
         Assert.Contains("EnumerationFailed", PathIndex.Coverage(offline).Topology!.Failures);
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("offline.sqlite");
+        PathIndex.WriteDatabase(db, offline, null);
+        var search = PathIndex.SearchInstallation(db, A, "not-found", IndexSearchMode.Name);
+        Assert.Empty(search.Entries);
+        Assert.True(search.ScopeObserved);
+        Assert.Equal(offline.Entries.LongCount(e => e.Stale), search.StaleEntries);
+        Assert.Contains(A, search.PathGaps);
         var returned = PathIndex.BuildAllVolumes(new Volumes([new("first", [A])]), source, offline, Now.AddMinutes(2));
         Assert.False(returned.Entries.Single(e => e.Path == file).Stale);
+        var refreshed = LibraryIndex.SearchInstallation(returned, A, "not-found");
+        Assert.Empty(refreshed.PathGaps);
+        Assert.Equal(0L, refreshed.StaleEntries);
     }
 
     [Fact]

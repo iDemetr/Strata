@@ -159,18 +159,39 @@ public static partial class PathIndex
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scope));
         return ReadScoped(indexPath, normalized, (header, entries, resolved) =>
+            SearchScopedEntries(header, entries, resolved!, query, mode));
+    }
+
+    internal static InstallationIndexSearch SearchScopedEntries(PathIndexDocument header, IEnumerable<IndexEntry> entries,
+        string scope, string query, IndexSearchMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        var roots = header.Roots.OrderByDescending(r => r.Length).ToArray();
+        var issues = header.Issues.Where(i => IntersectsScope(i.Path, scope)).ToArray();
+        var missing = roots.Where(r => Within(r, scope)).ToHashSet(Paths);
+        missing.Add(scope);
+        long stale = 0;
+        var matches = new List<IndexEntry>();
+        foreach (var e in entries)
         {
-            var roots = header.Roots.OrderByDescending(r => r.Length).ToArray();
-            var matches = entries.Where(e =>
-            {
-                ValidateScopedEntry(e, roots);
-                var value = mode == IndexSearchMode.Path ? e.Path :
-                    Path.GetFileName(Path.TrimEndingDirectorySeparator(e.Path));
-                return value.Contains(query, StringComparison.OrdinalIgnoreCase);
-            }).OrderBy(e => e.Path, Paths).ToArray();
-            return new InstallationIndexSearch(resolved!, header.Roots.Any(r => Within(resolved!, r)), matches,
-                header.Issues.Where(i => Within(i.Path, resolved!) || Within(resolved!, i.Path)).ToArray());
-        });
+            if (!Within(e.Path, scope)) continue;
+            ValidateScopedEntry(e, roots);
+            if (missing.Count != 0) missing.Remove(e.Path);
+            if (e.Stale) stale++;
+            var value = mode == IndexSearchMode.Path ? e.Path.AsSpan() :
+                Path.GetFileName(Path.TrimEndingDirectorySeparator(e.Path.AsSpan()));
+            if (value.Contains(query, StringComparison.OrdinalIgnoreCase)) matches.Add(e);
+        }
+        var observed = !missing.Contains(scope);
+        missing.UnionWith(issues.Select(i => i.Path));
+        var coverage = ScopeCoverage(header, scope);
+        return new(scope, coverage == "WithinSelectedRoot", matches.OrderBy(e => e.Path, Paths).ToArray(), issues)
+        {
+            Coverage = coverage, RefreshedUtc = header.RefreshedUtc, StaleEntries = stale,
+            ScopeObserved = observed, PathGaps = missing.Order(Paths).ToArray(),
+            MonitorGaps = (header.MonitorGaps ?? []).Where(g => IntersectsScope(g.Root, scope)).ToArray()
+        };
     }
 
     public static StorageMapReport ScopedStorageMap(string indexPath, string scope)
