@@ -3,6 +3,7 @@ namespace CORE.Plugins.Installations;
 // Shared ETW dispatch. Property access is lazy for unrelated events.
 internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Action<string> onGap)
 {
+    private static readonly long LastFileTime = DateTimeOffset.MaxValue.ToFileTime();
     private readonly Dictionary<ulong, (string Path, ulong Sequence)> paths = new();
     private readonly Dictionary<ulong, (ulong Object, string Path, ulong Sequence)> opens = new();
     private readonly Dictionary<ulong, (ulong Key, ulong Sequence)> writes = new();
@@ -70,7 +71,12 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         Func<string, ulong> number, Func<string, string> stringValue)
     {
         if (closed || (h.Provider != Native.ProcessProvider && h.Provider != Native.FileProvider)) return;
-        if (h.Timestamp <= 0) return;
+        // A stop or close with no position in the stream may invalidate a cached identity.
+        if (h.Timestamp <= 0 || h.Timestamp > LastFileTime)
+        {
+            Gap("Invalid event timestamp");
+            return;
+        }
         var time = new DateTimeOffset(DateTime.FromFileTimeUtc(h.Timestamp));
         if (cutoff is { } end && time >= end) return;
         if (time < traceStartedUtc) return;
@@ -132,7 +138,9 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
                 Gap("File path changed during tracking");
                 return;
             }
-            int status = unchecked((int)number("Status"));
+            var rawStatus = number("Status");
+            if (rawStatus > uint.MaxValue) { Gap("Invalid file completion status"); return; }
+            int status = unchecked((int)rawStatus);
             ulong info = number("ExtraInformation");
             if (opens.Remove(irp, out var open))
             {
@@ -200,7 +208,11 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
         if (h.Id is 12 or 16)
         {
             ulong tid = number(h.Event.Version == 0 ? "ThreadId" : "IssuingThreadId");
-            if (tid != h.ThreadId) { Gap("Issuing thread cannot be confirmed"); return; }
+            if (tid is 0 or uint.MaxValue || tid != h.ThreadId)
+            {
+                Gap("Issuing thread cannot be confirmed");
+                return;
+            }
         }
         if (h.Id == 12)
         {

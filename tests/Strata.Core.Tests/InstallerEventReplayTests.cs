@@ -175,6 +175,59 @@ public sealed class InstallerEventReplayTests
     }
 
     [Theory]
+    [InlineData(true, 0L)]
+    [InlineData(true, -1L)]
+    [InlineData(true, long.MaxValue)]
+    [InlineData(false, 0L)]
+    [InlineData(false, -1L)]
+    [InlineData(false, long.MaxValue)]
+    public void InvalidKnownProviderTimestampDiscardsAllEvidence(bool process, long timestamp)
+    {
+        var r = new Replay();
+        r.Create(3, 10, 1, 11, @"X:\Fiction\file");
+        r.End(4, 1, 2);
+        Assert.Single(r.Report().Files);
+        var header = new Native.Header
+        {
+            Provider = process ? Native.ProcessProvider : Native.FileProvider,
+            Event = new Native.Descriptor { Id = process ? (ushort)2 : (ushort)14, Version = 1 },
+            Timestamp = timestamp,
+            ProcessId = 10
+        };
+        r.State.Decode(header, _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException());
+        Assert.True(r.State.HasFailed);
+        r.Write(5, 10, 2, 11);
+        r.End(6, 2, 10);
+        var report = r.Report();
+        Assert.Contains("Trace coverage incomplete", report.Gaps);
+        Assert.Empty(report.Files);
+        Assert.Empty(report.Processes!);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    [InlineData(long.MaxValue)]
+    public void InvalidUnrelatedProviderTimestampDoesNotAffectAttribution(long timestamp)
+    {
+        var r = new Replay();
+        r.Create(3, 10, 1, 11, @"X:\Fiction\file");
+        r.End(4, 1, 2);
+        var header = new Native.Header
+        {
+            Provider = Guid.Empty,
+            Event = new Native.Descriptor { Id = 14, Version = 1 },
+            Timestamp = timestamp
+        };
+        r.State.Decode(header, _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException());
+        Assert.False(r.State.HasFailed);
+        r.Write(5, 10, 2, 11);
+        r.End(6, 2, 10);
+        Assert.Empty(r.Report().Gaps);
+        Assert.Equal(new[] { "Create", "Write" }, r.Report().Files.Select(f => f.Operation));
+    }
+
+    [Theory]
     [InlineData(0UL, 11UL, @"X:\Fiction\file")]
     [InlineData(1UL, 0UL, @"X:\Fiction\file")]
     [InlineData(1UL, 11UL, " ")]

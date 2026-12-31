@@ -12,14 +12,14 @@ public sealed class InstallerObjectReuseTests
         private readonly InstallerTraceSessionState state =
             new(new InstallerTraceEvidence(new(10, Start, "fictional setup"), Start), Start);
 
-        internal void Event(ushort id, int second, uint pid, Dictionary<string, ulong> values, string path = "")
+        internal void Event(ushort id, int second, uint pid, Dictionary<string, ulong> values, string path = "", uint threadId = 7)
         {
             var header = new Native.Header
             {
                 Provider = Native.FileProvider,
                 Event = new Native.Descriptor { Id = id, Version = 1 },
                 Timestamp = Start.AddSeconds(second).UtcDateTime.ToFileTimeUtc(),
-                ProcessId = pid, ThreadId = 7
+                ProcessId = pid, ThreadId = threadId
             };
             state.Decode(header, name => values[name], name =>
                 path.Length > 0 && name == "FileName" ? path : throw new InvalidOperationException(name));
@@ -42,6 +42,32 @@ public sealed class InstallerObjectReuseTests
             Event(id, second, 99, new() { ["Irp"] = 9, ["FileObject"] = obj, ["FileKey"] = key });
 
         internal InstallerTraceReport Report() => state.Report();
+    }
+
+    [Theory]
+    [InlineData(0U, 12)]
+    [InlineData(uint.MaxValue, 12)]
+    [InlineData(0U, 16)]
+    [InlineData(uint.MaxValue, 16)]
+    public void InvalidMatchingThreadIdsCannotConfirmIssuer(uint threadId, int eventId)
+    {
+        var replay = new Replay();
+        if (eventId == 16)
+        {
+            replay.Create(1, 10, 1, 11, @"X:\Fiction\opened");
+            replay.End(2, 1, info: 1);
+        }
+
+        var values = new Dictionary<string, ulong>
+        {
+            ["Irp"] = 2, ["FileObject"] = 11, ["FileKey"] = 11,
+            ["IssuingThreadId"] = threadId, ["CreateOptions"] = 0
+        };
+        replay.Event((ushort)eventId, 3, 10, values, @"X:\Fiction\opened", threadId);
+        replay.End(4, 2);
+        var report = replay.Report();
+        Assert.Contains("Issuing thread cannot be confirmed", report.Gaps);
+        Assert.Empty(report.Files);
     }
 
     [Theory]
@@ -110,6 +136,23 @@ public sealed class InstallerObjectReuseTests
         replay.End(4, 2);
         Assert.Empty(replay.Report().Files);
         Assert.Contains("Write path unavailable", replay.Report().Gaps);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NonzeroCompletionStatusCannotBecomeSuccessThroughTruncation(bool create)
+    {
+        var replay = new Replay();
+        replay.Create(1, 10, 1, 11, @"X:\Fiction\opened");
+        if (!create)
+        {
+            replay.End(2, 1, info: 1);
+            replay.Write(3, 2, 11);
+        }
+        replay.End(4, create ? 1UL : 2UL, status: 1UL << 32);
+        Assert.Empty(replay.Report().Files);
+        Assert.NotEmpty(replay.Report().Gaps);
     }
 
     [Fact]
