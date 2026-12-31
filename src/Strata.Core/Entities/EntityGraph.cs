@@ -25,7 +25,8 @@ public sealed record Entity(string Id, string TypeId, string Label, Evidence Ori
     public bool Protected => Safeguards != Protection.None;
 }
 
-public sealed record ResourceSelection(ImmutableArray<Entity> Items, ImmutableArray<Entity> Unsupported,
+public sealed record ResourceSelection(ImmutableArray<Entity> Subjects,
+    ImmutableArray<Entity> Items, ImmutableArray<Entity> Unsupported,
     ImmutableArray<IndexIssue> Gaps, ImmutableArray<MonitorGap> HistoryGaps)
 {
     public long KnownFileBytes => Items.Where(i => i.Resource!.Kind == "File").Sum(i => i.Resource!.LogicalBytes ?? 0);
@@ -69,7 +70,8 @@ public sealed class EntityGraph
     public ResourceSelection Select(params string[] ids)
     {
         var seen = new HashSet<string>();
-        var pending = new Queue<string>(ids);
+        var subjects = ids.Distinct().Select(id => Nodes[id]).ToImmutableArray();
+        var pending = new Queue<string>(subjects.Select(s => s.Id));
         var items = new List<Entity>();
         var unsupported = new List<Entity>();
         while (pending.TryDequeue(out var id))
@@ -85,7 +87,7 @@ public sealed class EntityGraph
 
         bool Relevant(string path) => items.Any(i => Within(i.Resource!.Location, path) ||
             i.Resource.Kind == "Directory" && Within(path, i.Resource.Location));
-        return new([.. items], [.. unsupported], [.. Gaps.Where(g => Relevant(g.Path))],
+        return new(subjects, [.. items], [.. unsupported], [.. Gaps.Where(g => Relevant(g.Path))],
             [.. HistoryGaps.Where(g => Relevant(g.Root))]);
     }
 

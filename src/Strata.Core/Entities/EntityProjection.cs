@@ -108,7 +108,7 @@ internal sealed class EntityProjection
         }
         foreach (var set in selections.Sets)
         {
-            var id = $"dataset:{set.Id:N}";
+            var id = set.EntityId;
             var origin = new Evidence("User", set.EditedUtc, id, "Asserted", "Explicit selection");
             nodes.Add(id, new(id, "DataSet", set.Label, origin, []));
             foreach (var member in set.Members.Distinct())

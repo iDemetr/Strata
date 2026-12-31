@@ -94,6 +94,8 @@ accept packs.
 
 ## Plugin settings
 
+For indexed detection and shared resource consumers, see [entity selections](EntitySelections.md).
+
 Bundled C# modules are registered by capability in
 [ModuleRegistry](../../src/Strata.Core/Plugins/Contracts/ModuleRegistry.cs).
 The registry does not load external assemblies. The shipped

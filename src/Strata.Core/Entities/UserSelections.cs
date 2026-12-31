@@ -5,7 +5,11 @@ namespace CORE.Entities;
 
 // IDs describe user selections, not proof of the identity of a file at the selected location.
 public sealed record SelectedLocation(Guid Id, string Kind, string Location);
-public sealed record DataSet(Guid Id, string Label, Guid[] Members, Guid[] CatalogCopies, DateTimeOffset EditedUtc);
+public sealed record DataSet(Guid Id, string Label, Guid[] Members, Guid[] CatalogCopies, DateTimeOffset EditedUtc)
+{
+    [JsonIgnore]
+    public string EntityId => $"dataset:{Id:N}";
+}
 
 public sealed record UserSelections(SelectedLocation[] Locations, DataSet[] Sets)
 {

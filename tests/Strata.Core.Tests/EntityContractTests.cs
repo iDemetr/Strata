@@ -50,6 +50,8 @@ public sealed class EntityContractTests
         Assert.Contains(At(graph, Save), analysis.ByRole()["CacheOrTemporaryContext"]);
         foreach (var selection in new[] { ArchivePreview(graph, entity.Id), analysis, review.Selection })
         {
+            Assert.Contains(Assert.Single(selection.Subjects).Facts,
+                f => f.Property == "future-option" && f.Value == "opaque" && f.Evidence.Source == "fiction");
             Assert.True(selection.Supported);
             Assert.Equal(4, selection.Items.Length);
             Assert.Equal(8, selection.KnownFileBytes);
@@ -81,7 +83,7 @@ public sealed class EntityContractTests
         Assert.Equal(2, graph.Nodes.Values.Count(n => n.TypeId == "Installation"));
         var link = graph.Links.Single(l => l.Kind == Relation.Associated);
         Assert.Equal("User", link.Evidence.Source);
-        Assert.Equal(4, graph.Select(link.From, $"dataset:{standalone.Id:N}").Items.Length);
+        Assert.Equal(4, graph.Select(link.From, standalone.EntityId).Items.Length);
         var restored = UserSelections.Parse(user.Serialize());
         restored.Sets[0] = set with { Label = "Renamed" };
         var absent = modules.BuildEntities(Snapshot(), restored);
@@ -103,7 +105,7 @@ public sealed class EntityContractTests
         var set = new DataSet(Guid.NewGuid(), "Future", [location.Id], [], Time);
         var modules = ModuleRegistry.CreateBundled();
         var graph = modules.BuildEntities(Snapshot(), new([location], [set]));
-        var id = $"dataset:{set.Id:N}";
+        var id = set.EntityId;
         foreach (var result in new[] { graph.Select(id), ArchivePreview(graph, id), modules.ReviewEntities(graph, id).Selection })
         {
             Assert.False(result.Supported);
