@@ -1,9 +1,10 @@
 using CORE.Modules;
 using CORE.Plugins.Configuration;
-using System.IO.Enumeration;
+using System.Text.Json.Serialization;
 
 namespace CORE.Library;
 
+[JsonConverter(typeof(JsonStringEnumConverter<DiscoveredArtifactKind>))]
 public enum DiscoveredArtifactKind { WindowsPackage, PackageArchive, Plugin, Extension, NuGetPackage }
 public sealed record DiscoveredArtifact(string Path, DiscoveredArtifactKind Kind, string[] Evidence);
 

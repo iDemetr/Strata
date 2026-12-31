@@ -127,7 +127,12 @@ public sealed partial class ModuleRegistry
     internal DiscoveredArtifact[] FindArtifacts(IEnumerable<string> roots, IEnumerable<CandidateFolder> candidates,
         List<DiscoveryIssue>? issues) =>
         Active<IArtifactSource>().SelectMany(source => source.Scan(roots, candidates, issues))
-            .DistinctBy(artifact => artifact.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+            .GroupBy(artifact => artifact.Path, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(group => group.GroupBy(artifact => artifact.Kind).OrderBy(kind => kind.Key)
+                .Select(kind => new DiscoveredArtifact(group.Key, kind.Key, kind.SelectMany(artifact => artifact.Evidence)
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray())))
+            .ToArray();
     internal DiscoveryEntry[] SearchEntries(IReadOnlyList<DiscoveryEntry> entries, string query)
     {
         var search = Active<ISearchModule>().ToArray();

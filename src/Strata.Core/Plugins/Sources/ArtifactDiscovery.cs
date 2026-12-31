@@ -20,14 +20,17 @@ internal static class ArtifactDiscovery
     internal static DiscoveredArtifact[] Scan(IEnumerable<string> roots, IEnumerable<CandidateFolder> candidates,
         List<DiscoveryIssue>? issues, PluginSettings settings)
     {
-        var results = new Dictionary<string, DiscoveredArtifact>(StringComparer.OrdinalIgnoreCase);
+        var results = new List<DiscoveredArtifact>();
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in roots.Concat(candidates.Select(c => c.Path)).Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var directory = new DirectoryInfo(path);
             ScanDirectory(directory, settings.Folders.Plugin.Contains(directory.Name), IsArtifactFolder(directory.Name, settings), true);
         }
-        return results.Values.OrderBy(a => a.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+        return results.ToArray();
+
+        void Add(string path, DiscoveredArtifactKind kind, params string[] evidence) =>
+            results.Add(new(path, kind, evidence));
 
         void ScanDirectory(DirectoryInfo directory, bool pluginContext, bool nestedPluginFolder, bool allowAddonScan)
         {
@@ -48,23 +51,22 @@ internal static class ArtifactDiscovery
             bool Has(string name) => files.Any(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             var artifacts = settings.Artifacts;
             if (artifacts.PackageFiles.All(Has))
-                results[directory.FullName] = new(directory.FullName, DiscoveredArtifactKind.WindowsPackage,
-                    [.. artifacts.PackageFiles]);
+                Add(directory.FullName, DiscoveredArtifactKind.WindowsPackage, [.. artifacts.PackageFiles]);
             if (Has(artifacts.ExtensionManifest) &&
                 (Has(artifacts.ExtensionContentTypes) || files.Any(f => f.Extension.Equals(artifacts.AssemblyExtension, StringComparison.OrdinalIgnoreCase))))
-                results[directory.FullName] = new(directory.FullName, DiscoveredArtifactKind.Extension,
-                    [artifacts.ExtensionManifest, Has(artifacts.ExtensionContentTypes) ? artifacts.ExtensionContentTypes : "Assembly filename present"]);
+                Add(directory.FullName, DiscoveredArtifactKind.Extension,
+                    artifacts.ExtensionManifest, Has(artifacts.ExtensionContentTypes) ? artifacts.ExtensionContentTypes : "Assembly filename present");
 
             foreach (var entry in entries)
             {
                 var ext = entry.Extension;
                 if (entry is FileInfo && artifacts.PackageExtensions.Contains(ext))
-                    results[entry.FullName] = new(entry.FullName, DiscoveredArtifactKind.PackageArchive, [$"Filename extension: {ext}"]);
-                else if (entry is FileInfo && artifacts.NugetExtensions.Contains(ext))
-                    results[entry.FullName] = new(entry.FullName, DiscoveredArtifactKind.NuGetPackage, [$"Filename extension: {ext}"]);
-                else if (pluginContext && artifacts.PluginExtensions.Contains(ext))
-                    results[entry.FullName] = new(entry.FullName, DiscoveredArtifactKind.Plugin,
-                        [$"Plugin directory context: {directory.Name}", $"Filename extension: {ext}"]);
+                    Add(entry.FullName, DiscoveredArtifactKind.PackageArchive, $"Filename extension: {ext}");
+                if (entry is FileInfo && artifacts.NugetExtensions.Contains(ext))
+                    Add(entry.FullName, DiscoveredArtifactKind.NuGetPackage, $"Filename extension: {ext}");
+                if (pluginContext && artifacts.PluginExtensions.Contains(ext))
+                    Add(entry.FullName, DiscoveredArtifactKind.Plugin,
+                        $"Plugin directory context: {directory.Name}", $"Filename extension: {ext}");
                 else if (allowAddonScan && !nestedPluginFolder && entry is DirectoryInfo sub && IsArtifactFolder(sub.Name, settings))
                     ScanDirectory(sub, settings.Folders.Plugin.Contains(sub.Name), true, true);
                 else if (allowAddonScan && nestedPluginFolder && entry is DirectoryInfo addon)
@@ -73,8 +75,8 @@ internal static class ArtifactDiscovery
                 foreach (var rule in settings.ArtifactRules)
                     if ((rule.Folder is null || rule.Folder.Equals(directory.Name, StringComparison.OrdinalIgnoreCase)) &&
                         FileSystemName.MatchesSimpleExpression(rule.File, entry.Name, ignoreCase: true))
-                        results.TryAdd(entry.FullName, new(entry.FullName, rule.Kind,
-                            [$"Configured artifact rule: {rule.Id}", $"Name: {entry.Name}"]));
+                        Add(entry.FullName, rule.Kind,
+                            $"Configured artifact rule: {rule.Id}", $"Name: {entry.Name}");
             }
         }
     }

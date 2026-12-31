@@ -63,6 +63,12 @@ Artifact kinds include `WindowsPackage`, `PackageArchive`, `Plugin`,
 `--artifact` selects one kind and can be combined with `--search` for names or
 paths. Product filters cannot be combined with `--artifact`. Artifact detection
 uses filenames and directory context and does not verify package contents.
+If several rules match the same path, `browse` lists each suggested kind once
+with its supporting evidence. Filtering by either kind still finds that path.
+In `index cards`, each artifact instance lists its distinct `artifactKinds`.
+An observed Windows package manifest set adds `WindowsPackage` to the folder
+observation. These hints do not confirm an installation or a launch target.
+
 Create a new catalog explicitly. Add a detected or missed copy by selecting its
 folder and an executable relative to that folder. Each copy receives its own ID.
 Use the ID printed by `catalog add` to edit that copy.

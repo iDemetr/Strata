@@ -21,6 +21,7 @@ public sealed record IndexedCardInstance(string Key, string Path, string State, 
     public Guid? PassportId { get; init; }
     public string? Version { get; init; }
     public CardVersionEvidence[] SourceVersions { get; init; } = [];
+    public DiscoveredArtifactKind[] ArtifactKinds { get; init; } = [];
     public InstallationPassport? Passport { get; init; }
 }
 public sealed record IndexedLibraryCard(string Key, string Name, string Kind, IndexedCardInstance[] Instances,
@@ -128,7 +129,11 @@ public static class IndexedCards
                     AddExecutableEvidence(new("Shortcut: " + shortcut, epoch, "References " + exe.Path));
             }
             var instance = new IndexedCardInstance("observation:" + r.Path, r.Path, r.Classification.ToString(),
-                r.MainExecutable, r.Executables, evidence.ToArray()) { SourceVersions = Versions(claims[r.Path]) };
+                r.MainExecutable, r.Executables, evidence.ToArray())
+            {
+                SourceVersions = Versions(claims[r.Path]),
+                ArtifactKinds = r.Reasons.Contains("PackageManifestSet") ? [DiscoveredArtifactKind.WindowsPackage] : []
+            };
             var kind = r.Classification == IndexedRecognitionKind.Component ? "Component" :
                 r.Classification == IndexedRecognitionKind.Unresolved ? "Unresolved" : "ApplicationCandidate";
             cards.Add(new(instance.Key, Path.GetFileName(r.Path), kind, [instance], []));
@@ -480,7 +485,11 @@ public static class IndexedCards
         }
 
         var artifactSettings = settings.Artifacts;
-        var extensions = artifactSettings.PackageExtensions.Concat(artifactSettings.NugetExtensions).ToHashSet(Paths);
+        var archiveTypes = artifactSettings.PackageExtensions
+            .ToDictionary(ext => ext, _ => DiscoveredArtifactKind.PackageArchive, Paths);
+        foreach (var ext in artifactSettings.NugetExtensions) archiveTypes.Add(ext, DiscoveredArtifactKind.NuGetPackage);
+        var archives = archiveTypes.GetAlternateLookup<ReadOnlySpan<char>>();
+        var pluginExtensions = artifactSettings.PluginExtensions.GetAlternateLookup<ReadOnlySpan<char>>();
         var artifactRules = settings.ArtifactRules.Where(r => r.Folder != null).ToLookup(r => r.Folder!, Paths);
         var globalRules = settings.ArtifactRules.Where(r => r.Folder == null).ToArray();
         bool artifactsEnabled = modules == null || modules.Inspect(ModuleRegistry.ArtifactModule)?.Enabled == true;
@@ -527,18 +536,22 @@ public static class IndexedCards
         }
         foreach (var e in index.Entries.Where(e => artifactsEnabled))
         {
+            var ext = Path.GetExtension(e.Path.AsSpan());
+            bool archive = archives.TryGetValue(ext, out var archiveKind) && !e.IsDirectory;
+            bool pluginSuffix = pluginExtensions.Contains(ext);
+            bool extension = extensionEvidence.TryGetValue(e.Path, out var support) && e.IsDirectory && support.Support != null;
+            if (!archive && !pluginSuffix && !extension && settings.ArtifactRules.IsEmpty) continue;
             var parent = Path.GetDirectoryName(e.Path);
             var name = Path.GetFileName(e.Path);
-            var ext = Path.GetExtension(e.Path);
             var folderRules = parent == null ? Enumerable.Empty<ArtifactRuleSettings>() : artifactRules[Path.GetFileName(parent)];
             var rules = globalRules.Length == 0 && !folderRules.Any()
                 ? Array.Empty<ArtifactRuleSettings>() : folderRules.Concat(globalRules)
                     .Where(r => FileSystemName.MatchesSimpleExpression(r.File, name, ignoreCase: true)).ToArray();
-            bool plugin = artifactSettings.PluginExtensions.Contains(ext) && parent != null &&
+            bool plugin = pluginSuffix && parent != null &&
                 settings.Folders.Plugin.Contains(Path.GetFileName(parent));
-            bool extension = extensionEvidence.TryGetValue(e.Path, out var support) && e.IsDirectory && support.Support != null;
-            if ((e.IsDirectory || !extensions.Contains(ext)) && !plugin && !extension && rules.Length == 0) continue;
+            if (!archive && !plugin && !extension && rules.Length == 0) continue;
             var evidence = new List<CardEvidence> { new("Index", e.LastSeenUtc, "Filename: " + name) };
+            if (archive || plugin) evidence.Add(new("Index", e.LastSeenUtc, $"Filename extension: {ext}"));
             foreach (var rule in rules)
                 evidence.Add(new("Configured artifact rule: " + rule.Id, e.LastSeenUtc, rule.Kind.ToString()));
             if (plugin) evidence.Add(new("Index", e.LastSeenUtc, "Plugin directory context"));
@@ -547,9 +560,14 @@ public static class IndexedCards
                 evidence.Add(new("Index", support.Manifest.LastSeenUtc, "Extension manifest: " + Path.GetFileName(support.Manifest.Path)));
                 evidence.Add(new("Index", support.Support!.LastSeenUtc, "Extension support: " + Path.GetFileName(support.Support.Path)));
             }
+            var kinds = new HashSet<DiscoveredArtifactKind>();
+            if (archive) kinds.Add(archiveKind);
+            if (plugin) kinds.Add(DiscoveredArtifactKind.Plugin);
+            if (extension) kinds.Add(DiscoveredArtifactKind.Extension);
+            foreach (var rule in rules) kinds.Add(rule.Kind);
             var instance = new IndexedCardInstance("artifact:" + e.Path, e.Path,
                 Current(e.Path) ? "FilenameHint" : "StaleOrIncomplete", null, [],
-                evidence.ToArray());
+                evidence.ToArray()) { ArtifactKinds = kinds.Order().ToArray() };
             cards.Add(new(instance.Key, Path.GetFileName(e.Path), "Artifact", [instance], []));
         }
         var ordered = cards.OrderBy(c => c.Name, Paths).ThenBy(c => c.Key, Paths).ThenBy(c => c.Key, StringComparer.Ordinal).ToArray();
