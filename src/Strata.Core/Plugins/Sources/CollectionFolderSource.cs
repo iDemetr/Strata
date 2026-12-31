@@ -14,7 +14,7 @@ internal interface ICandidateSource : IStrataModule
     IEnumerable<CandidateFolder> Enumerate(IReadOnlyList<string> roots, List<DiscoveryIssue>? issues);
 }
 
-internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.CandidateSourceModule,
+internal sealed class CollectionFolderSource(PluginSettings settings) : StrataModule(ModuleRegistry.CandidateSourceModule,
     "Collection folders", ModuleKind.Source, "Enumerates selected collections and conventional executable locations."), ICandidateSource
 {
     private static readonly EnumerationOptions LocalOnly = new()
@@ -22,7 +22,7 @@ internal sealed class CollectionFolderSource() : StrataModule(ModuleRegistry.Can
         RecurseSubdirectories = false, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false
     };
     public IEnumerable<CandidateFolder> Enumerate(IReadOnlyList<string> roots, List<DiscoveryIssue>? issues) =>
-        Enumerate(roots, issues, PluginSettings.Current);
+        Enumerate(roots, issues, settings);
 
     internal static IEnumerable<CandidateFolder> Enumerate(IReadOnlyList<string> roots, List<DiscoveryIssue>? issues,
         PluginSettings settings)

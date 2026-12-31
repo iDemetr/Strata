@@ -12,9 +12,9 @@ internal interface IArtifactSource : IStrataModule
     DiscoveredArtifact[] Scan(IEnumerable<string> roots, IEnumerable<CandidateFolder> candidates, List<DiscoveryIssue>? issues);
 }
 
-internal sealed class CollectionArtifactSource() : StrataModule(ModuleRegistry.ArtifactModule,
+internal sealed class CollectionArtifactSource(PluginSettings settings) : StrataModule(ModuleRegistry.ArtifactModule,
     "Collection artifacts", ModuleKind.Source, "Finds package and plugin filename hints during browsing."), IArtifactSource
 {
     public DiscoveredArtifact[] Scan(IEnumerable<string> roots, IEnumerable<CandidateFolder> candidates, List<DiscoveryIssue>? issues) =>
-        ArtifactDiscovery.Scan(roots, candidates, issues);
+        ArtifactDiscovery.Scan(roots, candidates, issues, settings);
 }

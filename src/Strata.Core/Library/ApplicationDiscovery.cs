@@ -115,7 +115,8 @@ public static class ApplicationDiscovery
 
         // Materialize the complete scan before returning anything to history or clients.
         var candidates = modules.EnumerateCandidates(available, issues);
-        var entries = candidates.Select(Recognize).OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+        var entries = candidates.Select(candidate => Recognize(candidate, modules.Settings))
+            .OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToArray();
         var library = new AppLibrary();
         foreach (var entry in entries.Where(e => e.Status != DiscoveryStatus.InsufficientEvidence))
         {

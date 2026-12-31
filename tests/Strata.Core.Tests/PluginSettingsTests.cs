@@ -3,12 +3,97 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using CORE.Plugins.Configuration;
 using CORE.Modules;
+using CORE.Library;
+using CORE.Logic.Detectors;
+using CORE.Indexing;
 using Xunit;
 
 namespace Strata.Core.Tests;
 
 public sealed class PluginSettingsTests
 {
+    [Fact]
+    public void BundledRegistriesKeepTheirSettingsSeparateAcrossPublicCalls()
+    {
+        using var fixture = new ConfinedFixture();
+        fixture.DirectoryAt("collection");
+        fixture.DirectoryAt("collection/Example");
+        fixture.DirectoryAt("collection/Example/Payload");
+        fixture.Write("collection/Example/Payload/Example.exe", []);
+        fixture.Write("collection/Example/Payload/Game.dll", []);
+        fixture.Write("collection/Example/one.plug", []);
+        fixture.DirectoryAt("collection/DefaultProduct");
+        fixture.Write("collection/DefaultProduct/DefaultProduct.exe", []);
+        fixture.Write("collection/DefaultProduct/UnityPlayer.dll", []);
+        fixture.DirectoryAt("collection/customcache");
+        fixture.DirectoryAt("collection/cache");
+
+        var doc = Document();
+        doc["recognition"]!["binaryDirectories"] = JsonNode.Parse("""["Payload"]""");
+        doc["folders"]!["cache"] = JsonNode.Parse("""["customcache"]""");
+        doc["profiles"]![0]!["folderPattern"] = "^customcache$";
+        doc["artifactRules"]![0]!["folder"] = "Example";
+        var custom = ModuleRegistry.CreateBundledFromSettings(Encoding.UTF8.GetBytes(doc.ToJsonString()));
+        var defaults = ModuleRegistry.CreateBundled();
+        var root = fixture.PathFor("collection");
+        var example = fixture.PathFor("collection/Example");
+        var defaultProduct = fixture.PathFor("collection/DefaultProduct");
+        var customCache = fixture.PathFor("collection/customcache");
+        var defaultCache = fixture.PathFor("collection/cache");
+        var index = PathIndex.Refresh(fixture.FileAt("index.json"), [root]);
+        var payload = fixture.PathFor("collection/Example/Payload");
+
+        // Repeat in both orders to catch shared mutable settings and static caches.
+        foreach (var registry in new[] { custom, defaults, defaults, custom })
+        {
+            var isCustom = ReferenceEquals(registry, custom);
+            var browse = ApplicationDiscovery.Browse([root], registry);
+            var exampleEntry = Assert.Single(browse.Entries, e => e.Path == example);
+            var defaultEntry = Assert.Single(browse.Entries, e => e.Path == defaultProduct);
+            Assert.Equal(isCustom, exampleEntry.Type == TypeEntity.Game);
+            Assert.Equal(!isCustom, defaultEntry.Type == TypeEntity.Game);
+            Assert.Equal(isCustom, exampleEntry.LaunchCandidates.Contains(
+                fixture.PathFor("collection/Example/Payload/Example.exe")));
+            Assert.Equal(isCustom, browse.Artifacts.Any(a =>
+                a.Path == fixture.PathFor("collection/Example/one.plug") &&
+                a.Kind == DiscoveredArtifactKind.Plugin));
+
+            var customReport = FolderInspector.Inspect(customCache, modules: registry);
+            var defaultReport = FolderInspector.Inspect(defaultCache, modules: registry);
+            Assert.Equal(isCustom, customReport.Candidates.Any(c => c.Detector == "Cache"));
+            Assert.Equal(!isCustom, defaultReport.Candidates.Any(c => c.Detector == "Cache"));
+            Assert.Equal(isCustom, registry.Suggest(customCache).Any(s => s.ModuleId == ModuleRegistry.CacheModule));
+            Assert.Equal(!isCustom, registry.Suggest(defaultCache).Any(s => s.ModuleId == ModuleRegistry.CacheModule));
+
+            var instances = registry.BuildIndexedCards(index).Cards.SelectMany(c => c.Instances).ToArray();
+            bool HasMarker(string path) => instances.Where(i => i.Path == path)
+                .SelectMany(i => i.Evidence).Any(e => e.Detail == "IndependentProductMarker");
+            Assert.Equal(isCustom, HasMarker(payload));
+            Assert.Equal(!isCustom, HasMarker(defaultProduct));
+        }
+    }
+
+    [Fact]
+    public void InvalidPublicSettingsDoNotChangeDefaultRegistrySettings()
+    {
+        using var fixture = new ConfinedFixture();
+        fixture.DirectoryAt("cache");
+        var cache = fixture.PathFor("cache");
+        var existing = ModuleRegistry.CreateBundled();
+        Assert.Single(existing.Suggest(cache));
+
+        var invalid = Document();
+        invalid["version"] = 2;
+        Assert.Throws<InvalidDataException>(() =>
+            ModuleRegistry.CreateBundledFromSettings(Encoding.UTF8.GetBytes(invalid.ToJsonString())));
+        Assert.Throws<InvalidDataException>(() =>
+            ModuleRegistry.CreateBundledFromSettings(Encoding.UTF8.GetBytes("{")));
+        Assert.Throws<ArgumentNullException>(() => ModuleRegistry.CreateBundledFromSettings(null!));
+
+        Assert.Single(existing.Suggest(cache));
+        Assert.Single(ModuleRegistry.CreateBundled().Suggest(cache));
+    }
+
     private static JsonObject Document()
     {
         var definitions = new JsonObject();

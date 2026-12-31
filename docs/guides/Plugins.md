@@ -124,6 +124,12 @@ properties. See [PluginSettings](../../src/Strata.Core/Plugins/Configuration/Plu
 for validation and [module contracts](../../src/Strata.Core/Plugins/Contracts/ModuleContracts.cs)
 for the capability hierarchy.
 
+Core callers can use `ModuleRegistry.CreateBundledFromSettings(byte[] utf8Json)`
+to validate a complete UTF-8 settings document and create a registry with those
+settings. Pass that registry to `ApplicationDiscovery.Browse`, `FolderInspector.Inspect`,
+or indexed cards, or use its `Suggest` method. Settings apply to that registry only.
+The factory does not change global settings, persist the document or provide a UI.
+
 ## Recognition settings
 
 The optional `installerCandidates` section controls suggestions for installer

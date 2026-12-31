@@ -3,6 +3,7 @@ using CORE.Modules;
 using CORE.Logic.Detectors.Interfaces;
 using CORE.Logic.Detectors.Rules;
 using CORE.Plugins.Configuration;
+using System.Runtime.CompilerServices;
 
 namespace CORE.Logic.Detectors;
 
@@ -22,17 +23,23 @@ public static class FolderInspector
     // Independent signals of equal weight. One gives a hypothesis, two corroborate it.
     private sealed record Profile(string Id, TypeDetection Type, string Role, RootRegex Name, RequireAnyRegex File);
 
-    private static readonly Profile[] Profiles = PluginSettings.Current.Profiles.Select(p =>
-        new Profile(p.Id, Enum.Parse<TypeDetection>(p.Type), p.Role, new(p.FolderPattern), new(p.FilePattern))).ToArray();
+    // Settings are immutable. Weak keys let independent configurations share their
+    // compiled rules without retaining discarded configurations indefinitely.
+    private static readonly ConditionalWeakTable<PluginSettings, CompiledProfiles> Compiled = new();
 
-    private static readonly DetectionEngine Engine = CreateEngine();
-
-    private static DetectionEngine CreateEngine()
+    private sealed class CompiledProfiles
     {
-        var engine = new DetectionEngine();
-        foreach (var p in Profiles)
-            engine.Register(new EntityRules(p.Id, p.Type, 1, p.Name, p.File) { Threshold = 0.5 });
-        return engine;
+        public readonly Dictionary<string, Profile> Profiles;
+        public readonly DetectionEngine Engine = new();
+
+        public CompiledProfiles(PluginSettings settings)
+        {
+            Profiles = settings.Profiles.Select(p =>
+                new Profile(p.Id, Enum.Parse<TypeDetection>(p.Type), p.Role, new(p.FolderPattern), new(p.FilePattern)))
+                .ToDictionary(p => p.Id, StringComparer.Ordinal);
+            foreach (var p in Profiles.Values)
+                Engine.Register(new EntityRules(p.Id, p.Type, 1, p.Name, p.File) { Threshold = 0.5 });
+        }
     }
 
     public static FolderReport Inspect(string directory, AppLibrary? library = null, ModuleRegistry? modules = null)
@@ -41,12 +48,16 @@ public static class FolderInspector
         return (modules ?? ModuleRegistry.CreateBundled()).InspectFolder(observation, library);
     }
 
-    internal static FolderReport InspectObserved(FolderObservation observation, AppLibrary? library)
+    internal static FolderReport InspectObserved(FolderObservation observation, AppLibrary? library) =>
+        InspectObserved(observation, library, PluginSettings.Current);
+
+    internal static FolderReport InspectObserved(FolderObservation observation, AppLibrary? library, PluginSettings settings)
     {
+        var compiled = Compiled.GetValue(settings, static s => new CompiledProfiles(s));
         var path = observation.Path;
         var evidence = new DirectoryEvidence(path, path, observation.Entries);
-        var decision = Engine.Explain(evidence, ExecutionPhase.Deep);
-        return new(path, decision.Outcome.ToString(), decision.Candidates.Select(Explain).ToArray(),
+        var decision = compiled.Engine.Explain(evidence, ExecutionPhase.Deep);
+        return new(path, decision.Outcome.ToString(), decision.Candidates.Select(r => Explain(r, compiled)).ToArray(),
             library == null ? [] : FindOwners(path, library))
         {
             Associations = library?.BindingsFor(path) ?? [],
@@ -77,9 +88,9 @@ public static class FolderInspector
         return [];
     }
 
-    private static FolderHint Explain(DetectionResult result)
+    private static FolderHint Explain(DetectionResult result, CompiledProfiles compiled)
     {
-        var p = Profiles.Single(profile => profile.Id == result.DetectorID);
+        var p = compiled.Profiles[result.DetectorID];
         var evidence = result.Evidence;
         var reasons = new List<string>();
         if (p.Name.Match(evidence.Name, out _))

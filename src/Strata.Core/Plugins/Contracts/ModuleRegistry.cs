@@ -22,16 +22,23 @@ public sealed partial class ModuleRegistry
 
     public static ModuleRegistry CreateBundled() => CreateBundled(PluginSettings.Current);
 
+    /// <summary>Creates a registry from a complete UTF-8 settings document without changing global settings.</summary>
+    public static ModuleRegistry CreateBundledFromSettings(byte[] utf8Json)
+    {
+        ArgumentNullException.ThrowIfNull(utf8Json);
+        return CreateBundled(PluginSettings.Parse(utf8Json));
+    }
+
     internal static ModuleRegistry CreateBundled(PluginSettings settings, CORE.Indexing.IVolumeTopologySource? testTopology = null,
         Func<string, string, bool>? testMatches = null)
     {
         var registry = new ModuleRegistry(settings);
-        registry.Register(new FolderRecognitionModule());
-        registry.Register(new CacheSuggestionModule());
+        registry.Register(new FolderRecognitionModule(settings));
+        registry.Register(new CacheSuggestionModule(settings));
         registry.Register(new CollectionHistoryModule());
-        registry.Register(new CollectionFolderSource());
+        registry.Register(new CollectionFolderSource(settings));
         registry.Register(new TextSearchModule());
-        registry.Register(new CollectionArtifactSource());
+        registry.Register(new CollectionArtifactSource(settings));
         registry.Register(new IndexMonitorModule());
         registry.Register(new InventoryModule(testTopology == null ? null : () => testTopology, testMatches));
         registry.Register(new IndexedCardsModule());
