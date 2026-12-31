@@ -117,7 +117,7 @@ public static partial class CollectionHistory
         var previousKnown = (previous?.Installations ?? []).Concat(previous?.UnresolvedInstallations ?? []).ToArray();
         var changes = new List<IdentityChange>();
         var catalog = catalogPath == null ? [] : CatalogStore.Read(catalogPath)
-            .Where(e => selected.Any(root => IsWithin(root, e.Path))).Where(e =>
+            .Where(e => selected.Any(root => Paths.Equals(root, e.Path) || IsWithin(root, e.Path))).Where(e =>
             {
                 var status = CatalogStore.Check(e);
                 if (status == CatalogStatus.Unavailable)
@@ -397,17 +397,21 @@ public static partial class CollectionHistory
             throw new InvalidOperationException("Файл истории относится к другой коллекции.");
 
         bool ValidPath(string p) => !string.IsNullOrWhiteSpace(p) &&
-            Path.IsPathFullyQualified(p) && storedRoots.Any(root =>
-            {
-                var relative = Path.GetRelativePath(root, p);
-                return relative != "." && relative != ".." && !Path.IsPathRooted(relative) &&
-                    !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
-                    !relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal);
-            }) &&
+            Path.IsPathFullyQualified(p) && storedRoots.Any(root => IsWithin(root, p)) &&
             Path.GetFileName(p) is not ("" or "." or "..") && Paths.Equals(p, Path.GetFullPath(p));
 
+        // A selected root is itself an installation only for a hash-verified
+        // catalog copy. Discovery and unresolved paths still require descendants.
+        bool IsCatalogRoot(InstallationObservation? item) =>
+            history.CatalogPath != null && item is { CatalogId: not null, SelectedSha256: not null,
+                PhysicalPath: { } path, MainExecutable: { } executable, PassportIdentityAmbiguous: false } &&
+            storedRoots.Contains(path, Paths) && ValidPath(executable) && IsWithin(path, executable) &&
+            item.RegisteredEntryPoints?.Contains(executable, Paths) == true;
+        var knownCatalogRoots = new HashSet<string>(Paths);
         foreach (var snapshot in history.Snapshots)
         {
+            var catalogRoots = (snapshot?.Installations ?? []).Where(IsCatalogRoot)
+                .Select(i => i.PhysicalPath!).ToHashSet(Paths);
             if (snapshot?.Products == null || snapshot.CapturedAtUtc == default ||
                 snapshot.DiscoveryEvidence == null || snapshot.DiscoveryEvidence.Any(e => e == null ||
                     !ValidPath(e.Path) || !Enum.IsDefined(e.Disposition) || !Enum.IsDefined(e.Uncertainty) ||
@@ -415,8 +419,9 @@ public static partial class CollectionHistory
                         !Enum.IsDefined(h.Role) || h.Evidence == null || h.Evidence.Any(string.IsNullOrWhiteSpace))) ||
                 snapshot.IdentityChanges == null || snapshot.IdentityChanges.Any(c => c == null ||
                     string.IsNullOrWhiteSpace(c.Kind) || c.PreviousPaths == null || c.CurrentPaths == null ||
-                    c.PreviousPaths.Any(p => !ValidPath(p)) || c.CurrentPaths.Any(p => !ValidPath(p))) ||
-                snapshot.Products.Any(p => !ValidPath(p)) ||
+                    c.PreviousPaths.Any(p => !ValidPath(p) && !knownCatalogRoots.Contains(p)) ||
+                    c.CurrentPaths.Any(p => !ValidPath(p) && !catalogRoots.Contains(p))) ||
+                snapshot.Products.Any(p => !ValidPath(p) && !catalogRoots.Contains(p)) ||
                 snapshot.Products.Distinct(Paths).Count() != snapshot.Products.Length)
                 throw new InvalidDataException("Некорректный снимок коллекции.");
             if (snapshot.UnresolvedPaths is { } pending && (pending.Any(p => !ValidPath(p)) ||
@@ -435,7 +440,8 @@ public static partial class CollectionHistory
                 throw new InvalidDataException("Invalid unresolved history installations.");
             if (snapshot.Installations is { } installations &&
                 (installations.Any(i => i == null || string.IsNullOrWhiteSpace(i.Id) ||
-                    i.Paths == null || i.Paths.Length == 0 || i.Paths.Any(p => !ValidPath(p)) ||
+                    i.Paths == null || i.Paths.Length == 0 || i.Paths.Any(p => !ValidPath(p) &&
+                        !(Paths.Equals(i.PhysicalPath, p) && IsCatalogRoot(i))) ||
                     (i.PhysicalPath != null && !i.Paths.Contains(i.PhysicalPath, Paths)) ||
                     !ValidCatalogEvidence(i) ||
                     i.Executables == null || i.Executables.Any(e => e == null || string.IsNullOrWhiteSpace(e.Name))) ||
@@ -446,6 +452,7 @@ public static partial class CollectionHistory
                           g.Any(x => x.Item.CatalogId == null && !x.Item.PassportIdentityAmbiguous))) ||
                  !installations.SelectMany(i => i.Paths).ToHashSet(Paths).SetEquals(snapshot.Products)))
                 throw new InvalidDataException("Некорректные сведения об установках.");
+            knownCatalogRoots.UnionWith(catalogRoots);
         }
         ValidatePassports(history);
         ValidateRelationships(history);
