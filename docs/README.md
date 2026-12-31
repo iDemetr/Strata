@@ -40,6 +40,7 @@ Research records observations and limits. Decisions record accepted trade-offs.
 | [Storage semantics](specifications/StorageSemantics.md) | [D12](decisions/D12.md) | [OwnershipTests](../tests/Strata.Core.Tests/OwnershipTests.cs) |
 | [Recognition](specifications/RecognitionSpecification.md) | [D8](decisions/D8.md) | [Recognition architecture](architecture/Recognition.md), [DiscoveryHypothesisTests](../tests/Strata.Core.Tests/DiscoveryHypothesisTests.cs) |
 | [Lifecycle](specifications/Lifecycle.md) | [D13](decisions/D13.md) | Agreed targets; validate each LIFE criterion before marking it verified |
+| [Entities](specifications/Entities.md) | [D15](decisions/D15.md) | M4.0 agreed before M4; implementation and verification pending |
 | [Home](specifications/Dashboard.md) | [D14](decisions/D14.md) | Visual and interaction checks unverified |
 
 ## Use current behavior

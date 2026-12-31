@@ -26,6 +26,7 @@ These records preserve binding choices and their costs. Status describes agreeme
 | [D12 Interpret storage through evidence and unknowns](D12.md) | Product | Accepted |
 | [D13 Keep evidence collection and tracking selective](D13.md) | Product | Accepted |
 | [D14 Use Concept 5 as the provisional Home visual baseline](D14.md) | Product | Accepted |
+| [D15 Use shared entities across discovery and lifecycle consumers](D15.md) | Technical | Accepted |
 
 ## Record a decision
 

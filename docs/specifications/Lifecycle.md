@@ -33,6 +33,23 @@ Users reinstall applications themselves and choose which saved data to restore.
 Restoring selected data must not require restoring an entire disk or operating system.
 Disk images and operating system recovery are outside scope.
 
+For M4, users can select manually added or discovered files and directories through
+standalone [datasets](Entities.md) without a mandatory application binding.
+File backup is the M4 scope.
+Registry support is separate and deferred.
+The built-in model, discovery and backup MUST work independently of Ludusavi and contain
+no Ludusavi-specific contracts.
+Future integration is possible only through an optional, user-selected plugin.
+
+Acceptance for [#12](https://github.com/iDemetr/Strata/issues/12) includes backup with
+the journal off, including a `Cache/slot.sav` file.
+Record the file inventory and checksums, and report and skip missing files.
+Save each file once across overlapping or redirected paths.
+A corrupt copy MUST fail verification.
+The backup MUST survive uninstall and support a byte-verified restore to a disposable location.
+Archive design, including ZIP/JSON and import, remains undecided.
+Implementation and verification are pending.
+
 ## LIFE-3 — Separate normal uninstall from forced removal
 
 Support normal uninstall and a separate, explicit forced removal of components owned
