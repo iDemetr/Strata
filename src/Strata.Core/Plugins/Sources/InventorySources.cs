@@ -71,7 +71,8 @@ public static class InventorySources
             observation = Collect(fresh, e => PathIndex.ReadFreshManifest(e, verified,
                 UnconventionalEvidence.MaxContentChars), new WindowsInventoryNativeSource(), registry, packages, cancellationToken) with { IndexRevision = revision };
             if (catalog != null)
-                proofs = PathIndex.VerifyCatalog(fresh, catalog, p => verified(p) && SameVolume(p), cancellationToken);
+                proofs = PathIndex.VerifyCatalog(fresh, catalog, p => verified(p) && SameVolume(p), cancellationToken,
+                    matches ?? WindowsVolumeTopologySource.Matches);
             return saveObservations ? InventorySnapshot.Encode(observation) : null;
         }, report, cancellationToken);
         return (index, observation!, proofs);

@@ -32,6 +32,10 @@ include saved choices. With a catalog, `--verify-catalog` explicitly requests
 executable identity verification during refresh. Replay accepts `--catalog`,
 `--history` and `--registry` and never verifies catalog executables. Verified
 catalog identities require fresh verification during each refresh.
+In an all-volume refresh, a catalog entry can use another mount of the same
+volume. Strata checks both mounts before and after hashing the indexed executable.
+The card keeps the recorded folder and shows the indexed executable. If two
+catalog copies resolve to that file, neither receives a verified identity.
 With `inventory --verify-catalog`, a verified copy receives PE and shortcut
 evidence only for its selected executable. Ambiguous shared-directory observations
 remain separate. A redundant single-executable observation is folded into the

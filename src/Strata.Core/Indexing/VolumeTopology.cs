@@ -231,6 +231,13 @@ public static partial class PathIndex
             catch (InvalidDataException) { return false; }
         }
 
+        internal (IndexedVolume? Volume, string? Mount) Owner(string path)
+        {
+            foreach (var mount in mounts)
+                if (Within(path, mount.Mount)) return mount;
+            return default;
+        }
+
         private string Resolve(string scope, out bool available, out string? identity, Func<string, bool>? blocked = null)
         {
             if (!Canonical(scope)) throw new ArgumentException("Select an absolute canonical scope.", nameof(scope));
@@ -241,13 +248,7 @@ public static partial class PathIndex
             var path = scope;
             while (true)
             {
-                (IndexedVolume Volume, string Mount) owner = default;
-                foreach (var mount in mounts)
-                    if (Within(path, mount.Mount))
-                    {
-                        owner = mount;
-                        break;
-                    }
+                var owner = Owner(path);
                 if (owner.Volume == null || owner.Mount == null)
                 {
                     if (visited != null) throw new InvalidDataException("Unresolved saved volume alias.");

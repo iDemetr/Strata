@@ -10,7 +10,11 @@ namespace CORE.Plugins.Library;
 public sealed record IndexedPackageRecord(string Identity, string Name, string? Version, string? InstallDirectory,
     string Source, DateTimeOffset ObservedUtc, string[] Evidence);
 /// <summary>Caller-supplied hash observation for one indexed executable at the index epoch.</summary>
-public sealed record IndexedIdentityProof(string ExecutablePath, string Sha256, DateTimeOffset ObservedUtc);
+public sealed record IndexedIdentityProof(string ExecutablePath, string Sha256, DateTimeOffset ObservedUtc)
+{
+    /// <summary>Original catalog path when a second mount was verified alongside the indexed path.</summary>
+    public string? RecordedExecutablePath { get; init; }
+}
 public sealed record CardEvidence(string Source, DateTimeOffset ObservedUtc, string Detail, bool Confirmed = false);
 /// <summary>Untrusted source version, independent of user version and catalog identity.</summary>
 public sealed record CardVersionEvidence(string Source, string ProductId, string Version, DateTimeOffset ObservedUtc);
@@ -346,7 +350,7 @@ public static class IndexedCards
             ProductCards.Validate(catalog.Products, catalog.Entries);
             var passportByCatalog = (passports ?? []).Where(p => Guid.TryParse(p.CatalogId, out _))
                 .ToLookup(p => Guid.Parse(p.CatalogId!), p => p);
-            var catalogTargets = catalog.Entries.ToLookup(e => Path.Combine(e.Path, e.Executable), Paths);
+            var catalogTargets = PathIndex.CatalogTargets(index, catalog, scopes, Blocked).ToDictionary(t => t.Entry);
             var proofs = (identityProofs ?? []).Where(p => p != null && p.ObservedUtc == epoch &&
                 p.Sha256 is { Length: 64 } && p.Sha256.All(Uri.IsHexDigit) &&
                 !string.IsNullOrWhiteSpace(p.ExecutablePath) && Current(p.ExecutablePath) &&
@@ -363,23 +367,27 @@ public static class IndexedCards
                 var matchingPassports = passportByCatalog[e.Id].ToArray();
                 var ps = matchingPassports.Length == 1 && matchingPassports[0].Id == e.Id ? matchingPassports[0] : null;
                 if (ps != null) attachedPassports.Add(ps);
-                var executable = Path.Combine(e.Path, e.Executable);
-                var hashes = proofs[executable].Select(p => p.Sha256).Distinct(Paths).ToArray();
-                bool verified = catalogTargets[executable].Count() == 1 && hashes.Length == 1 && Paths.Equals(hashes[0], e.Sha256);
+                catalogTargets.TryGetValue(e, out var target);
+                var executable = target?.Executable ?? Path.Combine(e.Path, e.Executable);
+                var directory = target?.Directory ?? e.Path;
+                bool verified = target != null && proofs.Contains(executable) && proofs[executable].All(p =>
+                    Paths.Equals(p.Sha256, e.Sha256) && Paths.Equals(p.RecordedExecutablePath ?? p.ExecutablePath, target.Recorded));
                 if (verified)
                 {
-                    verifiedCopyPaths[executable] = e.Path;
+                    verifiedCopyPaths[executable] = directory;
                 }
                 var observed = verified ? observations[executable].ToArray() : [];
                 var evidence = observed.SelectMany(x => x.Card.Evidence.Concat(x.Instance.Evidence.Where(item =>
                         !executableEvidence!.TryGetValue(item, out var target) || Paths.Equals(target, executable))))
                     .Concat(verified ? external.Candidates.Where(c => c.CurrentSourceAndDirectory &&
-                        Paths.Equals(c.Directory, e.Path)).SelectMany(c => new[] { new CardEvidence(c.SourcePath, c.ObservedUtc,
+                        Paths.Equals(c.Directory, directory)).SelectMany(c => new[] { new CardEvidence(c.SourcePath, c.ObservedUtc,
                             $"{c.Kind}: {c.ProductId} / {c.Name} (directory claim); version: {c.Version ?? "unknown"}") }
                         .Concat(RecordedDirectoryEvidence(c))
                         .Concat(c.Conflicts.Select(conflict => new CardEvidence(c.SourcePath, c.ObservedUtc, "Conflict: " + conflict)))) : [])
-                    .Concat(verified ? ManifestPackageConflicts(e.Path) : [])
+                    .Concat(verified ? ManifestPackageConflicts(directory) : [])
                     .Prepend(new("UserCatalog", default, "User-confirmed catalog copy", true)).Distinct().ToArray();
+                if (verified && target?.AliasMount != null)
+                    evidence = [.. evidence, new("UserCatalog", epoch, $"Recorded catalog executable: {target.Recorded}")];
                 if (matchingPassports.Length > 0 && ps == null)
                     evidence = [.. evidence, new("Passport", default, "Conflicting passport identity records")];
                 return new("catalog:" + e.Id, e.Path, verified ? "Verified" : "IdentityNotReverified",
@@ -390,7 +398,7 @@ public static class IndexedCards
                 {
                     CatalogId = e.Id, PassportId = ps?.Id, Passport = ps, Version = e.UserVersion,
                     SourceVersions = verified
-                        ? [.. Versions(external.Candidates.Where(c => Paths.Equals(c.Directory, e.Path))), .. PackageVersions(e.Path)]
+                        ? [.. Versions(external.Candidates.Where(c => Paths.Equals(c.Directory, directory))), .. PackageVersions(directory)]
                         : []
                 };
             }

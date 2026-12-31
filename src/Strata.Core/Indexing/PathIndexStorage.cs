@@ -402,12 +402,11 @@ public static partial class PathIndex
 
     // Called only during the fresh traversal. Never accept proofs from a saved observation.
     internal static IndexedIdentityProof[] VerifyCatalog(PathIndexDocument index, ProductCatalog catalog,
-        Func<string, bool> verified, CancellationToken cancellationToken = default)
+        Func<string, bool> verified, CancellationToken cancellationToken = default,
+        Func<string, string, bool>? matches = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ProductCards.Validate(catalog.Products, catalog.Entries);
-        var targets = catalog.Entries.GroupBy(e => Path.Combine(e.Path, e.Executable), Paths)
-            .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single().Sha256, Paths);
         var blocked = index.Issues.Select(i => i.Path)
             .Concat(index.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToHashSet(Paths);
         bool Blocked(string path)
@@ -416,6 +415,8 @@ public static partial class PathIndex
                 if (blocked.Contains(p)) return true;
             return false;
         }
+        var targets = CatalogTargets(index, catalog, new SavedScopeResolver(index), Blocked)
+            .ToDictionary(t => t.Executable, Paths);
         var proofs = new List<IndexedIdentityProof>();
         foreach (var e in index.Entries)
         {
@@ -425,7 +426,8 @@ public static partial class PathIndex
                 Blocked(e.Path)) continue;
             bool Unchanged()
             {
-                if (!verified(e.Path)) return false;
+                if (!verified(e.Path) || expected.AliasMount != null &&
+                    matches?.Invoke(expected.AliasMount, expected.VolumeIdentity!) != true) return false;
                 EnsurePlainParent(e.Path);
                 var file = new FileInfo(e.Path);
                 return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
@@ -439,8 +441,11 @@ public static partial class PathIndex
                 cancellationToken.ThrowIfCancellationRequested();
                 var hash = Convert.ToHexString(SHA256.HashData(stream));
                 cancellationToken.ThrowIfCancellationRequested();
-                if (Unchanged() && Paths.Equals(hash, expected))
-                    proofs.Add(new(e.Path, hash, index.RefreshedUtc));
+                if (Unchanged() && Paths.Equals(hash, expected.Entry.Sha256))
+                    proofs.Add(new(e.Path, hash, index.RefreshedUtc)
+                    {
+                        RecordedExecutablePath = expected.AliasMount == null ? null : expected.Recorded
+                    });
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
