@@ -1,4 +1,5 @@
 using CORE.Modules;
+using CORE.Entities;
 using System.IO.Compression;
 using System.Security.Cryptography;
 
@@ -15,13 +16,42 @@ public static class BackupArchive
     private sealed record SourceTree(BackupRoot Root, string Path, List<SourceFile> Files);
 
     public static BackupManifest Create(string archive, IEnumerable<string> sources,
+        CancellationToken cancellationToken = default) =>
+        CreateCore(archive, sources, null, cancellationToken);
+
+    public static BackupManifest Create(string archive, ResourceSelection selection,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(selection);
+        if (selection.Items.IsDefaultOrEmpty || selection.Unsupported.IsDefault ||
+            !selection.Unsupported.IsEmpty || selection.Gaps.IsDefault || !selection.Gaps.IsEmpty)
+            throw new ArgumentException("Selection is empty, unsupported, or has observation gaps.", nameof(selection));
+
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var item in selection.Items)
+        {
+            if (item?.Resource is not { Supported: true } resource ||
+                resource.State is not (ObservationState.Fresh or ObservationState.Unobserved) ||
+                string.IsNullOrWhiteSpace(resource.Location) || !Path.IsPathFullyQualified(resource.Location))
+                throw new ArgumentException("Selection contains an unsupported or stale resource.", nameof(selection));
+            string canonical;
+            try { canonical = Full(resource.Location); }
+            catch (Exception ex) when (ex is IOException or ArgumentException or NotSupportedException)
+            { throw new ArgumentException("Selection contains an unsupported path.", nameof(selection), ex); }
+            if (!string.Equals(canonical, resource.Location, StringComparison.Ordinal))
+                throw new ArgumentException("Selection paths must be canonical.", nameof(selection));
+            if (expected.TryGetValue(canonical, out var kind) && kind != resource.Kind)
+                throw new ArgumentException("Selection contains conflicting resource kinds.", nameof(selection));
+            expected[canonical] = resource.Kind;
+        }
+        // History gaps and unknown sizes describe observations, not the current file contents.
+        return CreateCore(archive, expected.Keys, expected, cancellationToken);
+    }
+
+    private static BackupManifest CreateCore(string archive, IEnumerable<string> sources,
+        IReadOnlyDictionary<string, string>? expected, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(sources);
-        var target = Full(archive);
-        CheckAncestors(target);
-        if (File.Exists(target) || Directory.Exists(target))
-            throw new IOException($"Archive already exists: {target}");
         var selections = sources.Select(Full).Distinct(StringComparer.Ordinal).ToArray();
         var spellings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var selection in selections)
@@ -34,13 +64,18 @@ public static class BackupArchive
             }
         }
         if (selections.Length == 0) throw new ArgumentException("Select at least one source.", nameof(sources));
+        cancellationToken.ThrowIfCancellationRequested();
+        var target = Full(archive);
+        CheckAncestors(target);
+        if (File.Exists(target) || Directory.Exists(target))
+            throw new IOException($"Archive already exists: {target}");
         foreach (var selection in selections) CheckAncestors(selection, requireLeaf: true);
         var roots = selections.Where(p => !selections.Any(q =>
             !Same(p, q) && Directory.Exists(q) && Within(p, q))).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         foreach (var root in roots)
             if (Same(target, root) || (Directory.Exists(root) && Within(target, root)))
                 throw new IOException("Archive must be outside selected sources.");
-        var trees = Scan(roots, cancellationToken);
+        var trees = Scan(roots, cancellationToken, expected);
         CheckSelections(selections, trees);
         var entries = new List<BackupEntry>();
         foreach (var file in trees.SelectMany(t => t.Files))
@@ -74,7 +109,7 @@ public static class BackupArchive
                 output.Position = 0;
                 Read(output, verify: true, cancellationToken);
             }
-            var after = Scan(roots, cancellationToken);
+            var after = Scan(roots, cancellationToken, expected);
             CheckSelections(selections, after);
             if (!trees.SelectMany(t => t.Files).SequenceEqual(after.SelectMany(t => t.Files)))
                 throw new IOException("Source selection changed during backup.");
@@ -261,7 +296,8 @@ public static class BackupArchive
             if (!captured.Contains(selection)) throw new IOException($"Selected source unavailable: {selection}");
     }
 
-    private static List<SourceTree> Scan(string[] paths, CancellationToken token)
+    private static List<SourceTree> Scan(string[] paths, CancellationToken token,
+        IReadOnlyDictionary<string, string>? expected)
     {
         var trees = new List<SourceTree>();
         int count = 0;
@@ -271,6 +307,7 @@ public static class BackupArchive
             CheckAncestors(path, requireLeaf: true);
             var attr = File.GetAttributes(path);
             var directory = (attr & FileAttributes.Directory) != 0;
+            CheckKind(path, directory, expected);
             var id = "r" + (i + 1).ToString("D4", System.Globalization.CultureInfo.InvariantCulture);
             var (kind, sourcePath) = Describe(path);
             var root = new BackupRoot(id, kind, sourcePath, directory);
@@ -294,6 +331,7 @@ public static class BackupArchive
             void Add(string full, string relative, bool isDir)
             {
                 token.ThrowIfCancellationRequested();
+                CheckKind(full, isDir, expected);
                 if (++count > MaxEntries) throw new IOException("Backup entry limit exceeded.");
                 if (!SafeRelative(relative)) throw new IOException($"Unsupported source name: {full}");
                 var info = new FileInfo(full);
@@ -302,6 +340,13 @@ public static class BackupArchive
             }
         }
         return trees;
+    }
+
+    private static void CheckKind(string path, bool directory, IReadOnlyDictionary<string, string>? expected)
+    {
+        if (expected != null && expected.TryGetValue(path, out var kind) &&
+            directory != (kind == "Directory"))
+            throw new IOException($"Selected resource changed kind: {path}");
     }
 
     private static FileStream OpenSource(SourceFile file)
