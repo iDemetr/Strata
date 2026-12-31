@@ -122,6 +122,45 @@ public static partial class PathIndex
             throw new InvalidDataException("Invalid monitor history.");
     }
 
+    // Saved indexes normally arrive in path order. Reuse that array for sparse
+    // probes instead of retaining a second million-entry table while building cards.
+    internal sealed class EntryLookup
+    {
+        private readonly IndexEntry[] entries;
+        private readonly Dictionary<string, IndexEntry>? unordered;
+
+        internal EntryLookup(IndexEntry[] entries)
+        {
+            this.entries = entries;
+            if (!StrictlyOrdered(entries))
+                unordered = entries.ToDictionary(e => e.Path, Paths);
+        }
+
+        internal IndexEntry this[string path] =>
+            TryGetValue(path, out var entry) ? entry : throw new KeyNotFoundException();
+
+        internal bool TryGetValue(string path,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IndexEntry? entry)
+        {
+            if (unordered != null) return unordered.TryGetValue(path, out entry);
+            int low = 0, high = entries.Length - 1;
+            while (low <= high)
+            {
+                var middle = low + (high - low) / 2;
+                var comparison = Paths.Compare(entries[middle].Path, path);
+                if (comparison < 0) low = middle + 1;
+                else if (comparison > 0) high = middle - 1;
+                else
+                {
+                    entry = entries[middle];
+                    return true;
+                }
+            }
+            entry = null;
+            return false;
+        }
+    }
+
     private static bool StrictlyOrdered(IndexEntry[] entries, IndexBuildProgress? progress = null)
     {
         for (var i = 1; i < entries.Length; i++)

@@ -94,10 +94,15 @@ internal static class DiscoverySignals
         NamedUninstallerPeer(Path.GetFileNameWithoutExtension(path), settings) != null &&
         Normalize(Path.GetFileNameWithoutExtension(path)) != Normalize(ProductStem(folderName, settings));
     internal static bool IsPlatformApi(string path, PluginSettings? settings = null) =>
-        (settings ?? PluginSettings.Current).Recognition.PlatformApis.Contains(Path.GetFileName(path));
-    internal static bool IsGameMarker(string path, PluginSettings? settings = null) =>
-        (settings ?? PluginSettings.Current).Recognition.GameMarkers.Contains(Path.GetFileName(path)) ||
-        (settings ?? PluginSettings.Current).ExecutablePatterns.Shipping.IsMatch(Path.GetFileName(path));
+        (settings ?? PluginSettings.Current).Recognition.PlatformApis.GetAlternateLookup<ReadOnlySpan<char>>()
+            .Contains(Path.GetFileName(path.AsSpan()));
+    internal static bool IsGameMarker(string path, PluginSettings? settings = null)
+    {
+        settings ??= PluginSettings.Current;
+        var name = Path.GetFileName(path.AsSpan());
+        return settings.Recognition.GameMarkers.GetAlternateLookup<ReadOnlySpan<char>>().Contains(name) ||
+            settings.ExecutablePatterns.Shipping.IsMatch(name);
+    }
     internal static bool IsPackageMarker(string path, PluginSettings? settings = null) =>
         Path.GetFileName(path.AsSpan()).Equals((settings ?? PluginSettings.Current).Artifacts.PackageFiles[0].AsSpan(),
             StringComparison.OrdinalIgnoreCase);

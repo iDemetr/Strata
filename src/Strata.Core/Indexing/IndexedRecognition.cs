@@ -235,11 +235,12 @@ public static class IndexedRecognition
                  DiscoverySignals.IsGameMarker(e.Path, settings) || DiscoverySignals.IsPlatformApi(e.Path, settings) ||
                  DiscoverySignals.IsPackageMarker(e.Path, settings)))
             .Select(e => Path.GetDirectoryName(e.Path)).OfType<string>().ToHashSet(Paths);
+        var signals = signalFolders.GetAlternateLookup<ReadOnlySpan<char>>();
         var files = index.Entries.Where(e => !e.IsDirectory &&
-                Path.GetDirectoryName(e.Path) is string directory && signalFolders.Contains(directory))
+                signals.Contains(Path.GetDirectoryName(e.Path.AsSpan())))
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
         var architectureFiles = index.Entries.Where(e => !e.IsDirectory && !e.Stale &&
-                Path.GetExtension(e.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
+                Path.GetExtension(e.Path.AsSpan()).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
                 Path.GetDirectoryName(e.Path) is string d && DiscoverySignals.IsArchitecture(Path.GetFileName(d), settings) &&
                 Path.GetDirectoryName(d) != null)
             .ToLookup(e => Path.GetDirectoryName(Path.GetDirectoryName(e.Path)!)!, Paths);
@@ -250,7 +251,7 @@ public static class IndexedRecognition
             .ToDictionary(e => e.Path, Paths);
         // A matching filename in version-shaped sibling directories is release evidence only.
         var versions = index.Entries.Where(e => !e.IsDirectory && !e.Stale &&
-                Path.GetExtension(e.Path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                Path.GetExtension(e.Path.AsSpan()).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             .Select(e => (Entry: e, Directory: Path.GetDirectoryName(e.Path)))
             .Where(x => x.Directory != null && DiscoverySignals.IsVersion(Path.GetFileName(x.Directory), settings) &&
                 Path.GetDirectoryName(x.Directory) != null)

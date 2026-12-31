@@ -49,7 +49,7 @@ public static class IndexedCards
         ArgumentNullException.ThrowIfNull(index);
         settings ??= modules?.Settings ?? PluginSettings.Current;
         var epoch = index.RefreshedUtc;
-        var entries = index.Entries.ToDictionary(e => e.Path, Paths);
+        var entries = new PathIndex.EntryLookup(index.Entries);
         var scopes = new PathIndex.SavedScopeResolver(index);
         var lookup = new IndexedFileEvidenceLookup(index, scopes);
         var recognition = IndexedRecognition.Build(index, lookup, settings);
@@ -62,8 +62,9 @@ public static class IndexedCards
             inspectedFolders.Add(directory.Path);
         // Folder inspection needs all direct filenames, but unrelated file trees
         // do not need a second per-file index.
+        var inspected = inspectedFolders.GetAlternateLookup<ReadOnlySpan<char>>();
         var files = index.Entries.Where(e => !e.IsDirectory &&
-                Path.GetDirectoryName(e.Path) is string directory && inspectedFolders.Contains(directory))
+                inspected.Contains(Path.GetDirectoryName(e.Path.AsSpan())))
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
         var external = sources is { Count: > 0 }
             ? UnconventionalEvidence.Evaluate(index, sources, includeRegistry, entries, false, settings: settings)

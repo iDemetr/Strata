@@ -49,12 +49,12 @@ public static class UnconventionalEvidence
 
     internal static UnconventionalReport Evaluate(PathIndexDocument index,
         IReadOnlyList<UnconventionalSource> sources, bool includeRegistry,
-        Dictionary<string, IndexEntry>? indexedEntries, bool includeExecutableObservations, PluginSettings? settings = null)
+        PathIndex.EntryLookup? indexedEntries, bool includeExecutableObservations, PluginSettings? settings = null)
     {
         ArgumentNullException.ThrowIfNull(index);
         ArgumentNullException.ThrowIfNull(sources);
         if (sources.Count > MaxSources) throw new ArgumentException("Too many sources.");
-        var entries = indexedEntries ?? index.Entries.ToDictionary(e => e.Path, Paths);
+        var entries = indexedEntries ?? new PathIndex.EntryLookup(index.Entries);
         var resolver = new PathIndex.SavedScopeResolver(index);
         var issues = index.Issues.Select(i => i.Path).ToHashSet(Paths);
         bool Within(string p, string root) => Paths.Equals(p, root) ||
@@ -66,7 +66,7 @@ public static class UnconventionalEvidence
                 if (issues.Contains(p) || entries.TryGetValue(p, out var e) && e.IsDirectory && e.Stale) return true;
             return false;
         }
-        var executableFiles = entries.Values.Where(e => !e.IsDirectory &&
+        var executableFiles = index.Entries.Where(e => !e.IsDirectory &&
             e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)).ToArray();
         var currentExecutables = executableFiles.Where(e => !e.Stale && !Blocked(e.Path) && Path.GetDirectoryName(e.Path) != null)
             .ToLookup(e => Path.GetDirectoryName(e.Path)!, Paths);
