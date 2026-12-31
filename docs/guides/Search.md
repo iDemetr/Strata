@@ -138,8 +138,10 @@ database and derived reports private.
 
 To collect metadata for individual indexed files, supply their absolute paths
 explicitly. This command checks size and modification time against the saved
-observation. It rejects missing, stale or changed inputs without committing a
-partial batch. It leaves the overall scan timestamp unchanged.
+observation. For an all-volume index it also checks the saved mount identity
+before and after each read. A missing or changed volume, a stale ancestor or
+an incomplete input prevents the whole batch from being committed. Refresh the
+affected root before retrying. Enrichment leaves the overall scan timestamp unchanged.
 
 ```powershell
 dotnet run --project src/Strata.Cli -- index enrich "index.sqlite" "D:\ExampleApps\InkPad\InkPad.exe" "D:\ExampleLinks\InkPad.lnk"

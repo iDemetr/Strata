@@ -169,7 +169,7 @@ public static partial class PathIndex
         {
             progress.Check();
             var entry = index.Entries[i];
-            if (!MonitorMetadataEligible(index, entry, blocked) || !refreshAll && entry.Metadata != null &&
+            if (!MetadataEligible(index, entry, blocked) || !refreshAll && entry.Metadata != null &&
                 entry.Metadata.Issue is not ("ChangedDuringRead" or "PeUnavailable" or "ShortcutUnavailable")) continue;
             var metadata = readMetadata(index, entry);
             progress.Check();
@@ -179,33 +179,5 @@ public static partial class PathIndex
             entries[i] = entry with { Metadata = metadata };
         }
         return entries == null ? index : index with { Entries = entries };
-    }
-
-    private static bool MonitorMetadataEligible(PathIndexDocument index, IndexEntry entry, HashSet<string> blocked)
-    {
-        if (entry.IsDirectory || entry.Stale || entry.SizeBytes == null ||
-            !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-              entry.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))) return false;
-        for (string? p = entry.Path; p != null; p = Path.GetDirectoryName(p))
-            if (blocked.Contains(p)) return false;
-        return !index.AllVolumes || MonitorVolume(index, entry.Path) != null;
-    }
-
-    private static (IndexedVolume Volume, string Mount)? MonitorVolume(PathIndexDocument index, string path)
-    {
-        (IndexedVolume Volume, string Mount)? best = null;
-        bool ambiguous = false;
-        foreach (var volume in index.Topology?.Volumes ?? [])
-            foreach (var mount in volume.Mounts)
-            {
-                if (!Within(path, mount)) continue;
-                if (best == null || mount.Length > best.Value.Mount.Length)
-                {
-                    best = (volume, mount);
-                    ambiguous = false;
-                }
-                else if (mount.Length == best.Value.Mount.Length) ambiguous = true;
-            }
-        return !ambiguous && best.HasValue && best.Value.Volume.Available ? best : null;
     }
 }

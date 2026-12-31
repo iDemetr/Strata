@@ -343,10 +343,15 @@ public static partial class PathIndex
         }
     }
     /// <summary>Re-read only explicitly supplied files that still match a fresh index observation.</summary>
-    public static PathIndexDocument EnrichFiles(string indexPath, IEnumerable<string> files)
+    public static PathIndexDocument EnrichFiles(string indexPath, IEnumerable<string> files) =>
+        EnrichFiles(indexPath, files, WindowsVolumeTopologySource.Matches);
+
+    internal static PathIndexDocument EnrichFiles(string indexPath, IEnumerable<string> files,
+        Func<string, string, bool> matches)
     {
         indexPath = Full(indexPath);
         ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(matches);
         var selected = files.Distinct(Paths).ToArray();
         if (selected.Length == 0 || selected.Any(p => !Canonical(p) ||
             !(p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || p.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))))
@@ -355,12 +360,15 @@ public static partial class PathIndex
         var wanted = selected.ToHashSet(Paths);
         var observations = previous.Entries.Where(e => wanted.Contains(e.Path) && !e.IsDirectory && !e.Stale)
             .ToDictionary(e => e.Path, Paths);
-        if (observations.Count != selected.Length || selected.Any(p => previous.Issues.Any(i => Within(p, i.Path))))
+        var blocked = previous.Issues.Select(i => i.Path)
+            .Concat(previous.Entries.Where(e => e.IsDirectory && e.Stale).Select(e => e.Path)).ToHashSet(Paths);
+        if (observations.Count != selected.Length ||
+            observations.Values.Any(e => !MetadataEligible(previous, e, blocked)))
             throw new InvalidOperationException("An input is absent, stale or incomplete. Refresh its root first.");
         var updated = new Dictionary<string, IndexMetadata>(Paths);
         foreach (var path in selected)
         {
-            var result = ObserveFile(path, observations[path]);
+            var result = ReadIndexedMetadata(previous, observations[path], matches);
             if (result.Issue == "ChangedDuringRead")
                 throw new IOException("An input no longer matches the index. Refresh its root first.");
             updated.Add(path, result);
@@ -393,11 +401,11 @@ public static partial class PathIndex
         }
     }
 
-    private static IndexMetadata ObserveFile(string path, IndexEntry entry, Func<string, bool>? verified = null)
+    private static IndexMetadata ObserveFile(string path, IndexEntry entry, Func<string, bool> verified)
     {
         bool Unchanged()
         {
-            if (verified?.Invoke(path) == false) return false;
+            if (!verified(path)) return false;
             EnsurePlainParent(path);
             var file = new FileInfo(path);
             return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
@@ -411,16 +419,48 @@ public static partial class PathIndex
         return new(null, null, "ChangedDuringRead");
     }
 
-    // Both monitor callers must exclude stale entries and blocked coverage before calling.
-    internal static IndexMetadata MonitorReadMetadata(PathIndexDocument index, IndexEntry entry)
+    private static bool MetadataEligible(PathIndexDocument index, IndexEntry entry, HashSet<string> blocked)
+    {
+        if (entry.IsDirectory || entry.Stale || entry.SizeBytes == null ||
+            !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+              entry.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))) return false;
+        for (string? p = entry.Path; p != null; p = Path.GetDirectoryName(p))
+            if (blocked.Contains(p)) return false;
+        return !index.AllVolumes || MetadataVolume(index, entry.Path) != null;
+    }
+
+    private static (IndexedVolume Volume, string Mount)? MetadataVolume(PathIndexDocument index, string path)
+    {
+        (IndexedVolume Volume, string Mount)? best = null;
+        bool ambiguous = false;
+        foreach (var volume in index.Topology?.Volumes ?? [])
+            foreach (var mount in volume.Mounts)
+            {
+                if (!Within(path, mount)) continue;
+                if (best == null || mount.Length > best.Value.Mount.Length)
+                {
+                    best = (volume, mount);
+                    ambiguous = false;
+                }
+                else if (mount.Length == best.Value.Mount.Length) ambiguous = true;
+            }
+        return !ambiguous && best.HasValue && best.Value.Volume.Available ? best : null;
+    }
+
+    internal static IndexMetadata MonitorReadMetadata(PathIndexDocument index, IndexEntry entry) =>
+        ReadIndexedMetadata(index, entry, WindowsVolumeTopologySource.Matches);
+
+    // Callers exclude blocked ancestors before reading any file in the batch.
+    private static IndexMetadata ReadIndexedMetadata(PathIndexDocument index, IndexEntry entry,
+        Func<string, string, bool> matches)
     {
         if (entry.IsDirectory || entry.Stale || entry.SizeBytes == null || !Canonical(entry.Path) ||
             !(entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
               entry.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Metadata requires a fresh, complete file observation.");
-        var volume = MonitorVolume(index, entry.Path);
+        var volume = MetadataVolume(index, entry.Path);
         bool Verified(string path) => !index.AllVolumes || volume.HasValue &&
-            WindowsVolumeTopologySource.Matches(volume.Value.Mount, volume.Value.Volume.Identity);
+            matches(volume.Value.Mount, volume.Value.Volume.Identity);
         return ObserveFile(entry.Path, entry, Verified);
     }
 

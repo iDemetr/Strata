@@ -99,7 +99,7 @@ public static partial class PathIndex
                     cancellation.ThrowIfCancellationRequested();
                     var entry = entries[i];
                     if (!(exact.Contains(entry.Path) || destinations.Any(p => Within(entry.Path, p))) ||
-                        !MonitorMetadataEligible(result, entry, blocked)) continue;
+                        !MetadataEligible(result, entry, blocked)) continue;
                     var metadata = readMetadata(result, entry);
                     cancellation.ThrowIfCancellationRequested();
                     if (metadata == null || !IndexMetadata.Valid(entry.Path, metadata))
