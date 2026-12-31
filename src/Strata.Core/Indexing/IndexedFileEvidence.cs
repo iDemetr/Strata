@@ -18,7 +18,7 @@ internal sealed class IndexedFileEvidenceLookup
     internal IndexedFileEvidenceLookup(PathIndexDocument index, PathIndex.SavedScopeResolver? scopes = null)
     {
         resolver = scopes ?? new(index);
-        topologyTime = index.AllVolumes ? index.Topology?.EnumeratedUtc : null;
+        topologyTime = index.AllVolumes ? index.Topology?.MappingSinceUtc : null;
         executables = index.Entries.Where(e => !e.IsDirectory && e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(e => e.Path, Paths);
         links = index.Entries.Where(e => e.Metadata is { Conflict: null, ShortcutTarget: not null } m &&
@@ -67,7 +67,7 @@ internal sealed class IndexedFileEvidenceLookup
         { return false; }
     }
 
-    // Alias resolution is only a path join. Both observations must postdate the saved topology.
+    // Both observations must cover the current mapping, even after an idle checkpoint.
     private bool CurrentJoin(IndexEntry link, string rawTarget) =>
         Current(link) && TargetStatus(rawTarget, link) == "IndexedPathMatch";
 

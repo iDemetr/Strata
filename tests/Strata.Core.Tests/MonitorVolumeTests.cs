@@ -47,6 +47,36 @@ public sealed class MonitorVolumeTests
     }
 
     [Fact]
+    public void IdleCheckpointPreservesAliasShortcutEvidenceAfterReload()
+    {
+        using var fixture = new ConfinedFixture();
+        var database = fixture.FileAt("alias.sqlite");
+        var now = DateTimeOffset.UtcNow.AddMinutes(-2);
+        const string exe = @"Q:\App.exe";
+        const string link = @"Q:\Start.lnk";
+        const string target = @"R:\App.exe";
+        var source = new ModelVolumes { Volumes = [new("first", [@"Q:\", @"R:\"])] };
+        source.Listings[@"Q:\"] = [new(exe, false, now, SizeBytes: 4), new(link, false, now, SizeBytes: 8)];
+        var index = PathIndex.BuildAllVolumes(source, source.VerifiedSource(source.Enumerate(now)), now: now);
+        source.Bind(index);
+        PathIndex.WriteDatabase(database, index, null);
+        using var monitor = new IndexMonitor(database, source, (_, entry) =>
+            entry.Path == link ? new(null, target, null) : new(null, null, "PeEmpty"));
+
+        // The first tick reconciles the initial monitor session and collects fictional metadata.
+        monitor.Tick(now.AddSeconds(1));
+        var baseline = PathIndex.Load(database);
+        Assert.Equal("IndexedPathMatch", Assert.Single(IndexedRecognition.Evidence(baseline, link), e => e.Path == link).Status);
+        source.ListingCount = 0;
+
+        monitor.Tick(now.AddSeconds(2));
+        var reloaded = PathIndex.Load(database);
+        Assert.True(reloaded.Topology!.EnumeratedUtc > baseline.Topology!.EnumeratedUtc);
+        Assert.Equal(0, source.ListingCount);
+        Assert.Equal("IndexedPathMatch", Assert.Single(IndexedRecognition.Evidence(reloaded, link), e => e.Path == link).Status);
+    }
+
+    [Fact]
     public void EnumerationFailuresAndRecoveryArePersistedWithoutRelisting()
     {
         using var fixture = new ConfinedFixture();

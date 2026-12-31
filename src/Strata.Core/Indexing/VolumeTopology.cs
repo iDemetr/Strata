@@ -12,6 +12,12 @@ public sealed record IndexedVolume(string Identity, string[] Mounts, string? Roo
     DateTimeOffset LastObservedUtc, string? Reason);
 public sealed record VolumeTopology(DateTimeOffset EnumeratedUtc, IndexedVolume[] Volumes, string[] Failures)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? MappingChangedUtc { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal DateTimeOffset MappingSinceUtc => MappingChangedUtc ?? EnumeratedUtc;
+
     internal static VolumeTopology Reconcile(VolumeEnumeration observation, VolumeTopology? previous,
         DateTimeOffset now)
     {
@@ -54,8 +60,27 @@ public sealed record VolumeTopology(DateTimeOffset EnumeratedUtc, IndexedVolume[
             result.Add(old with { Mounts = remaining, Root = remaining.FirstOrDefault(), Available = false,
                 Reason = "NotObserved" });
         }
-        return new(now, result.OrderBy(v => v.Identity, StringComparer.OrdinalIgnoreCase).ToArray(),
+        var topology = new VolumeTopology(now, result.OrderBy(v => v.Identity, StringComparer.OrdinalIgnoreCase).ToArray(),
             observation.Failures);
+        return topology with
+        {
+            MappingChangedUtc = previous != null && previous.Valid() && now >= previous.EnumeratedUtc &&
+                SameMapping(previous, topology) ? previous.MappingSinceUtc : now
+        };
+    }
+
+    private static bool SameMapping(VolumeTopology before, VolumeTopology after)
+    {
+        if (before.Volumes.Length != after.Volumes.Length) return false;
+        var volumes = before.Volumes.ToDictionary(v => v.Identity, StringComparer.OrdinalIgnoreCase);
+        foreach (var volume in after.Volumes)
+        {
+            if (!volumes.TryGetValue(volume.Identity, out var old) || old.Available != volume.Available ||
+                !StringComparer.OrdinalIgnoreCase.Equals(old.Root, volume.Root) ||
+                !new HashSet<string>(old.Mounts, StringComparer.OrdinalIgnoreCase).SetEquals(volume.Mounts))
+                return false;
+        }
+        return true;
     }
 
     private sealed class MountLookup(VolumeTopology? topology)
@@ -117,11 +142,13 @@ public sealed record VolumeTopology(DateTimeOffset EnumeratedUtc, IndexedVolume[
             var b = newMounts.Owner(path).Volume;
             return a != null && b != null && StringComparer.OrdinalIgnoreCase.Equals(a.Identity, b.Identity);
         }
+
     }
 
     internal bool Valid()
     {
-        if (EnumeratedUtc == default || Volumes == null || Failures == null ||
+        if (EnumeratedUtc == default || MappingChangedUtc is { } changed && (changed == default || changed > EnumeratedUtc) ||
+            Volumes == null || Failures == null ||
             Failures.Any(string.IsNullOrWhiteSpace)) return false;
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var mounts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -171,9 +198,23 @@ public static partial class PathIndex
 
         internal string Resolve(string scope) => Resolve(scope, out _);
 
-        internal string Resolve(string scope, out bool available)
+        internal string Resolve(string scope, out bool available) => Resolve(scope, out available, out _);
+
+        internal bool SameTarget(SavedScopeResolver next, string path)
+        {
+            try
+            {
+                var before = Resolve(path, out var wasAvailable, out var oldVolume);
+                var after = next.Resolve(path, out var available, out var newVolume);
+                return wasAvailable == available && Paths.Equals(oldVolume, newVolume) && Paths.Equals(before, after);
+            }
+            catch (InvalidDataException) { return false; }
+        }
+
+        private string Resolve(string scope, out bool available, out string? identity)
         {
             if (!Canonical(scope)) throw new ArgumentException("Select an absolute canonical scope.", nameof(scope));
+            identity = null;
             available = true;
             if (mounts.Length == 0) return scope;
             HashSet<string>? visited = null;
@@ -193,6 +234,7 @@ public static partial class PathIndex
                     return path;
                 }
                 available &= owner.Volume.Available;
+                identity = owner.Volume.Identity;
                 var root = owner.Volume.Root;
                 if (root == null || !roots.Contains(root))
                     throw new InvalidDataException("Unindexed saved volume alias.");

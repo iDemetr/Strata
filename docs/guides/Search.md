@@ -161,7 +161,9 @@ shortcuts to indexed executables. This does not verify the current mount or
 establish installation identity. Conflicting targets remain unresolved even
 if both resolve to the same path. Unavailable, stale or incomplete observations
 cannot corroborate a candidate. For an alias match, both the shortcut and
-executable observations must be at least as recent as the saved topology.
+executable observations must be at least as recent as the last change in
+volume identity, availability or mount paths. Checking an unchanged map
+keeps that evidence current. Older snapshots use the saved enumeration time.
 
 Repeat `--metadata` on each enriched refresh. Plain builds omit optional
 fields on freshly listed files. Imported modify and move events invalidate

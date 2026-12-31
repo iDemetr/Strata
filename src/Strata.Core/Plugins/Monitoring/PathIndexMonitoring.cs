@@ -50,6 +50,8 @@ public static partial class PathIndex
         }
         if (old.Count == 0 && (invalidations == null || invalidations.Count == 0)) return rebuilt;
         var volumes = compareVolumes ? new VolumeTopology.VolumeComparison(previous.Topology, rebuilt.Topology!) : null;
+        var oldScopes = compareVolumes ? new SavedScopeResolver(previous) : null;
+        var newScopes = compareVolumes ? new SavedScopeResolver(rebuilt) : null;
         IndexEntry[]? changed = null;
         for (var i = 0; i < rebuilt.Entries.Length; i++)
         {
@@ -57,7 +59,10 @@ public static partial class PathIndex
             var entry = rebuilt.Entries[i];
             // Inaccessible entries retain their last known historical evidence.
             if (entry.Stale) continue;
-            if (invalidations?.Contains(entry.Path) == true)
+            // A stable shortcut can point at a different volume without a file event.
+            old.TryGetValue(entry.Path, out var prior);
+            if (invalidations?.Contains(entry.Path) == true ||
+                prior?.Metadata?.ShortcutTarget is { } target && oldScopes?.SameTarget(newScopes!, target) == false)
             {
                 if (entry.Metadata != null)
                 {
@@ -66,7 +71,7 @@ public static partial class PathIndex
                 }
                 continue;
             }
-            if (!old.TryGetValue(entry.Path, out var prior) ||
+            if (prior == null ||
                 entry.IsDirectory != prior.IsDirectory || entry.LastWriteUtc != prior.LastWriteUtc ||
                 entry.SizeBytes != prior.SizeBytes || volumes?.SameVolume(entry.Path) == false ||
                 ReferenceEquals(entry.Metadata, prior.Metadata)) continue;

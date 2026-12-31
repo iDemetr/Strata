@@ -44,6 +44,56 @@ public sealed class ShortcutRankingTests
         };
     }
 
+    private static VolumeEnumeration Mounts(bool reassigned = false, bool offline = false, bool reordered = false)
+    {
+        var programs = new VolumeObservation("fiction-programs", offline ? [] :
+            reassigned ? [Root] : reordered ? [@"s:\fiction", @"q:\fiction"] : [Root, @"S:\Fiction"],
+            !offline, reordered ? "Diagnostic changed" : null);
+        var links = new VolumeObservation("fiction-links", reassigned ? [Links, @"S:\Fiction"] : [Links]);
+        return new(reordered ? [links, programs] : [programs, links], reordered ? ["Diagnostic changed"] : []);
+    }
+
+    private static PathIndexDocument WithTopology(PathIndexDocument index, VolumeTopology topology) =>
+        index with { Topology = topology };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnchangedMappingKeepsAliasEvidenceAcrossEnumeration(bool legacy)
+    {
+        var index = MountedIndex(Link("Alias", AliasExe));
+        var initial = VolumeTopology.Reconcile(Mounts(), null, TopologyTime);
+        if (legacy) initial = initial with { MappingChangedUtc = null };
+        var next = VolumeTopology.Reconcile(Mounts(reordered: true), initial, TopologyTime.AddMinutes(1));
+        index = WithTopology(index, next);
+        Assert.Equal(TopologyTime, next.MappingSinceUtc);
+        Assert.Equal(new[] { Links + @"\Alias.lnk" }, new IndexedFileEvidenceLookup(index).CurrentShortcuts(Exe));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReturnedAliasRequiresFreshObservations(bool offline)
+    {
+        var index = MountedIndex(Link("Alias", AliasExe));
+        var initial = VolumeTopology.Reconcile(Mounts(), null, TopologyTime);
+        var middle = VolumeTopology.Reconcile(Mounts(reassigned: !offline, offline: offline), initial,
+            TopologyTime.AddMinutes(1));
+        var returned = VolumeTopology.Reconcile(Mounts(), middle, TopologyTime.AddMinutes(2));
+        Assert.Equal(TopologyTime.AddMinutes(2), returned.MappingSinceUtc);
+        index = WithTopology(index, returned);
+        Assert.Empty(new IndexedFileEvidenceLookup(index).CurrentShortcuts(Exe));
+
+        foreach (var path in new[] { Exe, Links + @"\Alias.lnk" })
+        {
+            var partial = index with { Entries = index.Entries.Select(e => e.Path == path
+                ? e with { LastSeenUtc = returned.EnumeratedUtc } : e).ToArray() };
+            Assert.Empty(new IndexedFileEvidenceLookup(partial).CurrentShortcuts(Exe));
+        }
+        var refreshed = index with { Entries = index.Entries.Select(e => e with { LastSeenUtc = returned.EnumeratedUtc }).ToArray() };
+        Assert.Single(new IndexedFileEvidenceLookup(refreshed).CurrentShortcuts(Exe));
+    }
+
     [Fact]
     public void MountedAliasScopeAndLinksUseTheSavedCanonicalPath()
     {

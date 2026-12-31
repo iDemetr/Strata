@@ -20,6 +20,18 @@ public sealed class MonitorReconcileMetadataTests
             ? [new(FilePath, false, modified, SizeBytes: size)] : [];
     }
 
+    private const string LinkPath = @"Q:\Example.lnk";
+    private sealed class AliasListing : IPathIndexSource
+    {
+        public IReadOnlyList<IndexNode> ReadDirectory(string path) => path switch
+        {
+            @"Q:\" => [new(LinkPath, false, Time, SizeBytes: 4)],
+            @"R:\" => [new(@"R:\Example.exe", false, Time, SizeBytes: 8)],
+            @"T:\" => [new(@"T:\Example.exe", false, Time, SizeBytes: 8)],
+            _ => []
+        };
+    }
+
     private static PathIndexDocument WithMetadata(PathIndexDocument index) => index with
     {
         Entries = index.Entries.Select(e => e.Path == FilePath
@@ -65,6 +77,40 @@ public sealed class MonitorReconcileMetadataTests
         var rebuilt = PathIndex.MonitorReconcileVolumes(db, observation, source, Time.AddMinutes(1),
             PathIndex.MonitorScope(initial), default);
         Assert.Null(Assert.Single(rebuilt.Entries, e => e.Path == FilePath).Metadata);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ReassignedTargetAliasDoesNotReuseShortcutMetadata(bool reread, bool nested)
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("index.sqlite");
+        var source = new AliasListing();
+        var mount = nested ? @"Q:\Mount" : @"U:\";
+        var target = nested ? @"V:\Mount\Example.exe" : @"U:\Example.exe";
+        var initial = PathIndex.BuildAllVolumes(new Volumes(
+            new("q", [@"Q:\", @"V:\"]), new("r", [@"R:\", mount]), new("t", [@"T:\"])), source, now: Time);
+        initial = initial with { Entries = initial.Entries.Select(e => e.Path == LinkPath
+            ? e with { Metadata = new(null, target, null) } : e).ToArray() };
+        PathIndex.WriteDatabase(db, initial, null);
+        var next = new VolumeEnumeration([
+            new("q", [@"Q:\", @"V:\"]), new("r", [@"R:\"]), new("t", [@"T:\", mount])
+        ], []);
+        var linkReads = 0;
+        IndexMetadata ReadMetadata(PathIndexDocument _, IndexEntry entry)
+        {
+            if (entry.Path != LinkPath) return new(null, null, "PeEmpty");
+            linkReads++;
+            return new(null, @"U:\Updated.exe", null);
+        }
+        PathIndex.MonitorReconcileVolumes(db, next, source, Time.AddMinutes(1),
+            PathIndex.MonitorScope(initial), default, readMetadata: reread ? ReadMetadata : null);
+        var saved = Assert.Single(PathIndex.Load(db).Entries, e => e.Path == LinkPath);
+        Assert.Equal(reread ? 1 : 0, linkReads);
+        Assert.Equal(reread ? @"U:\Updated.exe" : null, saved.Metadata?.ShortcutTarget);
+        if (!reread) Assert.Null(saved.Metadata);
     }
 
     [Fact]
