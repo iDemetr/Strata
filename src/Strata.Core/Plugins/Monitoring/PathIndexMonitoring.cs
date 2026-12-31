@@ -52,6 +52,14 @@ public static partial class PathIndex
         var volumes = compareVolumes ? new VolumeTopology.VolumeComparison(previous.Topology, rebuilt.Topology!) : null;
         var oldScopes = compareVolumes ? new SavedScopeResolver(previous) : null;
         var newScopes = compareVolumes ? new SavedScopeResolver(rebuilt) : null;
+        bool MappingChanged(IndexMetadata? metadata)
+        {
+            if (oldScopes == null || metadata == null) return false;
+            if (metadata.Conflict is { } conflict)
+                return !oldScopes.SameTarget(newScopes!, conflict.LinkInfoPath) ||
+                    !oldScopes.SameTarget(newScopes!, conflict.RelativePathCandidate);
+            return metadata.ShortcutTarget is { } target && !oldScopes.SameTarget(newScopes!, target);
+        }
         IndexEntry[]? changed = null;
         for (var i = 0; i < rebuilt.Entries.Length; i++)
         {
@@ -61,8 +69,7 @@ public static partial class PathIndex
             if (entry.Stale) continue;
             // A stable shortcut can point at a different volume without a file event.
             old.TryGetValue(entry.Path, out var prior);
-            if (invalidations?.Contains(entry.Path) == true ||
-                prior?.Metadata?.ShortcutTarget is { } target && oldScopes?.SameTarget(newScopes!, target) == false)
+            if (invalidations?.Contains(entry.Path) == true || MappingChanged(prior?.Metadata))
             {
                 if (entry.Metadata != null)
                 {

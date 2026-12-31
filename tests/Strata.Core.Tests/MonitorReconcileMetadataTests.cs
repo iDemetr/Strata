@@ -114,6 +114,64 @@ public sealed class MonitorReconcileMetadataTests
     }
 
     [Fact]
+    public void ConflictSurvivesUnrelatedTopologyChange()
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("index.sqlite");
+        var source = new AliasListing();
+        var conflict = new ShortcutConflict(@"U:\Example.exe", @"V:\Example.exe");
+        var initial = PathIndex.BuildAllVolumes(new Volumes(
+            new("q", [@"Q:\"]), new("r", [@"R:\", @"U:\"]), new("t", [@"T:\", @"V:\"])), source, now: Time);
+        initial = initial with { Entries = initial.Entries.Select(e => e.Path == LinkPath
+            ? e with { Metadata = new(null, null, "ShortcutConflict") { Conflict = conflict } } : e).ToArray() };
+        PathIndex.WriteDatabase(db, initial, null);
+        var next = new VolumeEnumeration([
+            new("q", [@"Q:\"], true), new("r", [@"R:\", @"U:\"], true),
+            new("t", [@"T:\", @"V:\", @"W:\"], true)
+        ], []);
+        var rebuilt = PathIndex.MonitorReconcileVolumes(db, next, source, Time.AddMinutes(1),
+            PathIndex.MonitorScope(initial), default);
+        Assert.Equal(conflict, Assert.Single(rebuilt.Entries, e => e.Path == LinkPath).Metadata?.Conflict);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void RemappedConflictCandidateDoesNotReuseMetadata(bool remapLinkInfo, bool reread)
+    {
+        using var fixture = new ConfinedFixture();
+        var db = fixture.FileAt("index.sqlite");
+        var source = new AliasListing();
+        var conflict = new ShortcutConflict(@"U:\Example.exe", @"V:\Example.exe");
+        var initial = PathIndex.BuildAllVolumes(new Volumes(
+            new("q", [@"Q:\"]), new("r", [@"R:\", @"U:\"]), new("t", [@"T:\", @"V:\"])), source, now: Time);
+        initial = initial with { Entries = initial.Entries.Select(e => e.Path == LinkPath
+            ? e with { Metadata = new(null, null, "ShortcutConflict") { Conflict = conflict } } : e).ToArray() };
+        PathIndex.WriteDatabase(db, initial, null);
+        var next = new VolumeEnumeration([
+            new("q", [@"Q:\"], true),
+            new("r", remapLinkInfo ? [@"R:\"] : [@"R:\", @"U:\", @"V:\"], true),
+            new("t", remapLinkInfo ? [@"T:\", @"U:\", @"V:\"] : [@"T:\"], true)
+        ], []);
+        var linkReads = 0;
+        IndexMetadata Read(PathIndexDocument _, IndexEntry entry)
+        {
+            if (entry.Path != LinkPath) return new(null, null, "PeEmpty");
+            linkReads++;
+            return new(null, @"T:\Updated.exe", null);
+        }
+        PathIndex.MonitorReconcileVolumes(db, next, source, Time.AddMinutes(1),
+            PathIndex.MonitorScope(initial), default, readMetadata: reread ? Read : null);
+        var saved = Assert.Single(PathIndex.Load(db).Entries, e => e.Path == LinkPath);
+        Assert.Equal(reread ? 1 : 0, linkReads);
+        Assert.Null(saved.Metadata?.Conflict);
+        if (reread) Assert.Equal(@"T:\Updated.exe", saved.Metadata?.ShortcutTarget);
+        else Assert.Null(saved.Metadata);
+    }
+
+    [Fact]
     public void CancellationBeforeLoadDoesNotOpenDatabase()
     {
         using var fixture = new ConfinedFixture();

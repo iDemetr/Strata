@@ -143,7 +143,9 @@ With `--metadata`, monitoring refreshes eligible EXE and LNK files within the sa
 roots at startup, after event loss and on reconnect. Verified live changes refresh
 the individual file. When the target mount changes hands, reconciliation
 discards the cached shortcut target and reads the shortcut again if metadata
-collection is enabled. Temporary read failures are retried at the next reconciliation.
+collection is enabled. For a shortcut with conflicting targets, a change to
+either target's mount invalidates the entire saved pair. Adding an unrelated
+mount preserves the conflict. Temporary read failures are retried at the next reconciliation.
 Stale or inaccessible entries remain uncertain.
 This option is independent of `--installers` consent and does not request manifest,
 registry or package inventory refresh.

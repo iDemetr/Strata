@@ -20,6 +20,8 @@ internal sealed class IndexedFileEvidenceLookup
     {
         resolver = scopes ?? new(index);
         topologyTime = index.AllVolumes ? index.Topology?.MappingSinceUtc : null;
+        blocked = index.Issues.Select(i => i.Path).Concat(index.Entries.Where(e => e.Stale && e.IsDirectory)
+            .Select(e => e.Path)).ToHashSet(Paths);
         executables = index.Entries.Where(e => !e.IsDirectory && e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             .ToDictionary(e => e.Path, Paths);
         links = index.Entries.Where(e => e.Metadata is { Conflict: null, ShortcutTarget: not null } m &&
@@ -31,9 +33,10 @@ internal sealed class IndexedFileEvidenceLookup
                 ResolveTarget(e.Metadata.Conflict.RelativePathCandidate) }
                 .Where(p => p != null).Distinct(Paths).Select(p => (Path: p!, Entry: e)))
             .ToLookup(c => c.Path, c => c.Entry, Paths);
-        blocked = index.Issues.Select(i => i.Path).Concat(index.Entries.Where(e => e.Stale && e.IsDirectory)
-            .Select(e => e.Path)).ToHashSet(Paths);
     }
+
+    internal string ResolveScope(string path, out bool available) =>
+        resolver.Resolve(path, out available, blocked.Count == 0 ? null : IsBlocked);
 
     private string? ResolveTarget(string target) => ResolveTarget(target, out _);
 
@@ -41,28 +44,27 @@ internal sealed class IndexedFileEvidenceLookup
     {
         available = false;
         if (!IndexMetadata.IsLocalExecutable(target)) return null;
-        try { return resolver.Resolve(target, out available); }
+        try { return ResolveScope(target, out available); }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException)
         { return null; }
     }
 
-    private bool Unblocked(string path)
+    private bool IsBlocked(string path)
     {
-        if (blocked.Count == 0) return true;
+        if (blocked.Count == 0) return false;
         for (string? p = path; p != null; p = Path.GetDirectoryName(p))
-            if (blocked.Contains(p)) return false;
-        return true;
+            if (blocked.Contains(p)) return true;
+        return false;
     }
 
     private bool Current(IndexEntry entry)
     {
-        if (entry.Stale || !Unblocked(entry.Path)) return false;
-        if (topologyTime == null) return true;
+        if (entry.Stale) return false;
+        if (topologyTime == null) return !IsBlocked(entry.Path);
         try
         {
-            var resolved = resolver.Resolve(entry.Path, out var available);
-            return available && (Paths.Equals(entry.Path, resolved) ||
-                Unblocked(resolved) && entry.LastSeenUtc >= topologyTime);
+            var resolved = ResolveScope(entry.Path, out var available);
+            return available && (Paths.Equals(entry.Path, resolved) || entry.LastSeenUtc >= topologyTime);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException)
         { return false; }
@@ -116,7 +118,7 @@ internal sealed class IndexedFileEvidenceLookup
     {
         var path = ResolveTarget(raw, out var available);
         if (path == null) return "InvalidTarget";
-        if (!available || !Unblocked(raw) || !Unblocked(path)) return "TargetStaleOrIncomplete";
+        if (!available) return "TargetStaleOrIncomplete";
         return !executables.TryGetValue(path, out var exe) ? "TargetNotIndexed" :
             !Current(exe) || !Paths.Equals(raw, path) && topologyTime != null &&
                 (link.LastSeenUtc < topologyTime || exe.LastSeenUtc < topologyTime)

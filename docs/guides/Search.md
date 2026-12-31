@@ -170,7 +170,10 @@ and shows its resolved indexed path when a saved mount alias differs.
 shortcuts to indexed executables. This does not verify the current mount or
 establish installation identity. Conflicting targets remain unresolved even
 if both resolve to the same path. Unavailable, stale or incomplete observations
-cannot corroborate a candidate. For an alias match, both the shortcut and
+cannot corroborate a candidate. A coverage gap at any intermediate mount
+blocks a recommendation through that alias. A fully observed direct path can
+still be evaluated without credit for the blocked shortcut.
+For an alias match, both the shortcut and
 executable observations must be at least as recent as the last change in
 volume identity, availability or mount paths. Checking an unchanged map
 keeps that evidence current. Older snapshots use the saved enumeration time.

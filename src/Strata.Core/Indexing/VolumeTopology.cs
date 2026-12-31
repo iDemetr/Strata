@@ -200,7 +200,8 @@ public static partial class PathIndex
 
         internal string Resolve(string scope) => Resolve(scope, out _);
 
-        internal string Resolve(string scope, out bool available) => Resolve(scope, out available, out _);
+        internal string Resolve(string scope, out bool available, Func<string, bool>? blocked = null) =>
+            Resolve(scope, out available, out _, blocked);
 
         internal bool ObservationCurrent(string raw, string resolved, DateTimeOffset seenUtc) =>
             seenUtc >= mappingSince || Paths.Equals(Path.TrimEndingDirectorySeparator(raw), resolved);

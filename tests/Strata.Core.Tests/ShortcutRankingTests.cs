@@ -165,6 +165,38 @@ public sealed class ShortcutRankingTests
     }
 
     [Fact]
+    public void BlockedIntermediateMountCannotCorroborateOrRecommendThroughAlias()
+    {
+        const string middle = @"T:\Bridge";
+        const string rawFolder = @"U:\Bridge\Mounted\Orbit";
+        var index = MountedIndex(Link("Nested", rawFolder + @"\Orbit.exe"));
+        index = index with
+        {
+            Roots = [Root, Links, middle],
+            Topology = new(TopologyTime, [
+                new("fiction-programs", [Root, middle + @"\Mounted"], Root, true, TopologyTime, null),
+                new("fiction-links", [Links], Links, true, TopologyTime, null),
+                new("bridge", [middle, @"U:\Bridge"], middle, true, TopologyTime, null)
+            ], []),
+            Entries = [.. index.Entries, new(middle, true, null, TopologyTime, false)]
+        };
+        Assert.Single(new IndexedFileEvidenceLookup(index).CurrentShortcuts(Exe));
+        Assert.Equal(Exe, IndexedRecognition.Recommend(index, rawFolder).RecommendedTarget);
+
+        var blocked = index with { Issues = [new(middle, "AccessDenied")] };
+        Assert.Empty(new IndexedFileEvidenceLookup(blocked).CurrentShortcuts(Exe));
+        Assert.Equal("TargetStaleOrIncomplete", Assert.Single(IndexedRecognition.Evidence(blocked, "Nested.lnk"),
+            e => e.Path == Links + @"\Nested.lnk").Status);
+        Assert.Throws<InvalidOperationException>(() => IndexedRecognition.Recommend(blocked, rawFolder));
+        var batch = IndexedRecognition.RecommendAll(blocked, [rawFolder]);
+        Assert.NotNull(Assert.Single(batch, r => r.Folder == rawFolder).Blocked);
+        var direct = Assert.Single(batch, r => r.Folder == Folder).Recommendation;
+        Assert.Equal(Exe, direct!.RecommendedTarget);
+        Assert.Equal(Assert.Single(LaunchRanking.Explain(Entry()).Alternatives).Score,
+            Assert.Single(direct.Alternatives).Score);
+    }
+
+    [Fact]
     public void SeparateRootDirectLinksAddOnlyTwoPoints()
     {
         var baseline = LaunchRanking.Explain(Entry());

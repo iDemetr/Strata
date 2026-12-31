@@ -41,15 +41,17 @@ public static class IndexedRecognition
         Recommend(index, folder, PluginSettings.Current);
 
     internal static LaunchRecommendation Recommend(PathIndexDocument index, string folder, PluginSettings settings)
-        => RecommendCore(index, ResolveFolder(new PathIndex.SavedScopeResolver(index), folder), settings,
-            index.Entries, null);
+    {
+        var lookup = new IndexedFileEvidenceLookup(index);
+        return RecommendCore(index, ResolveFolder(lookup, folder), settings, index.Entries, lookup);
+    }
 
-    private static string ResolveFolder(PathIndex.SavedScopeResolver scopes, string folder)
+    private static string ResolveFolder(IndexedFileEvidenceLookup lookup, string folder)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folder);
         if (!Path.IsPathFullyQualified(folder)) throw new ArgumentException("Expected an absolute indexed folder.");
-        folder = scopes.Resolve(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), out var available);
-        if (!available) throw new InvalidOperationException("Volume unavailable for the selected folder.");
+        folder = lookup.ResolveScope(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), out var available);
+        if (!available) throw new InvalidOperationException("Volume unavailable or coverage incomplete for the selected folder.");
         return folder;
     }
 
@@ -58,8 +60,7 @@ public static class IndexedRecognition
     {
         ArgumentNullException.ThrowIfNull(index);
         var settings = PluginSettings.Current;
-        var scopes = new PathIndex.SavedScopeResolver(index);
-        var lookup = new IndexedFileEvidenceLookup(index, scopes);
+        var lookup = new IndexedFileEvidenceLookup(index);
         var folders = index.Entries.Where(e => !e.IsDirectory && e.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             .Select(e => Path.GetDirectoryName(e.Path)).OfType<string>()
             .Concat(additionalFolders ?? []).Distinct(Paths).Order(Paths).ToArray();
@@ -70,7 +71,7 @@ public static class IndexedRecognition
         {
             try
             {
-                var folder = ResolveFolder(scopes, folders[i]);
+                var folder = ResolveFolder(lookup, folders[i]);
                 requests.Add((i, folder));
                 buckets.TryAdd(folder, []);
             }
@@ -119,7 +120,7 @@ public static class IndexedRecognition
     }
 
     private static LaunchRecommendation RecommendCore(PathIndexDocument index, string folder,
-        PluginSettings settings, IEnumerable<IndexEntry> entries, IndexedFileEvidenceLookup? savedLookup)
+        PluginSettings settings, IEnumerable<IndexEntry> entries, IndexedFileEvidenceLookup lookup)
     {
         var supportDirectories = settings.Recognition.SupportDirectories;
         var ancestors = Ancestors(folder).ToArray();
@@ -196,7 +197,6 @@ public static class IndexedRecognition
                     candidates[i] = candidates[i] with { LaunchLocation = false };
         var observation = ApplicationDiscovery.Recognize(new(folder, candidates, Math.Max(1, scope.Count - 1)), settings);
         var ranking = LaunchRanking.Explain(observation, settings);
-        var lookup = savedLookup ?? new IndexedFileEvidenceLookup(index);
         var metadata = new Dictionary<string, ExecutableMetadata>(Paths);
         foreach (var alternative in ranking.Alternatives)
             if (lookup.CurrentPe(alternative.Path) is { } pe) metadata[alternative.Path] = pe;
