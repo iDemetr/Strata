@@ -143,6 +143,14 @@ public sealed partial class ModuleRegistry
     }
     public ModuleSource[] MonitorSources() => Active<IMonitoringModule>().SelectMany(m => m.Sources()).ToArray();
 
+    internal Func<string, DiscoveryResult> HistoryDiscovery()
+    {
+        var history = Require<ICollectionHistoryModule>();
+        if (!Active<ICandidateSource>().Any())
+            throw new InvalidOperationException("No candidate source is enabled.");
+        return root => history.Discover(root, this);
+    }
+
     public ModuleSuggestion[] Suggest(string directory)
     {
         var observation = FolderObservation.Read(directory);

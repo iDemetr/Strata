@@ -2,6 +2,7 @@ using System.Text.Json;
 using CORE.Helpers;
 using CORE.Library;
 using CORE.Logic.Detectors;
+using CORE.Modules;
 
 namespace CORE.History;
 
@@ -58,12 +59,14 @@ public static partial class CollectionHistory
     }
 
     /// <summary>The first successful scan reports every discovered path as added.</summary>
-    public static CollectionDelta Update(string root, string historyPath, string? catalogPath = null) =>
-        UpdateCore([root], historyPath, false, catalogPath);
+    public static CollectionDelta Update(string root, string historyPath, string? catalogPath = null,
+        ModuleRegistry? modules = null) =>
+        UpdateCore([root], historyPath, false, catalogPath, modules: modules);
 
     /// <summary>Explicitly compares a fixed set of collection roots as one transaction.</summary>
-    public static CollectionDelta UpdateRoots(IEnumerable<string> roots, string historyPath, string? catalogPath = null) =>
-        UpdateCore(roots, historyPath, true, catalogPath);
+    public static CollectionDelta UpdateRoots(IEnumerable<string> roots, string historyPath, string? catalogPath = null,
+        ModuleRegistry? modules = null) =>
+        UpdateCore(roots, historyPath, true, catalogPath, modules: modules);
 
     internal static CollectionDelta UpdateRootsForTest(IEnumerable<string> roots, string historyPath,
         Func<string[], (InstallationObservation[] Products, HashSet<string> Unresolved)> observe) =>
@@ -88,7 +91,8 @@ public static partial class CollectionHistory
     }
 
     private static CollectionDelta UpdateCore(IEnumerable<string> roots, string historyPath, bool multiRoot, string? catalogPath,
-        Func<string[], (InstallationObservation[] Products, HashSet<string> Unresolved)>? observe = null)
+        Func<string[], (InstallationObservation[] Products, HashSet<string> Unresolved)>? observe = null,
+        ModuleRegistry? modules = null)
     {
         ArgumentNullException.ThrowIfNull(roots);
         ArgumentException.ThrowIfNullOrWhiteSpace(historyPath);
@@ -96,6 +100,12 @@ public static partial class CollectionHistory
         if (selected.Length == 0)
             throw new ArgumentException("Укажите хотя бы одну коллекцию.", nameof(roots));
         historyPath = Path.GetFullPath(historyPath);
+        var discoveryEvidence = new List<DiscoveryEvidenceObservation>();
+        if (observe == null)
+        {
+            var discover = (modules ?? ModuleRegistry.CreateBundled()).HistoryDiscovery();
+            observe = paths => Observe(paths, discoveryEvidence, discover);
+        }
 
         // A failed root invalidates the entire observation. Never recreate a missing collection.
         foreach (var root in selected)
@@ -112,8 +122,7 @@ public static partial class CollectionHistory
         if (history.CatalogPath != null && !Paths.Equals(history.CatalogPath, catalogPath))
             throw new InvalidOperationException("Use the same catalog for subsequent snapshots.");
         var previous = history.Snapshots.LastOrDefault();
-        var discoveryEvidence = new List<DiscoveryEvidenceObservation>();
-        var (observations, unresolvedPaths) = observe == null ? Observe(selected, discoveryEvidence) : observe(selected);
+        var (observations, unresolvedPaths) = observe(selected);
         var previousKnown = (previous?.Installations ?? []).Concat(previous?.UnresolvedInstallations ?? []).ToArray();
         var changes = new List<IdentityChange>();
         var catalog = catalogPath == null ? [] : CatalogStore.Read(catalogPath)
@@ -196,14 +205,14 @@ public static partial class CollectionHistory
     }
 
     private static (InstallationObservation[] Products, HashSet<string> Unresolved) Observe(string[] roots,
-        List<DiscoveryEvidenceObservation> evidence)
+        List<DiscoveryEvidenceObservation> evidence, Func<string, DiscoveryResult> discover)
     {
         var products = new Dictionary<string, InstallationObservation>(Paths);
         var redirects = new List<(string Alias, string Target)>();
         var unresolved = new HashSet<string>(Paths);
         foreach (var root in roots)
         {
-            var discovery = ApplicationDiscovery.Discover(new[] { root });
+            var discovery = discover(root);
             evidence.AddRange(discovery.Entries.Select(e =>
                 new DiscoveryEvidenceObservation(e.Path, e.Disposition, e.Uncertainty, e.ProductHypotheses)));
             foreach (var entry in discovery.Entries.Where(e => e.Status == DiscoveryStatus.InsufficientEvidence))
