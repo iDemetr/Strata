@@ -79,6 +79,50 @@ public sealed class InstallerTraceEvidenceTests
         Assert.Equal(T(5), report.ConsentUtc);
     }
 
+    [Theory]
+    [InlineData(0, "Supersede")]
+    [InlineData(2, "Create")]
+    [InlineData(3, "Overwrite")]
+    public void SuccessfulFileCreateCompletionsPreserveDisposition(int information, string operation)
+    {
+        var trace = NewTrace();
+        trace.FileBegin(1, 10, T(6), "file", true);
+        trace.FileEnd(1, T(7), 0, (ulong)information);
+        var file = Assert.Single(trace.Snapshot("Stopped").Files);
+        Assert.Equal("file", file.Path);
+        Assert.Equal(operation, file.Operation);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(99)]
+    public void NonCreatingDirectoryCompletionsAreNotEvidence(int information)
+    {
+        var trace = NewTrace();
+        trace.FileBegin(1, 10, T(6), "directory", true, true);
+        trace.FileEnd(1, T(7), 0, (ulong)information);
+        Assert.Empty(trace.Snapshot("Stopped").Files);
+    }
+
+    [Theory]
+    [InlineData(0, 1, true)]
+    [InlineData(0, 5, true)]
+    [InlineData(0, 4, true)]
+    [InlineData(0, 99, true)]
+    [InlineData(unchecked((int)0xC0000022), 0, true)]
+    [InlineData(unchecked((int)0xC0000022), 3, true)]
+    [InlineData(unchecked((int)0xC0000022), 2, true)]
+    [InlineData(0, 0, false)]
+    public void InvalidCompletionsAndEmptyWritesAreNotEvidence(int status, int information, bool create)
+    {
+        var trace = NewTrace();
+        trace.FileBegin(1, 10, T(6), "file", create);
+        trace.FileEnd(1, T(7), status, (ulong)information);
+        Assert.Empty(trace.Snapshot("Stopped").Files);
+    }
+
     [Fact]
     public void ReusedPidCannotInheritAttribution()
     {

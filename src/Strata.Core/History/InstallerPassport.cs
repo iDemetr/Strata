@@ -53,7 +53,7 @@ public static partial class CollectionHistory
         {
             if (file == null || file.ProcessId <= 0 || file.Time < previous ||
                 string.IsNullOrWhiteSpace(file.Path) || file.Path.Length > 32767 ||
-                file.Time > cutoff || file.Operation is not ("Create" or "Write" or "DirectoryCreated"))
+                file.Time > cutoff || file.Operation is not ("Create" or "Write" or "DirectoryCreated" or "Supersede" or "Overwrite"))
                 return false;
             if (report.Processes != null &&
                 (!processes.TryGetValue(file.ProcessId, out var process) ||

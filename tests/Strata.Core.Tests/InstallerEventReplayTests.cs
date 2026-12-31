@@ -262,6 +262,44 @@ public sealed class InstallerEventReplayTests
     }
 
     [Fact]
+    public void SupersedeAndOverwriteCompletionsReachConfirmedPassport()
+    {
+        using var fixture = new ConfinedFixture();
+        fixture.DirectoryAt("apps");
+        fixture.DirectoryAt("apps/One");
+        fixture.Write("apps/One/One.exe", Encoding.UTF8.GetBytes("fictional one"));
+        var catalog = fixture.FileAt("catalog.json");
+        var history = fixture.FileAt("history.json");
+        CatalogStore.Initialize(catalog);
+        var app = CatalogStore.Add(catalog, fixture.PathFor("apps/One"), "One.exe");
+        CollectionHistory.Update(fixture.PathFor("apps"), history, catalog);
+
+        var r = new Replay();
+        r.Create(3, 10, 1, 11, @"X:\Fiction\superseded");
+        r.End(4, 1, 0); // FILE_SUPERSEDED
+        r.StartChild(5, 20, 10);
+        r.Create(6, 20, 2, 12, @"X:\Fiction\overwritten");
+        r.End(7, 2, 3); // FILE_OVERWRITTEN
+        r.StartChild(8, 30, 99);
+        r.Create(9, 30, 3, 13, @"X:\Fiction\unrelated");
+        r.End(10, 3, 3);
+        r.Stop(11, 20);
+        r.Stop(12, 10);
+        r.State.Complete();
+        Assert.True(r.State.Stop(T(13)));
+        var report = r.Report();
+        Assert.Equal("Stopped", report.Status);
+        Assert.Empty(report.Gaps);
+        Assert.Equal(new[] { "Supersede", "Overwrite" }, report.Files.Select(f => f.Operation));
+        Assert.Equal(new[] { 10, 20 }, report.Files.Select(f => f.ProcessId));
+        Assert.True(PassportCommands.Run(["passport", "installer", history, app.Id.ToString(), "--confirm"],
+            new StringReader(JsonSerializer.Serialize(report))));
+        var saved = Assert.Single(CollectionHistory.ShowPassport(history, app.Id).InstallerEvidence);
+        Assert.Equal(app.Sha256, saved.CatalogSha256);
+        Assert.Equal(report.Files.ToArray(), saved.Report.Files.ToArray());
+    }
+
+    [Fact]
     public void ReusedProcessIdCannotExtendOrWriteToTheTree()
     {
         var r = new Replay();

@@ -137,21 +137,28 @@ public sealed class InstallerTraceEvidence
     public void FileEnd(ulong irp, DateTimeOffset time, int status, ulong information)
     {
         if (!Accept(time) || !pending.Remove(irp, out var request)) return;
-        // NTSTATUS success and FILE_CREATED are both required for a new file.
-        // FILE_OPENED and overwrite results do not prove creation.
         if (status != 0)
         {
             gaps.Add("File request failed");
             return;
         }
-        if (request.Create ? information != 2 : information == 0) return;
+        // Information is a create result for opens and a byte count for writes.
+        var operation = (request.Create, request.Directory, information) switch
+        {
+            (true, false, 0) => "Supersede",
+            (true, false, 2) => "Create",
+            (true, true, 2) => "DirectoryCreated",
+            (true, false, 3) => "Overwrite",
+            (false, false, > 0) => "Write",
+            _ => null
+        };
+        if (operation == null) return;
         if (files.Count >= MaxFiles)
         {
             Gap("File evidence limit reached", time);
             return;
         }
-        files.Add(new(request.Path, request.Pid, time,
-            request.Directory ? "DirectoryCreated" : request.Create ? "Create" : "Write"));
+        files.Add(new(request.Path, request.Pid, time, operation));
     }
 
     public void Gap(string reason, DateTimeOffset time)

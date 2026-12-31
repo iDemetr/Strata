@@ -137,7 +137,8 @@ internal sealed class InstallerEventDecoder(InstallerTraceEvidence evidence, Act
             if (opens.Remove(irp, out var open))
             {
                 pendingObjects.Remove(open.Object);
-                if (status == 0 && info is 0 or 1 or 2 or 3 or 4 or 5)
+                // FILE_EXISTS and FILE_DOES_NOT_EXIST do not establish an open handle.
+                if (status == 0 && info is 0 or 1 or 2 or 3)
                 {
                     if (paths.Count >= 100000) { Gap("File object limit reached"); return; }
                     paths[open.Object] = (open.Path, open.Sequence);

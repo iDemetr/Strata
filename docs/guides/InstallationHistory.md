@@ -115,6 +115,13 @@ recorded process lifetime. New attachments with a session ID require a process
 tree. Legacy imports without a session ID may omit the tree only when all events
 belong to the root. Previously stored evidence remains readable.
 
+An installer can change a file without a separate write. For a successful
+[Windows create request](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwcreatefile),
+the report distinguishes a new file (`Create`), a new directory (`DirectoryCreated`),
+replacement of an existing file (`Supersede`) and overwriting it (`Overwrite`).
+Opening an existing file adds no change. A separate successful transfer of
+one or more bytes adds a `Write` event.
+
 A rename affecting a known tracked file object makes the trace incomplete.
 A rename through another handle with the same nonzero `FileKey` invalidates the
 old path attribution for subsequent writes. Without a key, the handles cannot

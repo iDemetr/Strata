@@ -97,6 +97,21 @@ public sealed class InstallerObjectReuseTests
         Assert.DoesNotContain(replay.Report().Files, f => f.Operation == "Write");
     }
 
+    [Theory]
+    [InlineData(4UL)]
+    [InlineData(5UL)]
+    [InlineData(6UL)]
+    public void ExistenceResultsAndUnknownValuesCannotEstablishAWritePath(ulong result)
+    {
+        var replay = new Replay();
+        replay.Create(1, 10, 1, 11, @"X:\Fiction\probe");
+        replay.End(2, 1, info: result);
+        replay.Write(3, 2, 11);
+        replay.End(4, 2);
+        Assert.Empty(replay.Report().Files);
+        Assert.Contains("Write path unavailable", replay.Report().Gaps);
+    }
+
     [Fact]
     public void SuccessfulOpenCanEstablishObjectPath()
     {
