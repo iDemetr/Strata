@@ -77,7 +77,7 @@ public static partial class PathIndex
                 if (entry.Metadata != null)
                 {
                     changed ??= (IndexEntry[])rebuilt.Entries.Clone();
-                    changed[i] = entry with { Metadata = null };
+                    changed[i] = entry.WithoutMetadata(entry.Path);
                 }
                 continue;
             }

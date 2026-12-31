@@ -1,11 +1,40 @@
 namespace CORE.Indexing;
 
 public enum IndexSearchMode { Name, Path }
+public enum MetadataAbsence { Unknown, NotRequested, Invalidated }
 public sealed record IndexEntry(string Path, bool IsDirectory, DateTimeOffset? LastWriteUtc,
     DateTimeOffset LastSeenUtc, bool Stale, long? SizeBytes = null)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public IndexMetadata? Metadata { get; init; }
+    public IndexMetadata? Metadata
+    {
+        get;
+        init
+        {
+            field = value;
+            if (value != null) MissingMetadata = MetadataAbsence.Unknown;
+        }
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public MetadataAbsence MissingMetadata { get; init; }
+
+    internal static MetadataAbsence ListingOutcome(string path, bool directory, IndexEntry? previous = null)
+    {
+        if (directory || !(path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+            path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))) return MetadataAbsence.Unknown;
+        return previous?.Metadata != null || previous?.MissingMetadata == MetadataAbsence.Invalidated
+            ? MetadataAbsence.Invalidated : MetadataAbsence.NotRequested;
+    }
+
+    internal IndexEntry WithoutMetadata(string path) => this with
+    {
+        Path = path, Metadata = null, MissingMetadata = ListingOutcome(path, IsDirectory, this)
+    };
+
+    internal bool ValidMetadata() => MissingMetadata == MetadataAbsence.Unknown
+        ? IndexMetadata.Valid(Path, Metadata)
+        : Metadata == null && Enum.IsDefined(MissingMetadata) && ListingOutcome(Path, IsDirectory) != MetadataAbsence.Unknown;
 }
 public sealed record IndexNode(string Path, bool IsDirectory, DateTimeOffset? LastWriteUtc, bool IsRedirect = false,
     long? SizeBytes = null);
@@ -274,7 +303,8 @@ public static partial class PathIndex
                     issues.Add(new(node.Path, "RedirectSkipped"));
                     continue;
                 }
-                entries[node.Path] = new(node.Path, node.IsDirectory, node.LastWriteUtc, timestamp, false, node.SizeBytes);
+                entries[node.Path] = new(node.Path, node.IsDirectory, node.LastWriteUtc, timestamp, false, node.SizeBytes)
+                { MissingMetadata = IndexEntry.ListingOutcome(node.Path, node.IsDirectory) };
                 if (!node.IsDirectory) progress.Files++;
                 if (node.IsDirectory) Enqueue(node.Path);
             }
@@ -289,7 +319,14 @@ public static partial class PathIndex
         {
             progress.Check();
             progress.Tick();
-            if (entries.ContainsKey(old.Path) || Excluded(old.Path, excluded) ||
+            if (entries.TryGetValue(old.Path, out var current))
+            {
+                if (current.MissingMetadata == MetadataAbsence.NotRequested &&
+                    (old.Metadata != null || old.MissingMetadata == MetadataAbsence.Invalidated))
+                    entries[old.Path] = current with { MissingMetadata = MetadataAbsence.Invalidated };
+                continue;
+            }
+            if (Excluded(old.Path, excluded) ||
                 !selected.Any(root => Within(old.Path, root))) continue;
             var ancestor = old.Path;
             while (ancestor != null)

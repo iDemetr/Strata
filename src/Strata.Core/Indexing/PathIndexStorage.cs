@@ -91,7 +91,7 @@ public static partial class PathIndex
     {
         if (entry == null || !Canonical(entry.Path) || entry.LastSeenUtc == default ||
             entry.SizeBytes is < 0 || entry.IsDirectory && (entry.SizeBytes != null || entry.Metadata != null) ||
-            !IndexMetadata.Valid(entry.Path, entry.Metadata)) return false;
+            !entry.ValidMetadata()) return false;
         foreach (var root in roots)
             if (Within(entry.Path, root)) return true;
         return false;

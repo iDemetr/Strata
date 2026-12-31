@@ -100,7 +100,8 @@ public static partial class PathIndex
                         throw new ArgumentException("EmptyDirectory applies only to directory creation.");
                     RequireParent(path);
                     if (entries.ContainsKey(path)) throw new InvalidOperationException("Path already exists.");
-                    entries.Add(path, new(path, created.IsDirectory, created.LastWriteUtc, timestamp, false, created.SizeBytes));
+                    entries.Add(path, new(path, created.IsDirectory, created.LastWriteUtc, timestamp, false, created.SizeBytes)
+                    { MissingMetadata = IndexEntry.ListingOutcome(path, created.IsDirectory) });
                     // A directory creation does not establish that its contents were observed.
                     if (created.IsDirectory && change.EmptyDirectory != true)
                     {
@@ -113,7 +114,8 @@ public static partial class PathIndex
                     if (!entries.TryGetValue(path, out var old) || old.IsDirectory != modified.IsDirectory)
                         throw new InvalidOperationException("Modification requires a known path of the same kind.");
                     entries[path] = old with { LastWriteUtc = modified.LastWriteUtc, LastSeenUtc = timestamp,
-                        SizeBytes = modified.SizeBytes, Metadata = null };
+                        SizeBytes = modified.SizeBytes, Metadata = null,
+                        MissingMetadata = IndexEntry.ListingOutcome(path, old.IsDirectory, old) };
                     break;
                 case IndexChangeKind.Delete:
                     if (!entries.TryGetValue(path, out var deleted)) throw new InvalidOperationException("Unknown path.");
@@ -138,7 +140,7 @@ public static partial class PathIndex
                     RequireParent(destination);
                     var moving = moved.IsDirectory ? entries.Values.Where(e => Within(e.Path, path)).ToArray() : [moved];
                     // A relative shortcut can resolve differently after a move. Re-observe before reuse.
-                    var rebased = moving.Select(e => e with { Path = destination + e.Path[path.Length..], Metadata = null }).ToArray();
+                    var rebased = moving.Select(e => e.WithoutMetadata(destination + e.Path[path.Length..])).ToArray();
                     var movingPaths = moving.Select(e => e.Path).ToHashSet(Paths);
                     if (rebased.Any(e => entries.ContainsKey(e.Path) && !movingPaths.Contains(e.Path)) ||
                         rebased.Select(e => e.Path).Distinct(Paths).Count() != rebased.Length)

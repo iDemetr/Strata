@@ -104,6 +104,18 @@ public static partial class PathIndex
         return (document, revision);
     }
 
+    // Legacy NULL has no provenance. JSON strings mark known absence and
+    // cannot be mistaken for an observed metadata object.
+    private const string NotRequested = "\"NotRequested\"";
+    private const string Invalidated = "\"Invalidated\"";
+
+    private static object StoredMetadata(IndexEntry entry) => entry.MissingMetadata switch
+    {
+        MetadataAbsence.NotRequested => NotRequested,
+        MetadataAbsence.Invalidated => Invalidated,
+        _ => entry.Metadata == null ? DBNull.Value : JsonSerializer.Serialize(entry.Metadata, Json)
+    };
+
     private static IndexEntry ReadEntry(SqliteDataReader reader)
     {
         var directory = reader.GetInt64(1);
@@ -112,11 +124,16 @@ public static partial class PathIndex
             throw new InvalidDataException("Invalid index database entry.");
         DateTimeOffset ParseDate(int ordinal) => DateTimeOffset.ParseExact(reader.GetString(ordinal),
             "O", CultureInfo.InvariantCulture, DateTimeStyles.None);
-        return new(reader.GetString(0), directory == 1, reader.IsDBNull(2) ? null : ParseDate(2),
-            ParseDate(3), stale == 1, reader.IsDBNull(5) ? null : reader.GetInt64(5))
+        var entry = new IndexEntry(reader.GetString(0), directory == 1, reader.IsDBNull(2) ? null : ParseDate(2),
+            ParseDate(3), stale == 1, reader.IsDBNull(5) ? null : reader.GetInt64(5));
+        if (reader.IsDBNull(6)) return entry;
+        var stored = reader.GetString(6);
+        return stored switch
         {
-            Metadata = reader.IsDBNull(6) ? null : JsonSerializer.Deserialize<IndexMetadata>(reader.GetString(6), Json)
-                ?? throw new InvalidDataException("Invalid index entry metadata.")
+            NotRequested => entry with { MissingMetadata = MetadataAbsence.NotRequested },
+            Invalidated => entry with { MissingMetadata = MetadataAbsence.Invalidated },
+            _ => entry with { Metadata = JsonSerializer.Deserialize<IndexMetadata>(stored, Json)
+                ?? throw new InvalidDataException("Invalid index entry metadata.") }
         };
     }
 
@@ -424,7 +441,7 @@ public static partial class PathIndex
                     (old.LastWriteUtc is { } oldWrite
                         ? entry.LastWriteUtc is { } newWrite && oldWrite.EqualsExact(newWrite)
                         : entry.LastWriteUtc == null) &&
-                    old.SizeBytes == entry.SizeBytes && old.Metadata == entry.Metadata &&
+                    old.SizeBytes == entry.SizeBytes && old.Metadata == entry.Metadata && old.MissingMetadata == entry.MissingMetadata &&
                     !old.LastSeenUtc.EqualsExact(entry.LastSeenUtc))
                 {
                     if (seenCount > 0 && !seenTime.EqualsExact(entry.LastSeenUtc)) FlushSeen();
@@ -449,7 +466,7 @@ public static partial class PathIndex
                 command.Parameters["$seen"].Value = entry.LastSeenUtc.ToString("O", CultureInfo.InvariantCulture);
                 command.Parameters["$stale"].Value = entry.Stale ? 1 : 0;
                 command.Parameters["$size"].Value = entry.SizeBytes as object ?? DBNull.Value;
-                command.Parameters["$metadata"].Value = entry.Metadata == null ? DBNull.Value : JsonSerializer.Serialize(entry.Metadata, Json);
+                command.Parameters["$metadata"].Value = StoredMetadata(entry);
                 command.ExecuteNonQuery();
                 progress?.Saved();
             }

@@ -7,7 +7,13 @@ public sealed record CoverageCounts(long Files, long Directories, long KnownByte
     long ExeFiles, long PeMetadataFiles, long ShortcutFiles, long ShortcutTargets);
 public sealed record MetadataCounts(long ExeCollected, long ExeMissing, long PeUnavailable, long PeEmpty,
     long ExeChangedDuringRead, long ShortcutCollected, long ShortcutMissing, long ShortcutUnavailable,
-    long ShortcutUnsupported, long ShortcutTooLarge, long ShortcutChangedDuringRead, long ShortcutConflict);
+    long ShortcutUnsupported, long ShortcutTooLarge, long ShortcutChangedDuringRead, long ShortcutConflict)
+{
+    public long ExeNotRequested { get; init; }
+    public long ShortcutNotRequested { get; init; }
+    public long ExeInvalidated { get; init; }
+    public long ShortcutInvalidated { get; init; }
+}
 public sealed record MetadataCoverage(MetadataCounts Fresh, MetadataCounts Stale);
 public sealed record CoverageRole(string Role, CoverageCounts Fresh, CoverageCounts Stale)
 {
@@ -32,18 +38,25 @@ public sealed record IndexCoverageReport(string? RequestedPath, string Scope, bo
 
 public static partial class PathIndex
 {
-    // Missing means no saved observation. It cannot establish whether enrichment
-    // was requested, since a changed file can lose its previous observation.
+    // Missing is reserved for snapshots without an explicit absence reason.
     private enum MetadataOutcome
     {
         ExeCollected, ExeMissing, PeUnavailable, PeEmpty, ExeChangedDuringRead,
         ShortcutCollected, ShortcutMissing, ShortcutUnavailable, ShortcutUnsupported,
-        ShortcutTooLarge, ShortcutChangedDuringRead, ShortcutConflict
+        ShortcutTooLarge, ShortcutChangedDuringRead, ShortcutConflict,
+        ExeNotRequested, ShortcutNotRequested, ExeInvalidated, ShortcutInvalidated
     }
 
     private static MetadataOutcome? MetadataOutcomeFor(IndexEntry entry, ReadOnlySpan<char> extension)
     {
         if (entry.IsDirectory) return null;
+        if (entry.MissingMetadata != MetadataAbsence.Unknown)
+        {
+            var exe = extension.Equals(".exe", StringComparison.OrdinalIgnoreCase);
+            return entry.MissingMetadata == MetadataAbsence.Invalidated
+                ? (exe ? MetadataOutcome.ExeInvalidated : MetadataOutcome.ShortcutInvalidated)
+                : (exe ? MetadataOutcome.ExeNotRequested : MetadataOutcome.ShortcutNotRequested);
+        }
         var metadata = entry.Metadata;
         if (extension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
             return metadata == null ? MetadataOutcome.ExeMissing : metadata.Pe != null ? MetadataOutcome.ExeCollected : metadata.Issue switch
@@ -78,7 +91,13 @@ public static partial class PathIndex
             Count(MetadataOutcome.ShortcutCollected), Count(MetadataOutcome.ShortcutMissing),
             Count(MetadataOutcome.ShortcutUnavailable), Count(MetadataOutcome.ShortcutUnsupported),
             Count(MetadataOutcome.ShortcutTooLarge), Count(MetadataOutcome.ShortcutChangedDuringRead),
-            Count(MetadataOutcome.ShortcutConflict));
+            Count(MetadataOutcome.ShortcutConflict))
+        {
+            ExeNotRequested = Count(MetadataOutcome.ExeNotRequested),
+            ShortcutNotRequested = Count(MetadataOutcome.ShortcutNotRequested),
+            ExeInvalidated = Count(MetadataOutcome.ExeInvalidated),
+            ShortcutInvalidated = Count(MetadataOutcome.ShortcutInvalidated)
+        };
     }
 
     private sealed class CoverageCounter
@@ -257,7 +276,7 @@ public static partial class PathIndex
     {
         if (!Canonical(entry.Path) || entry.LastSeenUtc == default || entry.SizeBytes is < 0 ||
             entry.IsDirectory && (entry.SizeBytes != null || entry.Metadata != null) ||
-            !IndexMetadata.Valid(entry.Path, entry.Metadata))
+            !entry.ValidMetadata())
             throw new InvalidDataException("Invalid index entry.");
         return roots.FirstOrDefault(r => Within(entry.Path, r))
             ?? throw new InvalidDataException("Index entry outside selected roots.");

@@ -145,7 +145,8 @@ internal sealed class IndexedFileEvidenceLookup
             return new(entry.Path, state, [DescribeTarget("Recorded shortcut target: ", target)]);
         }
         var status = !current ? "StaleOrIncomplete" : entry.Metadata?.Issue
-            ?? (entry.Metadata == null ? "NotCollected" : "Observed");
+            ?? (entry.Metadata != null ? "Observed" : entry.MissingMetadata == MetadataAbsence.Unknown
+                ? "NotCollected" : entry.MissingMetadata.ToString());
         var reasons = entry.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
             ? ForExecutable(entry.Path, Path.GetFileName(Path.GetDirectoryName(entry.Path)) ?? "").ToArray()
             : Array.Empty<string>();

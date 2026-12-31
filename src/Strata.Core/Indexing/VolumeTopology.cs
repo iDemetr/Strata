@@ -122,7 +122,7 @@ public sealed record VolumeTopology(DateTimeOffset EnumeratedUtc, IndexedVolume[
             var path = relative == "." ? volume.Root : Path.GetFullPath(Path.Combine(volume.Root, relative));
             if (!StringComparer.OrdinalIgnoreCase.Equals(after.Owner(path).Volume?.Identity, volume.Identity)) return null;
             return StringComparer.OrdinalIgnoreCase.Equals(path, entry.Path) ? entry :
-                entry with { Path = path, Metadata = null, Stale = true };
+                entry.WithoutMetadata(path) with { Stale = true };
         }
     }
 

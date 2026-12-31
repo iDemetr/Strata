@@ -107,8 +107,18 @@ describe the whole requested scope even on an empty page. Path gap and issue lis
 bounded to 1000. Saved shortcut relationships remain unverified or conflicting.
 For EXE and LNK files, `MetadataOutcome` names the corresponding bucket in
 `index coverage`. For example, `PeUnavailable` records an unsuccessful read.
-`ExeMissing` or `ShortcutMissing` only indicates that no metadata was saved.
-The file may have changed since enrichment or enrichment may never have run.
+For files without saved metadata, the outcome distinguishes three cases.
+
+| EXE or shortcut outcome | Meaning |
+| --- | --- |
+| `ExeNotRequested`, `ShortcutNotRequested` | The listing recorded the file without requesting a metadata read for it. |
+| `ExeInvalidated`, `ShortcutInvalidated` | An earlier observation was discarded, for example after a move, modification or plain refresh. This does not prove that the contents changed. |
+| `ExeMissing`, `ShortcutMissing` | The saved row has no absence reason. Older snapshots can contain these rows. |
+
+Enriching a file replaces its absence reason with the read outcome. Older
+Strata builds that expect only metadata objects or null cannot read rows with
+the new absence markers. Use the same or a newer build for subsequent reads.
+
 Pages do not establish ownership. Refreshing between requests can change ordering
 and totals. See [offline corroboration](Corroboration.md) for supplied evidence.
 

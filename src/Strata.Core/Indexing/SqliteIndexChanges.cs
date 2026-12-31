@@ -139,7 +139,7 @@ public static partial class PathIndex
                 command.Parameters["$seen"].Value = entry.LastSeenUtc.ToString("O", CultureInfo.InvariantCulture);
                 command.Parameters["$stale"].Value = entry.Stale ? 1 : 0;
                 command.Parameters["$size"].Value = entry.SizeBytes as object ?? DBNull.Value;
-                command.Parameters["$metadata"].Value = entry.Metadata == null ? DBNull.Value : JsonSerializer.Serialize(entry.Metadata, Json);
+                command.Parameters["$metadata"].Value = StoredMetadata(entry);
                 command.ExecuteNonQuery();
             }
             var nextRevision = Guid.NewGuid().ToString("N");
