@@ -24,6 +24,18 @@ internal sealed class EntityProjection
         gaps = index.Issues.Select(i => i.Path).ToArray();
         AddCatalog(catalog);
         AddSelections(selections);
+        foreach (var copy in catalog.Entries)
+        {
+            var exe = Path.Combine(copy.Path, copy.Executable);
+            var candidates = evidence.Installations.Where(i => StringComparer.OrdinalIgnoreCase.Equals(i.Executable, exe)).ToArray();
+            var status = candidates.Length == 0 ? (entries.TryGetValue(exe, out var item) && !item.IsDirectory && Fresh(item)
+                ? "CatalogRecordedUnverified" : "UnavailableOrStale") : ProductData.Binding(candidates[0], entries, gaps);
+            if (candidates.Length > 1 || catalog.Entries.Count(c =>
+                StringComparer.OrdinalIgnoreCase.Equals(Path.Combine(c.Path, c.Executable), exe)) != 1
+                ) status = "Ambiguous";
+            Fact($"copy:{copy.Id:N}", "Binding", status,
+                new("ProductData", index.RefreshedUtc, exe, status, "Comparison with supplied executable metadata."));
+        }
         foreach (var installation in evidence.Installations)
         {
             var id = "evidence:" + installation.Id;
@@ -31,14 +43,44 @@ internal sealed class EntityProjection
             var origin = new Evidence("ProductData", index.RefreshedUtc, installation.Executable,
                 "Unverified", "Supplied installation reference");
             nodes.TryAdd(product, new(product, "Product", installation.ProductId, origin, []));
-            nodes.Add(id, new(id, "Installation", installation.Id, origin, []));
+            var binding = ProductData.Binding(installation, entries, gaps);
+            nodes.Add(id, new(id, "Installation", installation.Id, origin,
+                [new("Executable", installation.Executable, origin), new("Binding", binding, origin)]));
             links.Add(new(id, Relation.CopyOf, product, origin));
         }
         foreach (var entry in entries.Values)
             if (!locations.ContainsKey(entry.Path))
                 AddLocation(Guid.NewGuid(), entry.IsDirectory ? "Directory" : "File", entry.Path);
+        foreach (var copy in catalog.Entries)
+        {
+            var id = $"copy:{copy.Id:N}";
+            var origin = new Evidence("Catalog", index.RefreshedUtc, id, "Asserted", "Recorded folder association; identity unverified.");
+            foreach (var excluded in copy.Exclusions)
+                Fact(id, "ExcludedPath", excluded, origin);
+            foreach (var folder in copy.Folders)
+            {
+                if (!locations.TryGetValue(folder.Path, out var resource) || nodes[resource].Resource?.Kind != "Directory")
+                    resource = AddLocation(Guid.NewGuid(), "Directory", folder.Path);
+                Fact(resource, "Role", folder.Role, origin);
+                links.Add(new(id, Relation.Usage, resource, origin, "CatalogCopy", "CandidateOnly"));
+            }
+        }
         foreach (var path in evidence.Links.Select(l => l.Path))
             if (!locations.ContainsKey(path)) AddLocation(Guid.NewGuid(), "Unknown", path);
+
+        // A metadata match is a bridge for suggestions only. It never merges identities.
+        foreach (var installation in evidence.Installations)
+        {
+            var matches = catalog.Entries.Where(c => StringComparer.OrdinalIgnoreCase.Equals(
+                Path.Combine(c.Path, c.Executable), installation.Executable)).ToArray();
+            if (matches.Length != 1 || evidence.Installations.Count(i => StringComparer.OrdinalIgnoreCase.Equals(
+                    i.Executable, installation.Executable)) != 1 ||
+                ProductData.Binding(installation, entries, gaps) != "MetadataMatchUnverified") continue;
+            var exe = entries[installation.Executable];
+            links.Add(new($"copy:{matches[0].Id:N}", Relation.Associated, "evidence:" + installation.Id,
+                new("ExecutablePathAndMetadata", exe.LastSeenUtc, installation.Executable, "Unverified",
+                    "Path, size and timestamp match; executable identity is not verified.")));
+        }
 
         var children = entries.Values.Where(e => !e.IsDirectory && Fresh(e))
             .ToLookup(e => Path.GetDirectoryName(e.Path), StringComparer.OrdinalIgnoreCase);
@@ -49,8 +91,34 @@ internal sealed class EntityProjection
             var report = ProductData.Project(path, evidence, entries, index.RefreshedUtc, gaps,
                 modules.StorageRoles, out var pathRoleCount);
             AddReport(node, report, pathRoleCount);
+            if (node.Resource.Kind == "Unknown")
+            {
+                var hint = StorageRoles.Explain(path, modules.StorageRoles);
+                if (hint.Role != "Unknown")
+                    Fact(node.Id, "Role", hint.Role, node.Origin with
+                    {
+                        Source = "PathRules", Status = "Unobserved", Reason = "Path hint only: " + hint.Reason
+                    });
+            }
+            if (node.Resource.Kind == "File")
+            {
+                var name = Path.GetFileNameWithoutExtension(path);
+                var folders = Path.GetDirectoryName(path)?.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries) ?? [];
+                var rules = modules.StorageRoles;
+                if (!report.Roles.Any(r => r.Role == "Settings") && rules.SettingsExtensions.Contains(Path.GetExtension(path)) &&
+                    (rules.SettingsNames.Contains(name) || folders.Any(rules.SettingsNames.Contains)))
+                    Fact(node.Id, "Role", "Settings", node.Origin with
+                    {
+                        Source = "PathRules", Status = "CandidateOnly", Reason = "Settings name and extension; other roles may also apply."
+                    });
+            }
             if (node.Resource is { Kind: "Directory", State: ObservationState.Fresh })
             {
+                if (entries.TryGetValue(Path.Combine(path, ".git"), out var git) && Fresh(git))
+                    Fact(node.Id, "Role", "Repository", node.Origin with
+                    {
+                        Source = "SavedIndexMarker", Scope = path, Reason = "Observed .git entry; repository contents are not verified."
+                    });
                 var parent = Path.GetDirectoryName(path);
                 var observation = new FolderObservation(path, children[path].Select(e => Path.GetFileName(e.Path)).ToArray())
                 {
@@ -63,9 +131,9 @@ internal sealed class EntityProjection
         }
     }
 
-    private bool Fresh(IndexEntry entry) => !entry.Stale && !gaps.Any(g => EntityGraph.Within(entry.Path, g));
+    private bool Fresh(IndexEntry entry) => ProductData.IsFresh(entry.Path, entries, gaps);
 
-    private void AddLocation(Guid key, string kind, string path)
+    private string AddLocation(Guid key, string kind, string path)
     {
         var id = $"resource:{key:N}";
         entries.TryGetValue(path, out var entry);
@@ -77,7 +145,8 @@ internal sealed class EntityProjection
         var size = kind == "File" && entry?.IsDirectory == false ? entry.SizeBytes : null;
         nodes.Add(id, new(id, kind, path, origin, [], new(kind, path, size, state)));
         // A replaced file must not hide an observed directory, or select its descendants.
-        if (state != ObservationState.KindChanged) locations.Add(path, id);
+        if (state != ObservationState.KindChanged) locations.TryAdd(path, id);
+        return id;
     }
 
     private void AddCatalog(ProductCatalog catalog)
@@ -93,7 +162,8 @@ internal sealed class EntityProjection
             var id = $"copy:{copy.Id:N}";
             var origin = new Evidence("Catalog", index.RefreshedUtc, id, "Recorded", "No live identity check");
             nodes.Add(id, new(id, "Installation", copy.DisplayName ?? copy.DetectedName, origin,
-                [new("Executable", copy.Executable, origin), new("Sha256", copy.Sha256, origin)]));
+                [new("Executable", Path.Combine(copy.Path, copy.Executable), origin),
+                 new("InstallationRoot", copy.Path, origin), new("Sha256", copy.Sha256, origin)]));
             if (copy.ProductId is Guid product) links.Add(new(id, Relation.CopyOf, $"product:{product:N}", origin));
         }
     }
@@ -189,6 +259,13 @@ internal sealed class EntityProjection
         var origin = new Evidence(module, index.RefreshedUtc, proposal.Scope, "CandidateOnly", proposal.Reason);
         var facts = proposal.Facts.Select(f => new EntityFact(f.Property, f.Value, origin));
         nodes.Add(id, new(id, proposal.TypeId, proposal.Label, origin, [.. facts]));
+        foreach (var link in proposal.Links.Distinct())
+        {
+            if (!observations.Nodes.ContainsKey(link.EntityId) ||
+                link.Kind is not (Relation.Ownership or Relation.Usage or Relation.Provenance or Relation.Associated))
+                throw new InvalidDataException("Invalid entity proposal relationship.");
+            links.Add(new(link.EntityId, link.Kind, id, origin, "Detector", "CandidateOnly"));
+        }
         foreach (var member in proposal.Members.Distinct())
         {
             if (!observations.Nodes.ContainsKey(member)) throw new InvalidDataException("Unknown entity member.");

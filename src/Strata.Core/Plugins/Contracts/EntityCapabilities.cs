@@ -4,11 +4,19 @@ using CORE.Library;
 
 namespace CORE.Modules;
 
+internal sealed record EntityProposalLink(string EntityId, Relation Kind);
+
 internal sealed record EntityProposal(string Key, string TypeId, string Label, string[] Members,
-    string Scope, string Reason, params (string Property, string Value)[] Facts);
+    string Scope, string Reason, params (string Property, string Value)[] Facts)
+{
+    // Links run from an observed entity to the proposed group. They remain candidate evidence.
+    public EntityProposalLink[] Links { get; init; } = [];
+}
 
 internal interface IEntityDetector : IStrataModule
 {
+    // Saved locations needed to evaluate this installation, including external data.
+    IEnumerable<string> ObservationScopes(string installationId) => [];
     IEnumerable<EntityProposal> Detect(EntityGraph observations);
 }
 
@@ -21,6 +29,9 @@ public sealed record EntityMaintenanceReport(ResourceSelection Selection, Module
 
 public sealed partial class ModuleRegistry
 {
+    internal IEnumerable<string> RecognitionScopes(string installationId) =>
+        Active<IEntityDetector>().SelectMany(d => d.ObservationScopes(installationId));
+
     /// <summary>Project a caller-scoped snapshot. Never opens selected locations or catalog executables.</summary>
     public EntityGraph BuildEntities(PathIndexDocument index, UserSelections? selections = null,
         ProductCatalog? catalog = null, ProductDataEvidence? evidence = null)
