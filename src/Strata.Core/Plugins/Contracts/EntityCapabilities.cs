@@ -17,6 +17,7 @@ internal interface IEntityDetector : IStrataModule
 {
     // Saved locations needed to evaluate this installation, including external data.
     IEnumerable<string> ObservationScopes(string installationId) => [];
+    IEnumerable<string> GlobalObservationScopes() => [];
     IEnumerable<EntityProposal> Detect(EntityGraph observations);
 }
 
@@ -29,6 +30,10 @@ public sealed record EntityMaintenanceReport(ResourceSelection Selection, Module
 
 public sealed partial class ModuleRegistry
 {
+    internal bool HasEntityDetectors => Active<IEntityDetector>().Any();
+    internal IEnumerable<string> GlobalRecognitionScopes(IEnumerable<string> installationIds) =>
+        Active<IEntityDetector>().SelectMany(d => d.GlobalObservationScopes().Concat(
+            installationIds.SelectMany(id => d.ObservationScopes(id)))).Distinct(StringComparer.OrdinalIgnoreCase);
     internal IEnumerable<string> RecognitionScopes(string installationId) =>
         Active<IEntityDetector>().SelectMany(d => d.ObservationScopes(installationId));
 
