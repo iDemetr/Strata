@@ -46,6 +46,10 @@ public sealed partial class ModuleRegistry
     {
         var registry = new ModuleRegistry(settings);
         registry.Register(new FolderRecognitionModule(settings));
+        registry.Register(new SpecializedDetector("game-progress", "GameProgress"));
+        registry.Register(new SpecializedDetector("game-mods", "Mod"));
+        registry.Register(new SpecializedDetector("app-plugins", "Plugin"));
+        registry.Register(new SpecializedDetector("browser-extensions", "Extension"));
         registry.Register(new CacheSuggestionModule(settings));
         registry.Register(new CollectionHistoryModule());
         registry.Register(new CollectionFolderSource(settings));
@@ -81,6 +85,8 @@ public sealed partial class ModuleRegistry
 
     public ModuleInfo? Inspect(string id) =>
         List().FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    internal bool IsEnabled(string id) => modules.ContainsKey(id) && !disabled.Contains(id);
 
     public bool SetEnabled(string id, bool enabled)
     {

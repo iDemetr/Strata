@@ -84,6 +84,7 @@ internal sealed class EntityProjection
                     "Path, size and timestamp match; executable identity is not verified.")));
         }
 
+        var modificationHints = modules.SpecializedDetectors().Any(d => d.Id == "game-mods");
         var children = entries.Values.Where(e => !e.IsDirectory && Fresh(e))
             .ToLookup(e => Path.GetDirectoryName(e.Path), StringComparer.OrdinalIgnoreCase);
         foreach (var (path, id) in locations)
@@ -104,6 +105,9 @@ internal sealed class EntityProjection
             }
             if (node.Resource.Kind == "File")
             {
+                if (modificationHints && SpecializedEvidence.WeakModification(path))
+                    Fact(node.Id, "Role", "Modification", node.Origin with
+                    { Source = "game-mods", Status = "CandidateOnly", Reason = "Modification folder hint only; package identity is unverified." });
                 if (!report.Roles.Any(r => r.Role == "Settings") && DataRoleContext.SettingsHint(path, modules.StorageRoles))
                     Fact(node.Id, "Role", "Settings", node.Origin with
                     {
@@ -263,6 +267,13 @@ internal sealed class EntityProjection
                 link.Kind is not (Relation.Ownership or Relation.Usage or Relation.Provenance or Relation.Associated))
                 throw new InvalidDataException("Invalid entity proposal relationship.");
             links.Add(new(link.EntityId, link.Kind, id, origin, "Detector", "CandidateOnly"));
+        }
+        var proposalMembers = proposal.Members.ToHashSet(StringComparer.Ordinal);
+        foreach (var (memberId, role) in proposal.MemberRoles)
+        {
+            if (!proposalMembers.Contains(memberId) || !observations.Nodes.ContainsKey(memberId))
+                throw new InvalidDataException("Unknown entity proposal role member.");
+            Fact(memberId, "Role", role, origin);
         }
         foreach (var member in proposal.Members.Distinct())
         {

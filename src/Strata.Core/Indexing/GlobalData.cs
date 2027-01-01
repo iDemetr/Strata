@@ -104,7 +104,7 @@ public static partial class PathIndex
     private sealed record GlobalContextData(DataAssociationResult Links, ILookup<string, IndexedDataAssociation> ByPath,
         HashSet<string> Blocked, HashSet<string> Repositories, Dictionary<string, string[]> Exclusions,
         Dictionary<string, IndexEntry> Observations, DateTimeOffset RefreshedUtc,
-        Dictionary<string, GlobalDetectorFact> DetectorFacts, GroupDataContext Groups);
+        GlobalDetectorFactLookup DetectorFacts, GroupDataContext Groups);
 
     private static bool GlobalProgram(string path, ModuleRegistry modules) =>
         Path.GetFileName(path).Split('.').Skip(1).Any(part => modules.StorageRoles.ExecutableExtensions.Contains("." + part));
@@ -160,7 +160,7 @@ public static partial class PathIndex
         var exclusions = (catalog?.Entries ?? []).ToDictionary(c => $"copy:{c.Id:N}", c => c.Exclusions, StringComparer.Ordinal);
         foreach (var marker in markers)
             if (!IsBlocked(marker.Marker, blocked)) repositories.Add(marker.Root);
-        var detectorFacts = GlobalDetectorFacts.Build(header, read, modules, catalog, evidence, selections);
+        var detectorFacts = GlobalDetectorFacts.Build(header, read, modules, catalog, evidence, selections, blocked);
         return new(links, links.Associations.ToLookup(a => a.Path, StringComparer.OrdinalIgnoreCase), blocked, repositories, exclusions,
             compact.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase), header.RefreshedUtc, detectorFacts, groups);
     }
@@ -173,7 +173,8 @@ public static partial class PathIndex
                     !excluded.Any(x => EntityGraph.Within(path, x))) yield return link;
         if (context.DetectorFacts.TryGetValue(path, out var detector))
             foreach (var link in detector.Links)
-                yield return new(path, link.From, link.Kind.ToString(), link.Evidence.Source,
+                if (!context.Exclusions.TryGetValue(link.From, out var excluded) || !excluded.Any(x => EntityGraph.Within(path, x)))
+                    yield return new(path, link.From, link.Kind.ToString(), link.Evidence.Source,
                     link.Evidence.Status, link.Evidence.Reason, link.Evidence.ObservedUtc);
     }
 
@@ -197,9 +198,9 @@ public static partial class PathIndex
         for (string? p = Path.GetDirectoryName(path); p != null; p = Path.GetDirectoryName(p))
             if (context.Repositories.Contains(p)) { repo = true; break; }
         var roles = DataRoleContext.Roles(path, "File", role == "Unknown" && repo ? [] : [role], repo, modules.StorageRoles);
-        if (group?.ModificationDocumentation == true)
+        if (modules.IsEnabled("game-mods") && group?.ModificationDocumentation == true)
             roles = [.. roles.Where(r => r != "Modification").Append("ModificationDocumentation").Distinct(StringComparer.Ordinal)];
-        else if (group?.ModificationPayload == true)
+        else if (modules.IsEnabled("game-mods") && group?.ModificationPayload == true)
             roles = [.. roles.Append("Modification").Distinct(StringComparer.Ordinal)];
         if (context.DetectorFacts.TryGetValue(path, out var detector))
             roles = [.. roles.Concat(detector.Entity.Facts.Where(f => f.Property == "Role").Select(f => f.Value))
@@ -286,11 +287,11 @@ public static partial class PathIndex
             var links = GlobalLinks(e.Path, context).ToArray();
             if (installationId != null && !links.Any(a => a.InstallationId == installationId)) continue;
             var hint = StorageRoles.Explain(e.Path, modules.StorageRoles);
-            if (hint.Role == "Executable") continue;
+            if (hint.Role == "Executable" && !(context.DetectorFacts.TryGetValue(e.Path, out var df) && df.Entity.Facts.Any(f => f.Property == "Role" && f.Value == "PackageContent"))) continue;
             var group = GlobalGroup(e, context, modules);
             var roles = GlobalRoles(e.Path, hint.Role, context, modules, e, group);
             if (roles.All(r => r is "Unknown" or "CacheOrTemporaryContext") && links.Length == 0) continue;
-            var primary = group.ModificationDocumentation ? "ModificationDocumentation" :
+            var primary = modules.IsEnabled("game-mods") && group.ModificationDocumentation ? "ModificationDocumentation" :
                 hint.Role == "Unknown" ? roles.FirstOrDefault(r => r != "Unknown") ?? hint.Role : hint.Role;
             var key = (Path.GetDirectoryName(e.Path) ?? e.Path, primary, GlobalState(e, context));
             if (!groups.TryGetValue(key, out var bucket)) groups.Add(key, bucket = new());
@@ -355,13 +356,13 @@ public static partial class PathIndex
             var hint = StorageRoles.Explain(e.Path, modules.StorageRoles);
             var group = GlobalGroup(e, context, modules);
             var roles = GlobalRoles(e.Path, hint.Role, context, modules, e, group);
-            if (hint.Role == "Executable" || roles.All(r => r is "Unknown" or "CacheOrTemporaryContext") &&
+            if (hint.Role == "Executable" && !roles.Contains("PackageContent") || roles.All(r => r is "Unknown" or "CacheOrTemporaryContext") &&
                 links.Length == 0) continue;
             if (requested.Contains(e.Path)) selected.Add(e.Path);
             if (total >= offset && files.Count < limit)
             {
                 var state = GlobalState(e, context);
-                var primary = group.ModificationDocumentation ? "ModificationDocumentation" :
+                var primary = modules.IsEnabled("game-mods") && group.ModificationDocumentation ? "ModificationDocumentation" :
                     hint.Role == "Unknown" ? roles.FirstOrDefault(r => r != "Unknown") ?? hint.Role : hint.Role;
                 files.Add(new(e.Path, primary, state, e.SizeBytes,
                     GlobalSources(e, hint, roles, links, context, modules, group),

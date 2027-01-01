@@ -11,6 +11,7 @@ internal sealed record EntityProposal(string Key, string TypeId, string Label, s
 {
     // Links run from an observed entity to the proposed group. They remain candidate evidence.
     public EntityProposalLink[] Links { get; init; } = [];
+    public (string Id, string Role)[] MemberRoles { get; init; } = [];
 }
 
 internal interface IEntityDetector : IStrataModule

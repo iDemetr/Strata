@@ -45,8 +45,6 @@ internal static class DataRoleContext
         bool Folder(params string[] names) => folders.Any(s => names.Contains(s, StringComparer.OrdinalIgnoreCase));
         if (kind == "File" && roles.All(r => r is "Unknown" or "Protected") && repositoryContext && roles.Add("ProjectContent"))
             yield return ("ProjectContent", "Repository context.");
-        if (Folder("Mods", "Modifications") && roles.Add("Modification"))
-            yield return ("Modification", "Modification folder context.");
         if (Folder("Diagnostics", "CrashReports", "CrashDumps") && roles.Add("Diagnostics"))
             yield return ("Diagnostics", "Diagnostic folder context.");
     }

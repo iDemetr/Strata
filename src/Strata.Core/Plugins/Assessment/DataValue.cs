@@ -53,7 +53,18 @@ internal sealed class StandardDataValueAssessor : IContextualDataValueAssessor
         void Add(string value, string reproducibility, string recommendation, string reason, string uncertainty) =>
             result.Add(new(Id, value, reproducibility, recommendation, reason, uncertainty));
 
-        bool operational = context.Fixture || context.Bundled || Role("ModificationDocumentation");
+        bool addon = folders.Any(p => new[] { "mods", "modifications", "plugins", "extensions" }.Contains(p, StringComparer.OrdinalIgnoreCase));
+        var fileName = kind == "File" ? Path.GetFileName(path) : "";
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var ext = Path.GetExtension(fileName);
+        bool packageNotes = addon && new[] { ".txt", ".md", ".rst", ".pdf", ".html" }.Contains(ext, StringComparer.OrdinalIgnoreCase) &&
+            (new[] { "readme", "install", "installation", "instructions", "license", "changelog", "credits" }.Contains(stem, StringComparer.OrdinalIgnoreCase) ||
+             Folder("docs", "documentation"));
+        bool sample = Folder("tests", "test", "fixtures", "testdata", "__tests__", "templates", "template", "tutorial", "tutorials");
+        bool marker = new[] { ".upload", ".marker" }.Contains(ext, StringComparer.OrdinalIgnoreCase) ||
+            fileName.Contains("_autocloud", StringComparison.OrdinalIgnoreCase);
+        bool packageContent = Role("PackageContent") || context.ModificationPayload && !Role("Settings", "Save", "GameProgress");
+        bool operational = context.Fixture || context.Bundled || Role("ModificationDocumentation") || packageNotes || sample || marker || packageContent;
         void Operational(string reason, string recommendation, string uncertainty)
         {
             if (!result.Any(a => a.Value == "Operational")) Add("Operational", "PossiblyReproducible", recommendation, reason, uncertainty);
@@ -62,8 +73,9 @@ internal sealed class StandardDataValueAssessor : IContextualDataValueAssessor
             Operational(context.Fixture ? "Test or fixture structure suggests sample data." :
                 Role("ModificationDocumentation") ? "Documentation accompanies a modification package." : "Package or resource structure suggests supplied content.", "Review manually",
                 "Local changes and the availability of another copy are unknown; file role hints may conflict.");
-        if (Role("Settings") || Role("Personal") && !Role("ModificationDocumentation") || !context.Fixture && Role("Save") ||
-            !context.Fixture && !context.Bundled && !Role("ModificationDocumentation") && Role("Modification", "Content"))
+        if (!packageContent && !packageNotes && !marker && !Folder("templates", "template", "tutorial", "tutorials") &&
+            (Role("Settings") || Role("Personal") && !Role("ModificationDocumentation") || !context.Fixture && Role("Save", "GameProgress") ||
+            !context.Fixture && !context.Bundled && !Role("ModificationDocumentation", "Plugin", "Extension") && Role("Modification", "Content")))
             Add("PotentialUserValue", "Unknown", "Review for backup",
                 "Role hints indicate user-created or user-specific content.",
                 "Purpose and ownership are unverified.");
@@ -77,7 +89,7 @@ internal sealed class StandardDataValueAssessor : IContextualDataValueAssessor
                 "Dependency or build output context suggests generated content.",
                 "Usually reproducible; review if needed",
                 "Local changes and the availability of inputs are unknown.");
-        else if (Role("Repository", "Source") || !context.Fixture && !context.Bundled && Role("ProjectContent"))
+        else if (!packageContent && (Role("Repository", "Source") || !context.Fixture && !context.Bundled && Role("ProjectContent")))
             Add("PotentialProjectContent", "Unknown", "Review for backup",
                 "Repository or project context suggests source or project content.",
                 "Tracked status and availability of another copy are unknown.");
