@@ -299,3 +299,27 @@ public sealed class SpecializedDisabledValueTests
         }
     }
 }
+
+public sealed class SpecializedTutorialValueTests
+{
+    [Fact]
+    public void TutorialNamedProgressRemainsReviewableWhileSuppliedTemplatesDoNot()
+    {
+        var time = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Fiction";
+        var paths = new[] { root + @"\Saves\tutorial_scores.sav", root + @"\Saves\my_tutorial.sav",
+            root + @"\Saves\slot_template.sav", root + @"\Tutorials\slot01.sav" };
+        var index = new PathIndexDocument(1, [root], paths.Select(p =>
+            new IndexEntry(p, false, time, time, false, 1)).ToArray(), [], time);
+        var files = PathIndex.DiscoverDataFiles(index, ModuleRegistry.CreateBundled()).Files;
+        foreach (var path in paths.Take(2))
+        {
+            var file = Assert.Single(files, f => f.Path == path);
+            Assert.Contains(file.Assessments, a => a.Recommendation == "Review for backup");
+            Assert.DoesNotContain("GameProgress", file.Roles);
+        }
+        foreach (var path in paths.Skip(2))
+            Assert.DoesNotContain(Assert.Single(files, f => f.Path == path).Assessments,
+                a => a.Recommendation == "Review for backup");
+    }
+}

@@ -61,7 +61,7 @@ internal sealed class StandardDataValueAssessor : IContextualDataValueAssessor
             (new[] { "readme", "install", "installation", "instructions", "license", "changelog", "credits" }.Contains(stem, StringComparer.OrdinalIgnoreCase) ||
              Folder("docs", "documentation"));
         bool saveSample = Role("Save", "GameProgress") &&
-            (folders.Any(DataRoleContext.SampleFolderName) || DataRoleContext.SampleFileName(stem));
+            (folders.Any(DataRoleContext.SampleFolderName) || DataRoleContext.TemplateFileName(stem));
         bool sample = Folder("tests", "test", "fixtures", "testdata", "__tests__") || saveSample;
         int addonIndex = Array.FindLastIndex(folders, p => new[] { "mods", "modifications", "plugins", "extensions" }.Contains(p, StringComparer.OrdinalIgnoreCase));
         bool privateAddon = addonIndex >= 0 && folders.Skip(addonIndex + 1).Any(p =>

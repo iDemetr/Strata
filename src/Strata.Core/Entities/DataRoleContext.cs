@@ -15,6 +15,13 @@ internal static class DataRoleContext
             new[] { "sample", "samples" }.Contains(t, StringComparer.OrdinalIgnoreCase));
     }
 
+    internal static bool TemplateFileName(string stem)
+    {
+        if (!stem.Contains("template", StringComparison.OrdinalIgnoreCase)) return false;
+        return System.Text.RegularExpressions.Regex.Split(stem, @"(?<=[a-z])(?=[A-Z])|[^A-Za-z]+")
+            .Any(t => t.Equals("template", StringComparison.OrdinalIgnoreCase) || t.Equals("templates", StringComparison.OrdinalIgnoreCase));
+    }
+
     internal static bool SampleFolderName(string name) => SampleName(name, true);
     internal static bool SampleFileName(string stem) => SampleName(stem, false);
 
