@@ -17,6 +17,9 @@ internal sealed class GroupDataContext(StorageRoleSettings rules)
     }
 
     private readonly Dictionary<(string Path, Area Area, bool Historical), Counts> roots = new();
+    private string? lastDirectory;
+    private (string Path, Area Area)[] lastAreas = [];
+    public static readonly DataValueContext Empty = new(false, false, false, []);
     private static readonly HashSet<string> Docs = new(StringComparer.OrdinalIgnoreCase) { ".md", ".txt", ".rst", ".pdf", ".html" };
     private static readonly HashSet<string> Code = new(StringComparer.OrdinalIgnoreCase) { ".cs", ".py", ".js", ".ts", ".lua", ".ps1", ".sh", ".cpp", ".h", ".java" };
 
@@ -46,18 +49,19 @@ internal sealed class GroupDataContext(StorageRoleSettings rules)
         if (name.Equals("tests", StringComparison.OrdinalIgnoreCase) || name.Equals("test", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("fixtures", StringComparison.OrdinalIgnoreCase) || name.Equals("testdata", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("__tests__", StringComparison.OrdinalIgnoreCase)) return Area.Fixture;
-        var tokens = name.Split(['_', '-', ' '], StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Any(t => t.Equals("dependencies", StringComparison.OrdinalIgnoreCase) ||
-            t.Equals("vendor", StringComparison.OrdinalIgnoreCase)) || name.Equals("node_modules", StringComparison.OrdinalIgnoreCase) ||
+        bool bundle = name.Equals("dependencies", StringComparison.OrdinalIgnoreCase) || name.Equals("vendor", StringComparison.OrdinalIgnoreCase);
+        if (!bundle && name.IndexOfAny(['_', '-', ' ']) >= 0)
+            bundle = name.Split(['_', '-', ' '], StringSplitOptions.RemoveEmptyEntries).Any(t =>
+                t.Equals("dependencies", StringComparison.OrdinalIgnoreCase) || t.Equals("vendor", StringComparison.OrdinalIgnoreCase));
+        if (bundle || name.Equals("node_modules", StringComparison.OrdinalIgnoreCase) ||
             name.Equals("third_party", StringComparison.OrdinalIgnoreCase) || name.Equals(".venv", StringComparison.OrdinalIgnoreCase)) return Area.Bundle;
         if (name.EndsWith("mods", StringComparison.OrdinalIgnoreCase) || name.Equals("modifications", StringComparison.OrdinalIgnoreCase))
             return Area.Modification;
         return null;
     }
 
-    private static IEnumerable<(string Path, Area Area)> Areas(string path, bool directory = false)
+    private static IEnumerable<(string Path, Area Area)> Areas(string start)
     {
-        string? start = directory ? path : Path.GetDirectoryName(path);
         for (string? p = start; p != null; p = Path.GetDirectoryName(p))
         {
             var area = Classify(Path.GetFileName(p));
@@ -73,10 +77,21 @@ internal sealed class GroupDataContext(StorageRoleSettings rules)
         }
     }
 
+    private (string Path, Area Area)[] AreasFor(string path, bool directory)
+    {
+        var current = directory ? path : Path.GetDirectoryName(path);
+        if (string.Equals(current, lastDirectory, StringComparison.Ordinal)) return lastAreas;
+        lastDirectory = current;
+        lastAreas = current == null ? [] : Areas(current).ToArray();
+        return lastAreas;
+    }
+
+    public bool IsRelevant(string path) => AreasFor(path, directory: false).Length != 0;
+
     public void Observe(string path, bool historical)
     {
         var extension = Path.GetExtension(path);
-        foreach (var root in Areas(path))
+        foreach (var root in AreasFor(path, directory: false))
         {
             var key = (root.Path.ToUpperInvariant(), root.Area, historical);
             if (!roots.TryGetValue(key, out var counts)) roots.Add(key, counts = new());
@@ -93,9 +108,11 @@ internal sealed class GroupDataContext(StorageRoleSettings rules)
 
     public DataValueContext Explain(string path, bool executable = false, bool directory = false, bool historical = false)
     {
+        var areas = AreasFor(path, directory);
+        if (areas.Length == 0) return Empty;
         bool fixture = false, bundled = false, modification = false;
         var sources = new List<string>();
-        foreach (var root in Areas(path, directory))
+        foreach (var root in areas)
         {
             if (root.Area == Area.Modification && PersonalWithinModification(path, directory)) continue;
             roots.TryGetValue((root.Path.ToUpperInvariant(), root.Area, false), out var fresh);
@@ -127,6 +144,7 @@ internal sealed class GroupDataContext(StorageRoleSettings rules)
             modification |= root.Area == Area.Modification;
             sources.Add($"GroupContext: {root.Area} structure at {root.Path} ({counts.Files} files; {counts.Documentation} documents, {counts.Code} scripts or source, {counts.Media} media). Purpose remains unverified.");
         }
+        if (sources.Count == 0) return Empty;
         return new(fixture, bundled, modification, [.. sources])
             { ModificationDocumentation = modification && !directory && PackageDocumentation(path) };
     }

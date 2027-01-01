@@ -73,6 +73,10 @@ public static partial class PathIndex
     private static bool GlobalProgram(string path, ModuleRegistry modules) =>
         Path.GetFileName(path).Split('.').Skip(1).Any(part => modules.StorageRoles.ExecutableExtensions.Contains("." + part));
 
+    private static DataValueContext GlobalGroup(IndexEntry entry, GlobalContextData context, ModuleRegistry modules) =>
+        !context.Groups.IsRelevant(entry.Path) ? GroupDataContext.Empty :
+            context.Groups.Explain(entry.Path, GlobalProgram(entry.Path, modules), historical: GlobalState(entry, context) != ObservationState.Fresh);
+
     private static GlobalContextData GlobalContext(PathIndexDocument header, Func<IEnumerable<IndexEntry>> read, ModuleRegistry modules,
         ProductCatalog? catalog, ProductDataEvidence? evidence, UserSelections? selections, InstallationPassport[]? passports)
     {
@@ -97,7 +101,7 @@ public static partial class PathIndex
         foreach (var e in read())
         {
             if (e.IsDirectory && e.Stale) blocked.Add(e.Path);
-            if (!e.IsDirectory && !GlobalProgram(e.Path, modules))
+            if (!e.IsDirectory && groups.IsRelevant(e.Path) && !GlobalProgram(e.Path, modules))
                 groups.Observe(e.Path, e.Stale || IsBlocked(e.Path, blocked));
             if (!e.Stale && Path.GetDirectoryName(e.Path) is { } repo &&
                 (Path.GetFileName(e.Path).Equals(".git", StringComparison.OrdinalIgnoreCase) ||
@@ -247,7 +251,7 @@ public static partial class PathIndex
             if (installationId != null && !links.Any(a => a.InstallationId == installationId)) continue;
             var hint = StorageRoles.Explain(e.Path, modules.StorageRoles);
             if (hint.Role == "Executable") continue;
-            var group = context.Groups.Explain(e.Path, GlobalProgram(e.Path, modules), historical: GlobalState(e, context) != ObservationState.Fresh);
+            var group = GlobalGroup(e, context, modules);
             var roles = GlobalRoles(e.Path, hint.Role, context, modules, e, group);
             if (roles.All(r => r is "Unknown" or "CacheOrTemporaryContext") && links.Length == 0) continue;
             var primary = group.ModificationDocumentation ? "ModificationDocumentation" :
@@ -313,7 +317,7 @@ public static partial class PathIndex
             var links = GlobalLinks(e.Path, context).ToArray();
             if (installationId != null && !links.Any(a => a.InstallationId == installationId)) continue;
             var hint = StorageRoles.Explain(e.Path, modules.StorageRoles);
-            var group = context.Groups.Explain(e.Path, GlobalProgram(e.Path, modules), historical: GlobalState(e, context) != ObservationState.Fresh);
+            var group = GlobalGroup(e, context, modules);
             var roles = GlobalRoles(e.Path, hint.Role, context, modules, e, group);
             if (hint.Role == "Executable" || roles.All(r => r is "Unknown" or "CacheOrTemporaryContext") &&
                 links.Length == 0) continue;
@@ -350,8 +354,7 @@ public static partial class PathIndex
                 var owners = associations.Select(a => aliases.GetValueOrDefault(a.InstallationId, a.InstallationId))
                     .Distinct(StringComparer.Ordinal).Count();
                 var origin = new Evidence("GlobalData", header.RefreshedUtc, path, "CandidateOnly", "Saved index context; review required.");
-                var group = context.Groups.Explain(path, GlobalProgram(path, modules), historical:
-                    scopedEntries.TryGetValue(path, out var observed) && GlobalState(observed, context) != ObservationState.Fresh);
+                var group = GlobalGroup(scopedEntries[path], context, modules);
                 var facts = GlobalRoles(path, StorageRoles.Explain(path, modules.StorageRoles).Role, context, modules,
                         scopedEntries.GetValueOrDefault(path), group)
                     .Select(role => new EntityFact("Role", role, origin))
