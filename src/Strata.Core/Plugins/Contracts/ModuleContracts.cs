@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace CORE.Modules;
 
-public enum ModuleKind { Recognition, Monitoring, Maintenance, Source, Search, Library, Backup }
+public enum ModuleKind { Recognition, Monitoring, Maintenance, Source, Search, Library, Backup, Assessment }
 
 public sealed record ModuleInfo(string Id, string Name, ModuleKind Kind, int ApiVersion,
     bool Enabled, string Description);

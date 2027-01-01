@@ -54,6 +54,7 @@ Research records observations and limits. Decisions record accepted trade-offs.
 | Inspect history and offline evidence | [Installation history](guides/InstallationHistory.md), [offline reports](guides/OfflineReports.md) |
 | Inspect changes and selective recording | [Index changes](guides/IndexChanges.md), [index journal](guides/IndexJournal.md), [inventory and monitoring](guides/IndexMonitoring.md) |
 | Inspect recognition reports or extend behavior | [Recognition reports](guides/RecognitionReports.md), [plugins](guides/Plugins.md) |
+| Review saves and add-ons or compare recognition | [Specialized recognition](guides/SpecializedRecognition.md), [save study](guides/SaveStudy.md) |
 
 ## Record discussion outcomes
 

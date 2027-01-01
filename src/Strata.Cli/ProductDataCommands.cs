@@ -11,6 +11,13 @@ internal static class ProductDataCommands
         if (args.Length < 2 || args[0] != "index" || args[1] != "data") return false;
         if (args is not ["index", "data", var index, var path, var evidencePath])
             throw new ArgumentException(Help);
+        var report = ProductData.Query(index, path, ReadEvidence(evidencePath));
+        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
+        return true;
+    }
+
+    internal static ProductDataEvidence ReadEvidence(string evidencePath)
+    {
         // Only the explicitly selected evidence file is read. Indexed paths are never opened.
         using var stream = File.OpenRead(evidencePath);
         const int maxBytes = 1024 * 1024;
@@ -29,8 +36,6 @@ internal static class ProductDataCommands
                 }) ?? throw new ArgumentException("Expected a product evidence object.");
         }
         catch (JsonException ex) { throw new ArgumentException("Invalid product evidence JSON.", ex); }
-        var report = ProductData.Query(index, path, evidence);
-        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
-        return true;
+        return evidence;
     }
 }

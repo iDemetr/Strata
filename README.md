@@ -64,6 +64,10 @@ A prefix or edit-distance match alone is insufficient.
 
 See [folder links](docs/guides/FolderLinks.md) for owner inspection, data search and corrections.
 
+Use `index discover-data` to review candidates across a saved index, even without a
+catalog. Filter to a copy or explicitly pick observed files for a resource selection
+without copying them. See [entity selections](docs/guides/EntitySelections.md).
+
 ### Manual backup and restore
 
 The first M4 delivery accepts explicit files and folders without an application

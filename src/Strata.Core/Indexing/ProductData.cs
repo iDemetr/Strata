@@ -43,6 +43,24 @@ public static class ProductData
         path.StartsWith(Path.EndsInDirectorySeparator(scope) ? scope : scope + Path.DirectorySeparatorChar,
             StringComparison.OrdinalIgnoreCase);
 
+    internal static bool IsFresh(string path, IReadOnlyDictionary<string, IndexEntry> indexed, string[] gaps)
+    {
+        if (!indexed.TryGetValue(path, out var item) || item.Stale || gaps.Any(g => Within(path, g))) return false;
+        for (var parent = Path.GetDirectoryName(path); parent != null; parent = Path.GetDirectoryName(parent))
+            if (indexed.TryGetValue(parent, out var ancestor) && ancestor.Stale) return false;
+        return true;
+    }
+
+    internal static string Binding(ProductDataInstallation installation,
+        IReadOnlyDictionary<string, IndexEntry> indexed, string[] gaps)
+    {
+        if (!IsFresh(installation.Executable, indexed, gaps) || indexed[installation.Executable].IsDirectory)
+            return "UnavailableOrStale";
+        var executable = indexed[installation.Executable];
+        return executable.SizeBytes == installation.SizeBytes && executable.LastWriteUtc == installation.LastWriteUtc
+            ? "MetadataMatchUnverified" : "IdentityChanged";
+    }
+
     internal static void Validate(ProductDataEvidence evidence)
     {
         ArgumentNullException.ThrowIfNull(evidence);
@@ -100,16 +118,13 @@ public static class ProductData
         StorageRoleSettings settings, out int pathRoleCount)
     {
         indexed.TryGetValue(path, out var item);
-        bool Blocked(string p) => gaps.Any(g => Within(p, g));
+        bool Blocked(string p) => !IsFresh(p, indexed, gaps);
         string SourceState(string? p, long? size, DateTimeOffset? written) => p == null ? "SourceNotBound" :
             !indexed.TryGetValue(p, out var source) || source.IsDirectory || source.Stale || Blocked(p) ? "SourceUnavailableOrStale" :
             source.SizeBytes == size && source.LastWriteUtc == written ? "SourceMetadataMatchUnverified" : "SourceChanged";
         var bindings = evidence.Installations.ToDictionary(i => i.Id, i =>
         {
-            if (!indexed.TryGetValue(i.Executable, out var e) || e.IsDirectory || e.Stale || Blocked(i.Executable))
-                return "UnavailableOrStale";
-            return e.SizeBytes == i.SizeBytes && e.LastWriteUtc == i.LastWriteUtc
-                ? "MetadataMatchUnverified" : "IdentityChanged";
+            return Binding(i, indexed, gaps);
         }, StringComparer.Ordinal);
         var roles = new List<ProductDataRole>();
         var rules = (evidence.Rules ?? []).Where(r => Within(path, r.Scope) &&

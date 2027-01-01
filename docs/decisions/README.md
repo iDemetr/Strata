@@ -28,6 +28,7 @@ These records preserve binding choices and their costs. Status describes agreeme
 | [D14 Use Concept 5 as the provisional Home visual baseline](D14.md) | Product | Accepted |
 | [D15 Use shared entities across discovery and lifecycle consumers](D15.md) | Technical | Accepted |
 | [D16 Use a self-contained ZIP for each backup version](D16.md) | Technical | Accepted |
+| [D17 Separate save and add-on detectors](D17.md) | Technical | Accepted |
 
 ## Record a decision
 

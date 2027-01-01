@@ -1,6 +1,7 @@
 using CORE.Library;
 using CORE.Logic.Detectors;
 using CORE.Plugins.Configuration;
+using CORE.Entities;
 using System.Text.Json;
 
 namespace CORE.Modules;
@@ -15,6 +16,7 @@ public sealed partial class ModuleRegistry
     public const string CandidateSourceModule = "collection-folders";
     public const string SearchModule = "library-text-search";
     public const string ArtifactModule = "collection-artifacts";
+    public const string DataValueModule = "data-value";
     private readonly Dictionary<string, IStrataModule> modules = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> disabled = new(StringComparer.OrdinalIgnoreCase);
     internal PluginSettings Settings { get; }
@@ -44,6 +46,10 @@ public sealed partial class ModuleRegistry
     {
         var registry = new ModuleRegistry(settings);
         registry.Register(new FolderRecognitionModule(settings));
+        registry.Register(new SpecializedDetector("game-progress", "GameProgress"));
+        registry.Register(new SpecializedDetector("game-mods", "Mod"));
+        registry.Register(new SpecializedDetector("app-plugins", "Plugin"));
+        registry.Register(new SpecializedDetector("browser-extensions", "Extension"));
         registry.Register(new CacheSuggestionModule(settings));
         registry.Register(new CollectionHistoryModule());
         registry.Register(new CollectionFolderSource(settings));
@@ -52,6 +58,7 @@ public sealed partial class ModuleRegistry
         registry.Register(new IndexMonitorModule());
         registry.Register(new InventoryModule(testTopology == null ? null : () => testTopology, testMatches));
         registry.Register(new IndexedCardsModule());
+        registry.RegisterDataValue(new StandardDataValueAssessor());
         registry.Register(BuiltInZip);
         var rules = settings.ApplicationRules;
         if (!rules.IsEmpty)
@@ -79,6 +86,8 @@ public sealed partial class ModuleRegistry
     public ModuleInfo? Inspect(string id) =>
         List().FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
 
+    internal bool IsEnabled(string id) => modules.ContainsKey(id) && !disabled.Contains(id);
+
     public bool SetEnabled(string id, bool enabled)
     {
         if (!modules.ContainsKey(id)) return false;
@@ -88,6 +97,31 @@ public sealed partial class ModuleRegistry
 
     private IEnumerable<T> Active<T>() where T : IStrataModule =>
         modules.Values.Where(m => !disabled.Contains(m.Id)).OfType<T>();
+
+    public void RegisterDataValue(IDataValueAssessor assessor)
+    {
+        ArgumentNullException.ThrowIfNull(assessor);
+        ArgumentException.ThrowIfNullOrWhiteSpace(assessor.Id);
+        Register(new DataValueModule(assessor));
+    }
+
+    internal IDataValueAssessor[] DataValueAssessors() => Active<DataValueModule>().Cast<IDataValueAssessor>().ToArray();
+
+    public DataValueAssessment[] AssessData(string path, string kind, string[] roles, ObservationState state) =>
+        AssessData(DataValueAssessors(), path, kind, roles, state);
+
+    internal static DataValueAssessment[] AssessData(IDataValueAssessor[] assessors, string path, string kind,
+        string[] roles, ObservationState state, DataValueContext? context = null)
+    {
+        var results = assessors.SelectMany(a => context != null && a is IContextualDataValueAssessor contextual
+            ? contextual.Assess(path, kind, roles, state, context) : a.Assess(path, kind, roles, state)).ToArray();
+        if (results.Length != 0 && state != ObservationState.Fresh)
+            return results.Select(r => r with { Recommendation = "Review after refreshing observations" }).ToArray();
+        return results.Length != 0 ? results :
+            [new("Core", "Unknown", "Unknown", state == ObservationState.Fresh ? "Review manually" :
+                "Review after refreshing observations", "No data value assessor supplied evidence.",
+                "Value and reproducibility are unknown.")];
+    }
 
     internal IEnumerable<string> RecognitionPackFolders() =>
         Active<PackRecognitionModule>().SelectMany(pack => pack.Folders);

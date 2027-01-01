@@ -117,7 +117,61 @@ All names and measurements below are fictional.
 | Two installations contain equal file hashes | Keep distinct copies. Equal hashes establish neither common ownership nor cleanup permission. |
 | A directory has a redirect outside the root | Do not traverse or count its target as part of this query. |
 
+## SEM-07 Discover data across a saved index
+
+Offer candidate resources across the observed index without requiring a product catalog
+or a detailed file journal. Correlate application-data locations with executable metadata
+or installation layout and preserve the source and uncertainty of each association.
+Names outside that context do not establish use. Preserve separate copies and shared
+or conflicting associations, including a repository used by multiple applications.
+Explicit user choices remain independent of inferred links and survive missing applications.
+
+Expose paths, overlapping role hypotheses, known bytes, unknown sizes, observation state,
+evidence and review recommendations. A save under a cache remains a save candidate.
+Assess value and reproducibility separately from association and protection. Stale or
+unavailable observations remain incomplete, and missing observations do not prove deletion.
+Provide an independently disableable value assessor. Disabling it must preserve
+resource discovery and association evidence.
+Use neighboring indexed files to qualify fixture, bundled resource and modification
+hypotheses. Preserve role hints when context suggests a different value. Report
+the supporting structure and its limits. Group context does not establish purpose,
+ownership or permission to act. A modification package must not confer its
+context on unrelated sibling packages.
+Verify the fictional game, application profile, shared repository and unrelated lookalike
+with the journal disabled. Pass only explicitly chosen resources to the shared selection
+contract. Discovery and value assessments grant no action authorization.
+
+## SEM-08 Distinguish progress from other data
+
+Evaluate save candidates using evidence of game progress separately from user-created
+content, settings, service markers and test fixtures. Preserve competing roles and
+their sources when evidence is inconclusive. A save under a cache remains a candidate,
+while a fixture with a save-like name alone must not establish progress.
+Report uncertainty and leave selection to the user. Assess value independently of
+association and protection, including when observations are stale or unavailable.
+See [COV-7](CoverageSpecification.md#cov-7-compare-data-recognition-against-an-external-reference)
+for independent comparison and [#66](https://github.com/iDemetr/Strata/issues/66) for implementation.
+
+## SEM-09 Present detected add-ons for review
+
+Expose detected mods, plugins and extensions in the associated game or application
+passport with evidence and uncertainty. Let users choose whether to retain a list of
+names or select files. Do not select add-on files by default or assume they can be
+downloaded again. Accompanying instructions alone do not establish independent user
+value. Protect private or modified data and preserve unresolved associations.
+Detection grants no permission to copy or remove files.
+See [#67](https://github.com/iDemetr/Strata/issues/67) for detectors and
+[#68](https://github.com/iDemetr/Strata/issues/68) for passport selection of names or files.
+
+See [D17](../decisions/D17.md) for the detector boundaries.
+
 ## Evidence
+
+[GlobalDataTests](../../tests/Strata.Core.Tests/GlobalDataTests.cs),
+[GroupContextTests](../../tests/Strata.Core.Tests/GroupContextTests.cs),
+[DataAssociationTests](../../tests/Strata.Core.Tests/DataAssociationTests.cs) and
+[GlobalDetectorTests](../../tests/Strata.Core.Tests/GlobalDetectorTests.cs) target
+cross-index discovery, associations and detector contributions for SEM-07.
 
 [UnknownStorageTests](../../tests/Strata.Core.Tests/UnknownStorageTests.cs) targets
 SEM-05 and the bucket, size, scope and ordering examples in SEM-06.
