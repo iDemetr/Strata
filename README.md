@@ -64,8 +64,9 @@ A prefix or edit-distance match alone is insufficient.
 
 See [folder links](docs/guides/FolderLinks.md) for owner inspection, data search and corrections.
 
-For a saved index, review data candidates for a specific copy and explicitly select
-resources without copying them. See [entity selections](docs/guides/EntitySelections.md).
+Use `index discover-data` to review candidates across a saved index, even without a
+catalog. Filter to a copy or explicitly pick observed files for a resource selection
+without copying them. See [entity selections](docs/guides/EntitySelections.md).
 
 ### Manual backup and restore
 

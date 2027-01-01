@@ -1,12 +1,61 @@
 ---
 name: entity-selections
-description: Review suggested data resources for one installation and select them explicitly.
+description: Discover data across a saved index and select resources for review.
 genre: reference
 mode: DocumentMode
 status: live
 ---
 
 # Review data suggestions
+
+## Discover across the saved index
+
+Start without a catalog to review candidates across the saved index. The command
+reads indexed observations and optional input records, without opening indexed files.
+It does not copy data. Keep output private because it contains local paths.
+
+```powershell
+dotnet run --project src/Strata.Cli -- index discover-data "index.sqlite"
+dotnet run --project src/Strata.Cli -- index discover-data "index.sqlite" --files --limit 50 --offset 0
+```
+
+The first command groups candidates by directory, primary role and observation state.
+Use `--files` for individual paths. `--limit` and `--offset` page the results.
+Inspect roles, sources, associations, assessments, known bytes and unknown sizes.
+File roles can overlap, such as a save inside Cache. Directory groups can contain
+multiple roles. Review `PathGaps`, `Issues` and the refresh time before interpreting
+missing or stale observations. An unknown size is not zero.
+
+Executable metadata or installation layout and application-data context can suggest
+an association. A matching name elsewhere alone does not establish one. Shared
+projects can retain several associations. The `data-value` module reports value
+and reproducibility separately from association. Disable it with `--disable data-value`.
+Optional `--catalog`, `--evidence`, `--selections` and `--history` supply recorded
+copies, evidence, user choices and passports. `--installation` filters by an
+association ID such as `evidence:<id>` or `copy:<id>`.
+For a historical installation, find `passport:<32 hex digits>` in the associations
+returned with `--history`. A historical link does not confirm current identity.
+Unlinked candidates can still be selected with `--pick` using their exact paths.
+Automatic evidence IDs are derived from indexed metadata and can change on refresh.
+Do not treat them as permanent copy IDs.
+
+For example, `AppData\Roaming\Nebula\settings.json` can be a candidate when
+indexed executable metadata or layout supports Nebula. `Saved Games\Nebula\slot.sav`
+provides additional context for a save. `Elsewhere\Nebula` alone provides no link.
+Discovery sees only saved paths and supplied records. It cannot establish what exists
+outside the indexed scope.
+
+Repeat with exact observed file paths from the report to obtain a `ResourceSelection`.
+Picks may span pages. They grant no permission to modify a file.
+
+```powershell
+dotnet run --project src/Strata.Cli -- index discover-data "index.sqlite" --pick "Q:\Games\Nebula\Cache\slot.sav"
+```
+
+See [SEM-07](../specifications/StorageSemantics.md#sem-07-discover-data-across-a-saved-index)
+for the acceptance criteria. The installation-specific workflow follows below.
+
+## Review one installation
 
 `index suggest` reads a saved index and projects the shared entity graph for a
 specific installation. Use `copy:<32 hex digits without hyphens>` for a catalog
@@ -130,6 +179,9 @@ Implement `ObservationScopes(installationId)` when CLI recognition needs saved
 observations outside the installation. Return specific local paths, never a
 whole volume. These scopes make observations available to detection without
 establishing a relationship to the installation.
+Implement `GlobalObservationScopes()` to provide bounded paths for detectors during
+global discovery. Global index discovery streams saved rows, but scoped detector
+projections retain at most 25,000 entries. Keep detector scopes narrow.
 Return proposals with a type ID, display label, observed member IDs and evidence.
 Use `Links` for candidate relationships from observed entities to the proposed
 group. Supply the observed entity ID and relation kind for each link.

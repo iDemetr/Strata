@@ -117,7 +117,31 @@ All names and measurements below are fictional.
 | Two installations contain equal file hashes | Keep distinct copies. Equal hashes establish neither common ownership nor cleanup permission. |
 | A directory has a redirect outside the root | Do not traverse or count its target as part of this query. |
 
+## SEM-07 Discover data across a saved index
+
+Offer candidate resources across the observed index without requiring a product catalog
+or a detailed file journal. Correlate application-data locations with executable metadata
+or installation layout and preserve the source and uncertainty of each association.
+Names outside that context do not establish use. Preserve separate copies and shared
+or conflicting associations, including a repository used by multiple applications.
+Explicit user choices remain independent of inferred links and survive missing applications.
+
+Expose paths, overlapping role hypotheses, known bytes, unknown sizes, observation state,
+evidence and review recommendations. A save under a cache remains a save candidate.
+Assess value and reproducibility separately from association and protection. Stale or
+unavailable observations remain incomplete, and missing observations do not prove deletion.
+Provide an independently disableable value assessor. Disabling it must preserve
+resource discovery and association evidence.
+Verify the fictional game, application profile, shared repository and unrelated lookalike
+with the journal disabled. Pass only explicitly chosen resources to the shared selection
+contract. Discovery and value assessments grant no action authorization.
+
 ## Evidence
+
+[GlobalDataTests](../../tests/Strata.Core.Tests/GlobalDataTests.cs),
+[DataAssociationTests](../../tests/Strata.Core.Tests/DataAssociationTests.cs) and
+[GlobalDetectorTests](../../tests/Strata.Core.Tests/GlobalDetectorTests.cs) target
+cross-index discovery, associations and detector contributions for SEM-07.
 
 [UnknownStorageTests](../../tests/Strata.Core.Tests/UnknownStorageTests.cs) targets
 SEM-05 and the bucket, size, scope and ordering examples in SEM-06.
