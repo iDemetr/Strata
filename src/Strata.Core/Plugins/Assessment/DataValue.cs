@@ -12,19 +12,38 @@ public interface IDataValueAssessor
     DataValueAssessment[] Assess(string path, string kind, string[] roles, ObservationState state);
 }
 
+/// <summary>Optional saved-index context. Counts and names are hints, never ownership evidence.</summary>
+public sealed record DataValueContext(bool Fixture, bool Bundled, bool ModificationPayload, string[] Sources)
+{
+    public bool ModificationDocumentation { get; init; }
+}
+
+/// <summary>Assessors may use aggregate context without changing existing assessor implementations.</summary>
+public interface IContextualDataValueAssessor : IDataValueAssessor
+{
+    DataValueAssessment[] Assess(string path, string kind, string[] roles, ObservationState state, DataValueContext context);
+}
+
 internal sealed class DataValueModule(IDataValueAssessor assessor)
     : StrataModule(assessor.Id, assessor.Id, ModuleKind.Assessment, "Assesses possible data value and reproducibility."),
-      IDataValueAssessor
+      IContextualDataValueAssessor
 {
     public DataValueAssessment[] Assess(string path, string kind, string[] roles, ObservationState state) =>
         assessor.Assess(path, kind, roles, state).Select(a => a with { Source = Id }).ToArray();
+
+    public DataValueAssessment[] Assess(string path, string kind, string[] roles, ObservationState state, DataValueContext context) =>
+        (assessor is IContextualDataValueAssessor contextual ? contextual.Assess(path, kind, roles, state, context) :
+            assessor.Assess(path, kind, roles, state)).Select(a => a with { Source = Id }).ToArray();
 }
 
-internal sealed class StandardDataValueAssessor : IDataValueAssessor
+internal sealed class StandardDataValueAssessor : IContextualDataValueAssessor
 {
     public string Id => ModuleRegistry.DataValueModule;
 
-    public DataValueAssessment[] Assess(string path, string kind, string[] roles, ObservationState state)
+    public DataValueAssessment[] Assess(string path, string kind, string[] roles, ObservationState state) =>
+        Assess(path, kind, roles, state, new(false, false, false, []));
+
+    public DataValueAssessment[] Assess(string path, string kind, string[] roles, ObservationState state, DataValueContext context)
     {
         var result = new List<DataValueAssessment>();
         var parts = path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
@@ -34,7 +53,17 @@ internal sealed class StandardDataValueAssessor : IDataValueAssessor
         void Add(string value, string reproducibility, string recommendation, string reason, string uncertainty) =>
             result.Add(new(Id, value, reproducibility, recommendation, reason, uncertainty));
 
-        if (Role("Save", "Settings", "Modification", "Personal", "Content"))
+        bool operational = context.Fixture || context.Bundled || Role("ModificationDocumentation");
+        void Operational(string reason, string recommendation, string uncertainty)
+        {
+            if (!result.Any(a => a.Value == "Operational")) Add("Operational", "PossiblyReproducible", recommendation, reason, uncertainty);
+        }
+        if (operational)
+            Operational(context.Fixture ? "Test or fixture structure suggests sample data." :
+                Role("ModificationDocumentation") ? "Documentation accompanies a modification package." : "Package or resource structure suggests supplied content.", "Review manually",
+                "Local changes and the availability of another copy are unknown; file role hints may conflict.");
+        if (Role("Settings") || Role("Personal") && !Role("ModificationDocumentation") || !context.Fixture && Role("Save") ||
+            !context.Fixture && !context.Bundled && !Role("ModificationDocumentation") && Role("Modification", "Content"))
             Add("PotentialUserValue", "Unknown", "Review for backup",
                 "Role hints indicate user-created or user-specific content.",
                 "Purpose and ownership are unverified.");
@@ -44,10 +73,11 @@ internal sealed class StandardDataValueAssessor : IDataValueAssessor
                 "Remote availability and completeness are unknown.");
         else if (Folder("node_modules", ".venv", "venv", "target", "obj", "bin", "dist", "build") ||
                  Role("Dependencies", "Generated", "ReproducibleResource"))
-            Add("Operational", "PossiblyReproducible", "Usually reproducible; review if needed",
+            Operational(
                 "Dependency or build output context suggests generated content.",
+                "Usually reproducible; review if needed",
                 "Local changes and the availability of inputs are unknown.");
-        else if (Role("Repository", "ProjectContent", "Source"))
+        else if (Role("Repository", "Source") || !context.Fixture && !context.Bundled && Role("ProjectContent"))
             Add("PotentialProjectContent", "Unknown", "Review for backup",
                 "Repository or project context suggests source or project content.",
                 "Tracked status and availability of another copy are unknown.");
@@ -56,8 +86,9 @@ internal sealed class StandardDataValueAssessor : IDataValueAssessor
                 "Diagnostic role hints suggest troubleshooting information.",
                 "Logs may contain unique or personal information.");
         if (Role("Cache", "Temporary", "CacheOrTemporaryContext"))
-            Add("Operational", "PossiblyReproducible", "Usually reproducible; review if needed",
+            Operational(
                 "Cache or temporary role hints suggest operational data.",
+                "Usually reproducible; review if needed",
                 "Context alone cannot establish that the data can be regenerated.");
         if (result.Count == 0)
             Add("Unknown", "Unknown", "Review manually", "No supported value hint.",

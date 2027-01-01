@@ -68,7 +68,10 @@ public static partial class PathIndex
     private sealed record GlobalContextData(DataAssociationResult Links, ILookup<string, IndexedDataAssociation> ByPath,
         HashSet<string> Blocked, HashSet<string> Repositories, Dictionary<string, string[]> Exclusions,
         Dictionary<string, IndexEntry> Observations, DateTimeOffset RefreshedUtc,
-        Dictionary<string, GlobalDetectorFact> DetectorFacts);
+        Dictionary<string, GlobalDetectorFact> DetectorFacts, GroupDataContext Groups);
+
+    private static bool GlobalProgram(string path, ModuleRegistry modules) =>
+        Path.GetFileName(path).Split('.').Skip(1).Any(part => modules.StorageRoles.ExecutableExtensions.Contains("." + part));
 
     private static GlobalContextData GlobalContext(PathIndexDocument header, Func<IEnumerable<IndexEntry>> read, ModuleRegistry modules,
         ProductCatalog? catalog, ProductDataEvidence? evidence, UserSelections? selections, InstallationPassport[]? passports)
@@ -89,10 +92,13 @@ public static partial class PathIndex
         var repositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var markers = new List<(string Root, string Marker)>();
         var contextFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var groups = new GroupDataContext(modules.StorageRoles);
         var blocked = header.Issues.Select(i => i.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var e in read())
         {
             if (e.IsDirectory && e.Stale) blocked.Add(e.Path);
+            if (!e.IsDirectory && !GlobalProgram(e.Path, modules))
+                groups.Observe(e.Path, e.Stale || IsBlocked(e.Path, blocked));
             if (!e.Stale && Path.GetDirectoryName(e.Path) is { } repo &&
                 (Path.GetFileName(e.Path).Equals(".git", StringComparison.OrdinalIgnoreCase) ||
                  !e.IsDirectory && (e.Path.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) ||
@@ -116,7 +122,7 @@ public static partial class PathIndex
             if (!IsBlocked(marker.Marker, blocked)) repositories.Add(marker.Root);
         var detectorFacts = GlobalDetectorFacts.Build(header, read, modules, catalog, evidence, selections);
         return new(links, links.Associations.ToLookup(a => a.Path, StringComparer.OrdinalIgnoreCase), blocked, repositories, exclusions,
-            compact.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase), header.RefreshedUtc, detectorFacts);
+            compact.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase), header.RefreshedUtc, detectorFacts, groups);
     }
 
     private static IEnumerable<IndexedDataAssociation> GlobalLinks(string path, GlobalContextData context)
@@ -145,12 +151,16 @@ public static partial class PathIndex
     }
 
     private static string[] GlobalRoles(string path, string role, GlobalContextData context, ModuleRegistry modules,
-        IndexEntry? entry = null)
+        IndexEntry? entry = null, DataValueContext? group = null)
     {
         bool repo = false;
         for (string? p = Path.GetDirectoryName(path); p != null; p = Path.GetDirectoryName(p))
             if (context.Repositories.Contains(p)) { repo = true; break; }
         var roles = DataRoleContext.Roles(path, "File", role == "Unknown" && repo ? [] : [role], repo, modules.StorageRoles);
+        if (group?.ModificationDocumentation == true)
+            roles = [.. roles.Where(r => r != "Modification").Append("ModificationDocumentation").Distinct(StringComparer.Ordinal)];
+        else if (group?.ModificationPayload == true)
+            roles = [.. roles.Append("Modification").Distinct(StringComparer.Ordinal)];
         if (context.DetectorFacts.TryGetValue(path, out var detector))
             roles = [.. roles.Concat(detector.Entity.Facts.Where(f => f.Property == "Role").Select(f => f.Value))
                 .Where(r => r != "Unknown").Distinct(StringComparer.Ordinal)];
@@ -180,10 +190,11 @@ public static partial class PathIndex
     }
 
     private static string[] GlobalSources(IndexEntry entry, StorageRoleExplanation hint, string[] roles,
-        IndexedDataAssociation[] links, GlobalContextData context, ModuleRegistry modules)
+        IndexedDataAssociation[] links, GlobalContextData context, ModuleRegistry modules, DataValueContext group)
     {
         var path = entry.Path;
         var sources = new List<string> { "PathRules: " + hint.Reason };
+        sources.AddRange(group.Sources);
         if (roles.Any(r => r is "Modification" or "Diagnostics" or "Settings" or "CacheOrTemporaryContext"))
             sources.Add("StorageContext: folder and extension hints.");
         if (roles.Contains("ProjectContent", StringComparer.Ordinal))
@@ -236,13 +247,15 @@ public static partial class PathIndex
             if (installationId != null && !links.Any(a => a.InstallationId == installationId)) continue;
             var hint = StorageRoles.Explain(e.Path, modules.StorageRoles);
             if (hint.Role == "Executable") continue;
-            var roles = GlobalRoles(e.Path, hint.Role, context, modules, e);
+            var group = context.Groups.Explain(e.Path, GlobalProgram(e.Path, modules), historical: GlobalState(e, context) != ObservationState.Fresh);
+            var roles = GlobalRoles(e.Path, hint.Role, context, modules, e, group);
             if (roles.All(r => r is "Unknown" or "CacheOrTemporaryContext") && links.Length == 0) continue;
-            var primary = hint.Role == "Unknown" ? roles.FirstOrDefault(r => r != "Unknown") ?? hint.Role : hint.Role;
+            var primary = group.ModificationDocumentation ? "ModificationDocumentation" :
+                hint.Role == "Unknown" ? roles.FirstOrDefault(r => r != "Unknown") ?? hint.Role : hint.Role;
             var key = (Path.GetDirectoryName(e.Path) ?? e.Path, primary, GlobalState(e, context));
             if (!groups.TryGetValue(key, out var bucket)) groups.Add(key, bucket = new());
             checked { bucket.Files++; if (e.SizeBytes is { } size) bucket.Bytes += size; else bucket.Unknown++; }
-            foreach (var source in GlobalSources(e, hint, roles, links, context, modules)) bucket.Sources.Add(source);
+            foreach (var source in GlobalSources(e, hint, roles, links, context, modules, group)) bucket.Sources.Add(source);
             foreach (var role in roles) bucket.Roles.Add(role);
             foreach (var link in links) { bucket.Sources.Add(link.Source); bucket.Links.Add(link); }
         }
@@ -250,7 +263,8 @@ public static partial class PathIndex
             .ThenBy(g => g.Key.Role, StringComparer.Ordinal).ThenBy(g => g.Key.State).Skip(offset).Take(limit)
             .Select(g => new GlobalDataGroup(g.Key.Path, g.Key.Role, g.Key.State, g.Value.Files, g.Value.Bytes,
                 g.Value.Unknown, g.Value.Sources.Order(StringComparer.Ordinal).ToArray(), g.Value.Links.ToArray(),
-                modules.AssessData(g.Key.Path, "Directory", g.Value.Roles.Order(StringComparer.Ordinal).ToArray(), g.Key.State))
+                ModuleRegistry.AssessData(modules.DataValueAssessors(), g.Key.Path, "Directory", g.Value.Roles.Order(StringComparer.Ordinal).ToArray(), g.Key.State,
+                    context.Groups.Explain(g.Key.Path, directory: true, historical: g.Key.State != ObservationState.Fresh)))
                 { Roles = g.Value.Roles.Order(StringComparer.Ordinal).ToArray() }).ToArray();
         return new(page, groups.Count, offset, limit, header.RefreshedUtc, header.Issues, header.Topology?.Failures ?? [])
             { Roots = header.Roots, PathGaps = context.Blocked.Order(StringComparer.OrdinalIgnoreCase).ToArray() };
@@ -299,17 +313,20 @@ public static partial class PathIndex
             var links = GlobalLinks(e.Path, context).ToArray();
             if (installationId != null && !links.Any(a => a.InstallationId == installationId)) continue;
             var hint = StorageRoles.Explain(e.Path, modules.StorageRoles);
-            var roles = GlobalRoles(e.Path, hint.Role, context, modules, e);
+            var group = context.Groups.Explain(e.Path, GlobalProgram(e.Path, modules), historical: GlobalState(e, context) != ObservationState.Fresh);
+            var roles = GlobalRoles(e.Path, hint.Role, context, modules, e, group);
             if (hint.Role == "Executable" || roles.All(r => r is "Unknown" or "CacheOrTemporaryContext") &&
                 links.Length == 0) continue;
             if (requested.Contains(e.Path)) selected.Add(e.Path);
             if (total >= offset && files.Count < limit)
             {
                 var state = GlobalState(e, context);
-                var primary = hint.Role == "Unknown" ? roles.FirstOrDefault(r => r != "Unknown") ?? hint.Role : hint.Role;
+                var primary = group.ModificationDocumentation ? "ModificationDocumentation" :
+                    hint.Role == "Unknown" ? roles.FirstOrDefault(r => r != "Unknown") ?? hint.Role : hint.Role;
                 files.Add(new(e.Path, primary, state, e.SizeBytes,
-                    GlobalSources(e, hint, roles, links, context, modules),
-                    links, modules.AssessData(e.Path, "File", roles, state)) { Roles = roles });
+                    GlobalSources(e, hint, roles, links, context, modules, group),
+                    links, ModuleRegistry.AssessData(modules.DataValueAssessors(), e.Path, "File", roles, state,
+                        group)) { Roles = roles });
             }
             total++;
         }
@@ -319,6 +336,7 @@ public static partial class PathIndex
             if (selected.Count != requested.Count) throw new ArgumentException("Select only observed candidate file paths.");
             var graph = new EntityProjection(header with { Entries = scoped.ToArray(), Journal = null },
                 selections ?? new([], []), catalog ?? new([], []), context.Links.Evidence, modules).Build();
+            var scopedEntries = scoped.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
             var aliases = graph.Links.Where(l => l.Kind == Relation.Associated &&
                     l.Evidence.Source == "ExecutablePathAndMetadata")
                 .ToDictionary(l => l.To, l => l.From, StringComparer.Ordinal);
@@ -332,8 +350,13 @@ public static partial class PathIndex
                 var owners = associations.Select(a => aliases.GetValueOrDefault(a.InstallationId, a.InstallationId))
                     .Distinct(StringComparer.Ordinal).Count();
                 var origin = new Evidence("GlobalData", header.RefreshedUtc, path, "CandidateOnly", "Saved index context; review required.");
-                var facts = GlobalRoles(path, StorageRoles.Explain(path, modules.StorageRoles).Role, context, modules)
+                var group = context.Groups.Explain(path, GlobalProgram(path, modules), historical:
+                    scopedEntries.TryGetValue(path, out var observed) && GlobalState(observed, context) != ObservationState.Fresh);
+                var facts = GlobalRoles(path, StorageRoles.Explain(path, modules.StorageRoles).Role, context, modules,
+                        scopedEntries.GetValueOrDefault(path), group)
                     .Select(role => new EntityFact("Role", role, origin))
+                    .Concat(group.Sources.Select(source =>
+                        new EntityFact("Context", source, origin with { Source = "GroupContext", Reason = source })))
                     .Concat(associations.Select(a => new EntityFact("Association", a.InstallationId,
                         origin with { Source = a.Source, ObservedUtc = a.ObservedUtc == default ? header.RefreshedUtc : a.ObservedUtc,
                             Status = a.Status, Reason = a.Reason })));

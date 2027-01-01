@@ -105,9 +105,10 @@ public sealed partial class ModuleRegistry
         AssessData(DataValueAssessors(), path, kind, roles, state);
 
     internal static DataValueAssessment[] AssessData(IDataValueAssessor[] assessors, string path, string kind,
-        string[] roles, ObservationState state)
+        string[] roles, ObservationState state, DataValueContext? context = null)
     {
-        var results = assessors.SelectMany(a => a.Assess(path, kind, roles, state)).ToArray();
+        var results = assessors.SelectMany(a => context != null && a is IContextualDataValueAssessor contextual
+            ? contextual.Assess(path, kind, roles, state, context) : a.Assess(path, kind, roles, state)).ToArray();
         if (results.Length != 0 && state != ObservationState.Fresh)
             return results.Select(r => r with { Recommendation = "Review after refreshing observations" }).ToArray();
         return results.Length != 0 ? results :
