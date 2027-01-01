@@ -1,5 +1,6 @@
 using CORE.Indexing;
 using CORE.Plugins.Monitoring;
+using CORE.Modules;
 
 namespace CORE.Entities;
 
@@ -11,6 +12,7 @@ public sealed record DataSuggestion(string ResourceId, string Path, long? Logica
     public DataAssociation[] Associations { get; init; } = [];
     public Protection Safeguards { get; init; }
     public string Kind { get; init; } = "Unknown";
+    public DataValueAssessment[] Assessments { get; init; } = [];
 }
 
 public sealed record DataRecognitionReport(string InstallationId, DataSuggestion[] Groups,
@@ -157,25 +159,9 @@ public static class DataRecognition
                 roles = [.. roles.Concat(inheritedRoles.Select(f => f.Value)).Distinct(StringComparer.Ordinal)];
                 roleSources.AddRange(inheritedRoles.Select(f => f.Evidence));
             }
-            if (resource.Kind == "File" && repositoryEvidence.Count > 0 && roles.Count == 0)
-            {
-                roles.Add("ProjectContent");
-                roleSources.AddRange(repositoryEvidence);
-            }
-            // Directory context is useful for file roles but never supplies ownership.
-            var segments = resource.Location.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
-            var folders = segments.Take(Math.Max(0, segments.Length - (resource.Kind == "File" ? 1 : 0))).ToArray();
-            bool Folder(params string[] names) => folders.Any(s => names.Contains(s, StringComparer.OrdinalIgnoreCase));
-            if (Folder("Mods", "Modifications"))
-            {
-                if (!roles.Contains("Modification")) roles.Add("Modification");
-                roleSources.Add(new("StorageContext", node.Origin.ObservedUtc, resource.Location, "CandidateOnly", "Modification folder context."));
-            }
-            if (Folder("Diagnostics", "CrashReports", "CrashDumps") && !roles.Contains("Diagnostics"))
-            {
-                roles.Add("Diagnostics");
-                roleSources.Add(new("StorageContext", node.Origin.ObservedUtc, resource.Location, "CandidateOnly", "Diagnostic folder context."));
-            }
+            var context = DataRoleContext.Explain(resource.Location, resource.Kind, roles, node.Origin, repositoryEvidence);
+            roles.AddRange(context.Select(f => f.Value).Distinct(StringComparer.Ordinal));
+            roleSources.AddRange(context.Select(f => f.Evidence));
             if ((roles.Count == 0 || roles.All(r => r is "Executable" or "Protected" or "Unknown")) &&
                 !direct.ContainsKey(node.Id)) continue;
             if (roles.Count == 0) roles.Add("Unknown");
@@ -196,15 +182,17 @@ public static class DataRecognition
             if (node.Facts.Any(f => f.Property == "Conflict")) uncertainty.Add("Role evidence conflicts.");
             if (roles.Contains("Save") && roles.Any(r => r is "Cache" or "CacheOrTemporaryContext"))
                 uncertainty.Add("Save and cache evidence overlap; cache context does not establish disposability.");
-            var recommendation = roles.Any(r => r is "Save" or "Settings" or "Modification" or "Personal" or "Content")
-                ? "Review for backup" : roles.Any(r => r is "Log" or "Diagnostics")
-                    ? "Review diagnostic value" : roles.Any(r => r is "Cache" or "Temporary" or "CacheOrTemporaryContext")
-                    ? "Usually reproducible; review if needed" : "Review manually";
+            var assessments = ModuleRegistry.AssessData(graph.DataValueAssessors, resource.Location, resource.Kind,
+                [.. roles], resource.State);
+            var recommendations = assessments.Select(a => a.Recommendation).Distinct(StringComparer.Ordinal).ToArray();
+            var recommendation = recommendations.Length == 1 ? recommendations[0] :
+                recommendations.Contains("Review for backup") ? "Review for backup" : "Review manually";
             if (resource.State != ObservationState.Fresh) recommendation = "Review after refreshing observations";
             groups.Add(new(node.Id, resource.Location, resource.LogicalBytes, resource.State, [.. roles],
                 [.. roleSources.Concat(associations.Select(a => a.Evidence)).Concat(sources).Distinct()],
                 [.. uncertainty], recommendation)
-            { Associations = [.. associations.Distinct()], Safeguards = safeguards, Kind = resource.Kind });
+            { Associations = [.. associations.Distinct()], Safeguards = safeguards, Kind = resource.Kind,
+              Assessments = assessments });
         }
         var ordered = groups.OrderBy(g => g.Path, StringComparer.OrdinalIgnoreCase).ToArray();
         var byRole = ordered.SelectMany(g => g.Roles.Select(role => (role, g))).GroupBy(x => x.role)

@@ -12,6 +12,7 @@ internal sealed class EntityProjection
     private readonly Dictionary<string, IndexEntry> entries;
     private readonly PathIndexDocument index;
     private readonly string[] gaps;
+    private readonly IDataValueAssessor[] dataValueAssessors;
 
     internal EntityProjection(PathIndexDocument index, UserSelections selections, ProductCatalog catalog,
         ProductDataEvidence evidence, ModuleRegistry modules)
@@ -20,6 +21,7 @@ internal sealed class EntityProjection
         ProductCards.Validate(catalog.Products, catalog.Entries);
         ProductData.Validate(evidence);
         this.index = index;
+        dataValueAssessors = modules.DataValueAssessors();
         entries = index.Entries.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
         gaps = index.Issues.Select(i => i.Path).ToArray();
         AddCatalog(catalog);
@@ -102,11 +104,7 @@ internal sealed class EntityProjection
             }
             if (node.Resource.Kind == "File")
             {
-                var name = Path.GetFileNameWithoutExtension(path);
-                var folders = Path.GetDirectoryName(path)?.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries) ?? [];
-                var rules = modules.StorageRoles;
-                if (!report.Roles.Any(r => r.Role == "Settings") && rules.SettingsExtensions.Contains(Path.GetExtension(path)) &&
-                    (rules.SettingsNames.Contains(name) || folders.Any(rules.SettingsNames.Contains)))
+                if (!report.Roles.Any(r => r.Role == "Settings") && DataRoleContext.SettingsHint(path, modules.StorageRoles))
                     Fact(node.Id, "Role", "Settings", node.Origin with
                     {
                         Source = "PathRules", Status = "CandidateOnly", Reason = "Settings name and extension; other roles may also apply."
@@ -273,5 +271,5 @@ internal sealed class EntityProjection
         }
     }
 
-    internal EntityGraph Build() => new(nodes.Values, links, index);
+    internal EntityGraph Build() => new(nodes.Values, links, index, dataValueAssessors);
 }

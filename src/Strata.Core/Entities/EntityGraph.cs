@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using CORE.Indexing;
 using CORE.Plugins.Monitoring;
+using CORE.Modules;
 
 namespace CORE.Entities;
 
@@ -45,6 +46,7 @@ public sealed record ResourceSelection(ImmutableArray<Entity> Subjects,
 
 public sealed class EntityGraph
 {
+    internal IDataValueAssessor[] DataValueAssessors { get; }
     public ImmutableDictionary<string, Entity> Nodes { get; }
     public ImmutableArray<EntityLink> Links { get; }
     public ImmutableArray<string> Roots { get; }
@@ -57,8 +59,10 @@ public sealed class EntityGraph
     private readonly ILookup<string, EntityLink> relationships;
     private readonly Dictionary<string, string> installationAliases;
 
-    internal EntityGraph(IEnumerable<Entity> nodes, IEnumerable<EntityLink> links, PathIndexDocument index)
+    internal EntityGraph(IEnumerable<Entity> nodes, IEnumerable<EntityLink> links, PathIndexDocument index,
+        IDataValueAssessor[] dataValueAssessors)
     {
+        DataValueAssessors = dataValueAssessors;
         Nodes = nodes.ToImmutableDictionary(n => n.Id);
         Links = [.. links];
         Roots = [.. index.Roots];
