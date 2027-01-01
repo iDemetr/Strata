@@ -386,3 +386,5 @@ FodyWeavers.xsd
 # Private recognition reports
 /docs/reports/
 /tools/RecognitionReport/.local/
+
+referenses/design/
