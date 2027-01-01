@@ -13,6 +13,7 @@ public sealed class AddonPassportTests
     private static readonly DateTimeOffset Time = DateTimeOffset.UnixEpoch.AddDays(10);
     private const string Root = @"Q:\Fiction";
     private const string FilePath = Root + @"\Packages\Example\payload.pak";
+    private const string OtherPath = Root + @"\Packages\Example\other.pak";
     private static readonly Guid First = Guid.Parse("10000000-0000-0000-0000-000000000001");
     private static readonly Guid Second = Guid.Parse("10000000-0000-0000-0000-000000000002");
 
@@ -22,7 +23,8 @@ public sealed class AddonPassportTests
         public IEnumerable<EntityProposal> Detect(EntityGraph graph)
         {
             var file = graph.Nodes.Values.Single(n => n.Resource?.Location == FilePath);
-            yield return new("example", "Mod", "Example", [file.Id], Root, "Ambiguous fixture",
+            var other = graph.Nodes.Values.Single(n => n.Resource?.Location == OtherPath);
+            yield return new("example", "Mod", "Example", [file.Id, other.Id], Root, "Ambiguous fixture",
                 ("AddOnName", "Example"))
             {
                 Links = [new($"copy:{First:N}", Relation.Usage), new($"copy:{Second:N}", Relation.Usage)]
@@ -35,7 +37,8 @@ public sealed class AddonPassportTests
         var index = new PathIndexDocument(1, [Root],
             [new(Root, true, null, Time, false),
              new(Root + @"\game.exe", false, Time, Time, false, 1),
-             new(FilePath, false, Time, Time, stale, 12)], [], Time);
+             new(FilePath, false, Time, Time, stale, 12),
+             new(OtherPath, false, Time, Time, false, 9)], [], Time);
         var first = new CatalogEntry(First, Root, "game.exe", new string('A', 64),
             "Game", null, null, [], false, false);
         var second = first with { Id = Second, Path = @"R:\Fiction", Executable = "game.exe" };
@@ -102,17 +105,40 @@ public sealed class AddonPassportTests
         Assert.True(AddonPassportCommands.Run([.. command, "--pick", FilePath], access, preview));
         using var selection = JsonDocument.Parse(preview.ToString());
         Assert.Equal(1, selection.RootElement.GetProperty("Items").GetArrayLength());
+        Assert.Equal(First, selection.RootElement.GetProperty("InstallationId").GetGuid());
+        var pickedAddon = selection.RootElement.GetProperty("Addons")[0];
+        Assert.True(pickedAddon.GetProperty("Ambiguous").GetBoolean());
+        Assert.Equal(new[] { First, Second }, pickedAddon.GetProperty("InstallationIds").EnumerateArray()
+            .Select(x => x.GetGuid()).ToArray());
+        Assert.True(pickedAddon.GetProperty("Evidence").GetArrayLength() > 0);
+        var item = selection.RootElement.GetProperty("Items")[0];
+        Assert.Equal(FilePath, item.GetProperty("Resource").GetProperty("Location").GetString());
+        Assert.Equal(item.GetProperty("Id").GetString(), Assert.Single(pickedAddon.GetProperty("FileIds").EnumerateArray()).GetString());
         Assert.Equal(before, JsonSerializer.Serialize(history));
         Assert.Throws<ArgumentException>(() => AddonPassportCommands.Run([.. command, "--save-names"], access));
         Assert.Throws<ArgumentException>(() => AddonPassportCommands.Run(
             [.. command, "--save-names", "--confirm", "--pick", FilePath], access));
         Assert.True(AddonPassportCommands.Run([.. command, "--save-names", "--confirm"], access));
         history.Passports[0] = history.Passports[0] with { InLatestSnapshot = false };
+        Assert.Throws<InvalidOperationException>(() => AddonPassportCommands.Run(
+            [.. command, "--pick", FilePath], access));
         var restored = JsonSerializer.Deserialize<CollectionHistory.HistoryFile>(JsonSerializer.Serialize(history))!;
         var names = Assert.Single(Assert.Single(restored.Passports).AddonNameLists).Names;
         Assert.Equal("Example", Assert.Single(names).Name);
         Assert.True(names[0].Ambiguous);
         Assert.Throws<InvalidOperationException>(() => AddonPassportCommands.Run(
             [.. command, "--save-names", "--confirm"], access));
+    }
+
+    [Fact]
+    public void HistoricalPassportRejectsPickBeforeReadingFreshGraph()
+    {
+        var passport = new InstallationPassport(First, First.ToString("N"), First.ToString("N"),
+            "Game", Time, false, [], []);
+        var access = new AddonPassportCommands.Access((_, _) => passport,
+            (_, _, _, _, _) => throw new Exception("Graph must not be read."),
+            (_, _, _, _) => throw new Exception("Names must not be saved."));
+        Assert.Throws<InvalidOperationException>(() => AddonPassportCommands.Run(
+            ["passport", "addons", "history.json", First.ToString(), "index.db", "--catalog", "catalog.json", "--pick", FilePath], access));
     }
 }

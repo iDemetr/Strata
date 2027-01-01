@@ -209,6 +209,127 @@ public sealed class SpecializedStalenessTests
 public sealed class SpecializedProgressExclusionTests
 {
     [Fact]
+    public void NumberedSaveSettingsRemainReviewableWithoutProgressDetector()
+    {
+        var time = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Fiction";
+        const string settings = root + @"\Game\Save01\mod_settings.bin";
+        const string preferences = root + @"\Game\Checkpoint2\user_preferences.bin";
+        const string payload = root + @"\Game\Save01\world.bin";
+        const string unrelated = root + @"\Game\Other\mod_settings.bin";
+        var index = new PathIndexDocument(1, [root], new[] { settings, preferences, payload, unrelated }
+            .Select(p => new IndexEntry(p, false, time, time, false, 1)).ToArray(), [], time);
+        var modules = ModuleRegistry.CreateBundled();
+        foreach (var enabled in new[] { true, false })
+        {
+            modules.SetEnabled("game-progress", enabled);
+            var files = PathIndex.DiscoverDataFiles(index, modules).Files;
+            var graph = modules.BuildEntities(index);
+            foreach (var path in new[] { settings, preferences })
+            {
+                var file = Assert.Single(files, f => f.Path == path);
+                Assert.Contains("Settings", file.Roles);
+                Assert.DoesNotContain("GameProgress", file.Roles);
+                Assert.Contains(file.Assessments, a => a.Recommendation == "Review for backup");
+                var resource = Assert.Single(graph.Nodes.Values, n => n.Resource?.Location == path);
+                Assert.Contains(resource.Facts, f => f.Property == "Role" && f.Value == "Settings");
+                Assert.DoesNotContain(resource.Facts, f => f.Property == "Role" && f.Value == "GameProgress");
+            }
+            foreach (var path in new[] { payload, unrelated })
+                Assert.DoesNotContain(files.Where(f => f.Path == path), f => f.Roles.Contains("Settings"));
+        }
+    }
+
+    [Fact]
+    public void NamedSaveTreesKeepOpaqueMembersButExcludeUnrelatedFiles()
+    {
+        var time = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Fiction";
+        var paths = new[] { @"Game\Save1\world.map", @"Game\Save1\player.autosave_player",
+            @"Game\Save1\region.png_petri", @"Game\Save1\data.CRAB", @"Game\Save1\mod_settings.bin",
+            @"Game\Save1\driver.dll", @"Game\Save1\image.png" };
+        var index = new PathIndexDocument(1, [root], paths.Select(p =>
+            new IndexEntry(root + @"\" + p, false, time, time, false, 1)).ToArray(), [], time);
+        var modules = ModuleRegistry.CreateBundled();
+        var files = PathIndex.DiscoverDataFiles(index, modules).Files;
+        var graph = modules.BuildEntities(index);
+        var members = graph.Nodes.Values.Where(n => n.TypeId == "GameProgress")
+            .SelectMany(n => graph.Select(n.Id).Items).Select(n => n.Resource!.Location).ToHashSet();
+        foreach (var path in paths.Take(4))
+        {
+            Assert.Contains("GameProgress", Assert.Single(files, f => f.Path == root + @"\" + path).Roles);
+            Assert.Contains(root + @"\" + path, members);
+        }
+        foreach (var path in paths.Skip(4))
+        {
+            Assert.DoesNotContain(files, f => f.Path == root + @"\" + path && f.Roles.Contains("GameProgress"));
+            Assert.DoesNotContain(root + @"\" + path, members);
+        }
+    }
+
+    [Fact]
+    public void StaleEmptyAndFixtureFilesDoNotCorroborateGenericSlots()
+    {
+        var time = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Fiction";
+        var entries = new IndexEntry[] {
+            new(root + @"\Game\Slot1\world.map", false, time, time, false, 1),
+            new(root + @"\Game\Slot1\old.sdd", false, time, time, true, 1),
+            new(root + @"\Game\Slot1\empty.bin", false, time, time, false, 0),
+            new(root + @"\Game\Slot1\fixtures\sample.bin", false, time, time, false, 1) };
+        var index = new PathIndexDocument(1, [root], entries, [], time);
+        var modules = ModuleRegistry.CreateBundled();
+        Assert.DoesNotContain(modules.BuildEntities(index).Nodes.Values, n => n.TypeId == "GameProgress");
+        Assert.DoesNotContain(PathIndex.DiscoverDataFiles(index, modules).Files, f => f.Roles.Contains("GameProgress"));
+    }
+
+    [Fact]
+    public void NumberedFoldersDoNotEstablishProgressInFilesOrGraph()
+    {
+        var time = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Fiction";
+        var paths = new[] { @"Game\cache\Slot2\image.png", @"Hardware\Slot1\driver.dll",
+            @"Other\123\data.bin", @"UserCreations\slot01.sav",
+            @"Game\cache\slot03.sav", @"Game\Saves\slot_0.1.hws",
+            @"Game\Saves\Slot4\world.bin", @"Game\Saves\Slot4\player\state",
+            @"Game\Saves\1234\art.png", @"Game\save03\image.png" };
+        var index = new PathIndexDocument(1, [root], paths.Select(p =>
+            new IndexEntry(root + @"\" + p, false, time, time, false, 1)).ToArray(), [], time);
+        var modules = ModuleRegistry.CreateBundled();
+        var files = PathIndex.DiscoverDataFiles(index, modules).Files;
+        var graph = modules.BuildEntities(index);
+        var progressMembers = graph.Nodes.Values.Where(n => n.TypeId == "GameProgress")
+            .SelectMany(n => graph.Select(n.Id).Items).Where(n => n.Resource != null)
+            .Select(n => n.Resource!.Location).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in paths.Take(4).Concat(paths.Skip(8)))
+        {
+            Assert.DoesNotContain(files, f => f.Path == root + @"\" + path && f.Roles.Contains("GameProgress"));
+            Assert.DoesNotContain(root + @"\" + path, progressMembers);
+        }
+        foreach (var path in paths.Skip(4).Take(4))
+        {
+            Assert.Contains("GameProgress", Assert.Single(files, f => f.Path == root + @"\" + path).Roles);
+            Assert.Contains(root + @"\" + path, progressMembers);
+        }
+    }
+
+    [Fact]
+    public void CorroboratedSlotsAndExplicitSaveFormatsRemainRecognized()
+    {
+        var time = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Fiction";
+        var paths = new[] { @"Game\Slot1\world.bin", @"Game\Slot1\player\state",
+            @"Hardware\Slot1\driver.dll", @"Mods\Example\slot01.sav",
+            @"userdata\123\456\remote\slot01.sav", @"Game\savegames\1.save" };
+        var index = new PathIndexDocument(1, [root], paths.Select(p =>
+            new IndexEntry(root + @"\" + p, false, time, time, false, 1)).ToArray(), [], time);
+        var files = PathIndex.DiscoverDataFiles(index, ModuleRegistry.CreateBundled()).Files;
+        foreach (var path in paths.Where(p => !p.EndsWith("driver.dll")))
+            Assert.Contains("GameProgress", Assert.Single(files, f => f.Path == root + @"\" + path).Roles);
+        Assert.DoesNotContain(files, f => f.Path.EndsWith("driver.dll") && f.Roles.Contains("GameProgress"));
+    }
+
+    [Fact]
     public void TemplateAndCacheSuffixesNeverBecomeProgress()
     {
         var time = DateTimeOffset.UnixEpoch;

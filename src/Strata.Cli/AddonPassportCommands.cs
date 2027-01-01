@@ -55,6 +55,8 @@ internal static class AddonPassportCommands
         if (catalog == null || save != confirm || save && picks.Count > 0) throw new ArgumentException(Help);
         var passport = access.ReadPassport(args[2], id);
         if (passport.CatalogId == null) throw new ArgumentException("Select a catalog copy.");
+        if (picks.Count > 0 && !passport.InLatestSnapshot)
+            throw new InvalidOperationException("File preview requires a currently observed catalog copy.");
         var modules = ModuleRegistry.CreateBundled();
         IndexPluginOptions.Apply(modules, [], disabled);
         var graph = access.ReadGraph(args[4], catalog, id, modules, evidence);
@@ -75,7 +77,14 @@ internal static class AddonPassportCommands
                 return match?.Id ?? throw new ArgumentException("Picked file is not an associated candidate.");
             }).ToArray();
             var selection = AddonPassport.ChooseFiles(graph, id, keys);
-            output.WriteLine(JsonSerializer.Serialize(selection, JsonOptions));
+            // Preserve the ResourceSelection JSON fields while exposing the evidence for the picks.
+            var preview = JsonSerializer.SerializeToNode(selection, JsonOptions)!.AsObject();
+            var selected = keys.ToHashSet(StringComparer.Ordinal);
+            preview["InstallationId"] = id.ToString();
+            preview["Addons"] = JsonSerializer.SerializeToNode(addons
+                .Select(a => a with { FileIds = a.FileIds.Where(selected.Contains).ToArray() })
+                .Where(a => a.FileIds.Length > 0).ToArray(), JsonOptions);
+            output.WriteLine(preview.ToJsonString(JsonOptions));
             return true;
         }
         var rows = addons.Select(a => new

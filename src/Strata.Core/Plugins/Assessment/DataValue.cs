@@ -68,7 +68,11 @@ internal sealed class StandardDataValueAssessor : IContextualDataValueAssessor
             new[] { "documents", "personal", "userdata", "user-data", "settings", "config", "configs", "saves", "savegames" }.Contains(p, StringComparer.OrdinalIgnoreCase));
         bool marker = new[] { ".upload", ".marker" }.Contains(ext, StringComparer.OrdinalIgnoreCase) ||
             fileName.Contains("_autocloud", StringComparison.OrdinalIgnoreCase);
-        bool packageContent = Role("PackageContent") || context.ModificationPayload && !Role("Settings", "Save", "GameProgress");
+        bool explicitPersonalRole = Role("Settings", "Save", "GameProgress");
+        bool modSettings = addonIndex == folders.Length - 1 && addonIndex >= 0 && Role("Personal") &&
+            new[] { ".ini", ".cfg", ".config" }.Contains(ext, StringComparer.OrdinalIgnoreCase) &&
+            !Role("PackageContent", "ModificationDocumentation") && !context.ModificationPayload && !context.Bundled;
+        bool packageContent = Role("PackageContent") || context.ModificationPayload && !explicitPersonalRole;
         bool operational = context.Fixture || context.Bundled || Role("ModificationDocumentation") || packageNotes || sample || marker || packageContent;
         void Operational(string reason, string recommendation, string uncertainty)
         {
@@ -78,8 +82,9 @@ internal sealed class StandardDataValueAssessor : IContextualDataValueAssessor
             Operational(context.Fixture ? "Test or fixture structure suggests sample data." :
                 Role("ModificationDocumentation") ? "Documentation accompanies a modification package." : "Package or resource structure suggests supplied content.", "Review manually",
                 "Local changes and the availability of another copy are unknown; file role hints may conflict.");
-        if (!packageContent && !packageNotes && !marker && !saveSample &&
-            (Role("Settings") || Role("Personal") && (!addon || privateAddon) && !Role("ModificationDocumentation") || !context.Fixture && Role("Save", "GameProgress") ||
+        if ((!packageContent || explicitPersonalRole && !sample) && !packageNotes && !marker && !saveSample &&
+            (Role("Settings") || !context.Fixture && Role("Save", "GameProgress") ||
+            !context.Fixture && modSettings || Role("Personal") && (!addon || privateAddon) && !Role("ModificationDocumentation") ||
             !addon && !context.Fixture && !context.Bundled && !Role("ModificationDocumentation", "Plugin", "Extension") && Role("Content")))
             Add("PotentialUserValue", "Unknown", "Review for backup",
                 "Role hints indicate user-created or user-specific content.",

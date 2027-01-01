@@ -25,6 +25,25 @@ internal static class DataRoleContext
     internal static bool SampleFolderName(string name) => SampleName(name, true);
     internal static bool SampleFileName(string stem) => SampleName(stem, false);
 
+    internal static bool SettingsName(string stem)
+    {
+        if (!new[] { "settings", "config", "preferences" }.Any(t => stem.Contains(t, StringComparison.OrdinalIgnoreCase))) return false;
+        return System.Text.RegularExpressions.Regex.Split(stem, @"(?<=[a-z])(?=[A-Z])|[^A-Za-z]+")
+            .Any(t => new[] { "settings", "config", "preferences" }.Contains(t, StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static bool NumberedSaveSettings(string[] folders, string name)
+    {
+        if (!Path.GetExtension(name).Equals(".bin", StringComparison.OrdinalIgnoreCase) ||
+            !SettingsName(Path.GetFileNameWithoutExtension(name))) return false;
+        return folders.Any(folder => new[] { "save", "checkpoint" }.Any(prefix =>
+        {
+            if (!folder.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            var number = folder[prefix.Length..].TrimStart('_', '-', ' ');
+            return number.Length > 0 && number.All(char.IsAsciiDigit);
+        }));
+    }
+
     public static string[] Roles(string path, string kind, string[] roles, bool repositoryContext,
         StorageRoleSettings? rules = null)
     {
@@ -39,6 +58,7 @@ internal static class DataRoleContext
     {
         var parts = path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0) return false;
+        if (NumberedSaveSettings(parts[..^1], parts[^1])) return true;
         var name = Path.GetFileNameWithoutExtension(parts[^1]);
         return rules.SettingsExtensions.Contains(Path.GetExtension(parts[^1])) &&
             (rules.SettingsNames.Contains(name) || parts.Take(parts.Length - 1).Any(rules.SettingsNames.Contains));

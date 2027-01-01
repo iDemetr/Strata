@@ -8,6 +8,73 @@ namespace Strata.Core.Tests;
 
 public sealed class DataValueTests
 {
+    [Fact]
+    public void ConflictingPackageHintsPreserveExplicitPersonalData()
+    {
+        var modules = ModuleRegistry.CreateBundled();
+        foreach (var role in new[] { "Save", "GameProgress", "Settings" })
+        {
+            var assessments = modules.AssessData(@"Q:\Game\Mods\Example\data.pak", "File",
+                ["PackageContent", role], ObservationState.Fresh);
+            Assert.Contains(assessments, a => a.Value == "PotentialUserValue" && a.Recommendation == "Review for backup");
+            Assert.Contains(assessments, a => a.Value == "Operational");
+        }
+        var save = modules.AssessData(@"Q:\Game\Mods\Example\slot01.sav", "File",
+            ["PackageContent", "Save"], ObservationState.Fresh);
+        Assert.Contains(save, a => a.Recommendation == "Review for backup");
+    }
+
+    [Fact]
+    public void ModSettingsRemainReviewableWithoutPackageEvidence()
+    {
+        var modules = ModuleRegistry.CreateBundled();
+        var settings = modules.AssessData(@"Q:\Engine\Mods\example-name.ini", "File",
+            ["Personal", "Modification"], ObservationState.Fresh);
+        Assert.Contains(settings, a => a.Value == "PotentialUserValue");
+        foreach (var (path, roles) in new (string, string[])[]
+        {
+            (@"Q:\Engine\Mods\Example\README.txt", ["Personal", "ModificationDocumentation"]),
+            (@"Q:\Engine\Mods\Example\default.ini", ["Personal", "PackageContent"]),
+            (@"Q:\Engine\Mods\Example\custom.ini", ["Personal", "Modification"]),
+            (@"Q:\Engine\tests\slot01.sav", ["Save", "PackageContent"]),
+            (@"Q:\Engine\templates\slot01_template.sav", ["Save", "PackageContent"]),
+            (@"Q:\Engine\_autocloud.marker", ["Save", "PackageContent"])
+        })
+            Assert.DoesNotContain(modules.AssessData(path, "File", roles, ObservationState.Fresh),
+                a => a.Value == "PotentialUserValue");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void IndexedSaveAndModSettingsRemainReviewable(bool modsEnabled)
+    {
+        var time = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Engine";
+        const string exe = root + @"\game.exe";
+        const string save = root + @"\Mods\Example\slot01.sav";
+        const string payload = root + @"\Mods\Example\data.pak";
+        const string settings = root + @"\Mods\example-name.ini";
+        var index = new PathIndexDocument(1, [root],
+            [new(root, true, null, time, false), new(exe, false, time, time, false, 1),
+             new(save, false, time, time, false, 1), new(payload, false, time, time, false, 1),
+             new(settings, false, time, time, false, 1)], [], time);
+        var copy = new CatalogEntry(Guid.NewGuid(), root, "game.exe", new string('A', 64),
+            "Fiction", null, null, [], false, false);
+        var modules = ModuleRegistry.CreateBundled();
+        Assert.True(modules.SetEnabled("game-mods", modsEnabled));
+        var files = PathIndex.DiscoverDataFiles(index, modules).Files;
+        foreach (var path in new[] { save, settings })
+            Assert.Contains(Assert.Single(files, f => f.Path == path).Assessments,
+                a => a.Value == "PotentialUserValue" && a.Recommendation == "Review for backup");
+        Assert.DoesNotContain(Assert.Single(files, f => f.Path == payload).Assessments,
+            a => a.Value == "PotentialUserValue");
+        var graph = modules.BuildEntities(index, catalog: new([], [copy]));
+        var groups = DataRecognition.Suggest(graph, $"copy:{copy.Id:N}").Groups;
+        foreach (var path in new[] { save, settings })
+            Assert.Equal("Review for backup", Assert.Single(groups, g => g.Path == path).Recommendation);
+    }
+
     private sealed class FictionalAssessor : IDataValueAssessor
     {
         public string Id => "fictional-value";

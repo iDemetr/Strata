@@ -15,6 +15,7 @@ internal sealed class SpecializedEvidence
     private readonly Dictionary<string, Package> packages = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> emptyFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> remoteFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> slotFiles = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
     { "test", "tests", "fixtures", "testdata", "__tests__", "templates", "template", "tutorial", "tutorials", "settings", "config", "configs", "cloud", ".cache", "generated", "node_modules" };
     private static readonly HashSet<string> Private = new(StringComparer.OrdinalIgnoreCase)
@@ -28,7 +29,11 @@ internal sealed class SpecializedEvidence
     private static readonly HashSet<string> SaveFolders = new(StringComparer.OrdinalIgnoreCase)
     { "saves", "save", "savegames", "saved games", "savegame", "checkpoints", "progress" };
     private static readonly HashSet<string> SaveExtensions = new(StringComparer.OrdinalIgnoreCase)
-    { ".sav", ".save", ".ess", ".srm", ".dsv", ".gam", ".sg0", ".sg1" };
+    { ".sav", ".save", ".ess", ".srm", ".dsv", ".gam", ".sg0", ".sg1", ".hws" };
+    private static readonly HashSet<string> NonProgressExtensions = new(StringComparer.OrdinalIgnoreCase)
+    { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg", ".ico", ".dds",
+      ".exe", ".dll", ".sys", ".so", ".dylib", ".js", ".wasm", ".pak",
+      ".mp3", ".wav", ".ogg", ".mp4", ".avi", ".webm", ".mov" };
 
     private static string[] Parts(string path) => path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
     private static bool Slot(string stem)
@@ -51,6 +56,17 @@ internal sealed class SpecializedEvidence
             .Contains(ext, StringComparer.OrdinalIgnoreCase) || name.Contains("_autocloud", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool EligibleProgressMember(string[] parts)
+    {
+        if (parts.Length < 2 || parts[..^1].Any(s => Excluded.Contains(s) ||
+            DataRoleContext.SampleFolderName(s) || s.Equals("UserCreations", StringComparison.OrdinalIgnoreCase))) return false;
+        var name = parts[^1];
+        var stem = Path.GetFileNameWithoutExtension(name);
+        if (Auxiliary(name) || NonProgressExtensions.Contains(Path.GetExtension(name)) ||
+            DataRoleContext.SampleFileName(stem)) return false;
+        return !DataRoleContext.SettingsName(stem);
+    }
+
     private static string? RemoteRoot(string path)
     {
         var parts = Parts(path);
@@ -65,21 +81,24 @@ internal sealed class SpecializedEvidence
     private bool Progress(string path)
     {
         var parts = Parts(path);
-        if (parts.Length < 2 || parts[..^1].Any(Excluded.Contains)) return false;
+        if (!EligibleProgressMember(parts)) return false;
         var name = parts[^1];
         var ext = Path.GetExtension(name);
         var stem = Path.GetFileNameWithoutExtension(name);
-        if (Auxiliary(name) || DataRoleContext.SampleFileName(stem) ||
-            parts[..^1].Any(DataRoleContext.SampleFolderName)) return false;
         bool inSave = parts[..^1].Any(SaveFolders.Contains);
         bool slot = Slot(stem);
-        if (slot && (ext.Length == 0 && inSave || SaveExtensions.Contains(ext))) return true;
+        // A named slot with a save format is stronger evidence than a numbered folder.
+        if (slot && (inSave || !stem.All(char.IsAsciiDigit)) &&
+            (ext.Length == 0 && inSave || SaveExtensions.Contains(ext))) return true;
         if (inSave && SaveExtensions.Contains(ext)) return true;
-        // A numbered slot directory can contain several opaque files.
+        // A named save directory can contain several opaque files. Generic
+        // numbered directories need a surrounding save context.
         for (int i = 0; i < parts.Length - 1; i++)
-            if (Slot(parts[i]) && (parts[i].StartsWith("save", StringComparison.OrdinalIgnoreCase) ||
-                parts[i].StartsWith("slot", StringComparison.OrdinalIgnoreCase) ||
-                parts[i].StartsWith("checkpoint", StringComparison.OrdinalIgnoreCase))) return true;
+            if (Slot(parts[i]) && !parts[i].All(char.IsAsciiDigit) &&
+                (inSave || parts[i].StartsWith("save", StringComparison.OrdinalIgnoreCase) ||
+                parts[i].StartsWith("checkpoint", StringComparison.OrdinalIgnoreCase) ||
+                parts[i].StartsWith("slot", StringComparison.OrdinalIgnoreCase) &&
+                slotFiles.GetValueOrDefault(string.Join(Path.DirectorySeparatorChar, parts.Take(i + 1))) >= 2)) return true;
         var remote = RemoteRoot(path);
         return remote != null && remoteFiles.GetValueOrDefault(remote) >= 2 &&
             (slot || SaveExtensions.Contains(ext));
@@ -118,9 +137,28 @@ internal sealed class SpecializedEvidence
 
     internal void Observe(string path, bool stale = false, long? size = null)
     {
+        // An explicitly named save format remains a candidate even when empty.
+        // Empty files never corroborate a neighboring slot.
         if (size == 0 && !SaveExtensions.Contains(Path.GetExtension(path))) emptyFiles.Add(path);
         var name = Path.GetFileName(path);
-        if (RemoteRoot(path) is { } remote && (Slot(Path.GetFileNameWithoutExtension(name)) || SaveExtensions.Contains(Path.GetExtension(name))) && !Auxiliary(name))
+        var parts = Parts(path);
+        bool possibleSlot = false, possibleRemote = false;
+        if (!stale && size != 0)
+            for (int i = 0; i < parts.Length - 1; i++)
+            {
+                if (parts[i].StartsWith("slot", StringComparison.OrdinalIgnoreCase) && Slot(parts[i])) possibleSlot = true;
+                if (parts[i].Equals("userdata", StringComparison.OrdinalIgnoreCase)) possibleRemote = true;
+            }
+        bool eligible = (possibleSlot || possibleRemote) && EligibleProgressMember(parts);
+        if (possibleSlot && eligible)
+            for (int i = 0; i < parts.Length - 1; i++)
+                if (parts[i].StartsWith("slot", StringComparison.OrdinalIgnoreCase) && Slot(parts[i]))
+                {
+                    var key = string.Join(Path.DirectorySeparatorChar, parts.Take(i + 1));
+                    slotFiles[key] = slotFiles.GetValueOrDefault(key) + 1;
+                }
+        if (possibleRemote && eligible && RemoteRoot(path) is { } remote &&
+            (Slot(Path.GetFileNameWithoutExtension(name)) || SaveExtensions.Contains(Path.GetExtension(name))))
             remoteFiles[remote] = remoteFiles.GetValueOrDefault(remote) + 1;
         var pkg = PackagePath(path);
         if (pkg == null) return;
