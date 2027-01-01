@@ -2,6 +2,7 @@ using CORE.Entities;
 using CORE.History;
 using CORE.Library;
 using CORE.Modules;
+using Microsoft.Data.Sqlite;
 
 namespace CORE.Indexing;
 
@@ -31,6 +32,39 @@ public sealed record GlobalDataFiles(GlobalDataFile[] Files, long Total, int Off
 
 public static partial class PathIndex
 {
+    // Study-only access. The caller must supply an immutable, local snapshot.
+    internal static T ReadImmutableStudy<T>(string path, Func<PathIndexDocument, Func<IEnumerable<IndexEntry>>, string, T> measure)
+    {
+        path = Full(path);
+        EnsurePlainParent(path);
+        EnsurePlainFile(path);
+        CheckSidecars(path);
+        var uri = new Uri(path).AbsoluteUri + "?immutable=1";
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = uri, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+        }.ToString());
+        connection.Open();
+        connection.EnableExtensions(false);
+        RegisterPathCollation(connection);
+        using (var setup = connection.CreateCommand())
+        {
+            setup.CommandText = "PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;";
+            setup.ExecuteNonQuery();
+        }
+        using var transaction = connection.BeginTransaction(deferred: true);
+        CheckDatabaseSchema(connection, transaction);
+        var (header, revision) = ReadHeader(connection, transaction);
+        var result = measure(header, () => ReadGlobalEntries(connection, transaction, header), revision);
+        transaction.Commit();
+        CheckSidecars(path);
+        return result;
+    }
+
+    internal static GlobalDataFiles DiscoverStudyData(PathIndexDocument header, Func<IEnumerable<IndexEntry>> read,
+        ModuleRegistry modules) => DiscoverFiles(header, read, modules, null, null, null, null, null,
+            int.MaxValue, 0, null, all: true);
+
     // Repeated reads share one SQLite transaction. Legacy JSON is decoded once.
     private static T ReadGlobal<T>(string path, Func<PathIndexDocument, Func<IEnumerable<IndexEntry>>, T> measure)
     {
@@ -44,25 +78,27 @@ public static partial class PathIndex
         using var transaction = connection.BeginTransaction(deferred: true);
         CheckDatabaseSchema(connection, transaction);
         var header = ReadHeader(connection, transaction).Document;
-        IEnumerable<IndexEntry> Read()
-        {
-            using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = $"SELECT {EntryColumns} FROM Entries ORDER BY Path";
-            using var reader = command.ExecuteReader();
-            string? previous = null;
-            while (reader.Read())
-            {
-                var entry = ReadEntry(reader);
-                if (!ValidEntry(entry, header.Roots) || previous != null && Paths.Compare(previous, entry.Path) >= 0)
-                    throw new InvalidDataException("Invalid path index.");
-                previous = entry.Path;
-                yield return entry;
-            }
-        }
-        var result = measure(header, Read);
+        var result = measure(header, () => ReadGlobalEntries(connection, transaction, header));
         transaction.Commit();
         return result;
+    }
+
+    private static IEnumerable<IndexEntry> ReadGlobalEntries(SqliteConnection connection,
+        SqliteTransaction transaction, PathIndexDocument header)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"SELECT {EntryColumns} FROM Entries ORDER BY Path";
+        using var reader = command.ExecuteReader();
+        string? previous = null;
+        while (reader.Read())
+        {
+            var entry = ReadEntry(reader);
+            if (!ValidEntry(entry, header.Roots) || previous != null && Paths.Compare(previous, entry.Path) >= 0)
+                throw new InvalidDataException("Invalid path index.");
+            previous = entry.Path;
+            yield return entry;
+        }
     }
 
     private sealed record GlobalContextData(DataAssociationResult Links, ILookup<string, IndexedDataAssociation> ByPath,
@@ -290,9 +326,9 @@ public static partial class PathIndex
 
     private static GlobalDataFiles DiscoverFiles(PathIndexDocument header, Func<IEnumerable<IndexEntry>> read,
         ModuleRegistry modules, ProductCatalog? catalog, ProductDataEvidence? evidence, UserSelections? selections,
-        string? installationId, string[]? picks, int limit, int offset, InstallationPassport[]? passports)
+        string? installationId, string[]? picks, int limit, int offset, InstallationPassport[]? passports, bool all = false)
     {
-        CheckGlobalPage(limit, offset);
+        if (!all) CheckGlobalPage(limit, offset);
         var context = GlobalContext(header, read, modules, catalog, evidence, selections, passports);
         var requested = (picks ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var wanted = new HashSet<string>(requested, StringComparer.OrdinalIgnoreCase);

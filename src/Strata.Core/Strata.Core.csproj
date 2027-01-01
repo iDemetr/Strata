@@ -8,6 +8,7 @@
   <ItemGroup>
     <None Update="Plugins/Configuration/defaults.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Strata.Core.Tests" />
+    <InternalsVisibleTo Include="SaveStudy" />
     <PackageReference Include="System.Management" Version="10.0.5" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
   </ItemGroup>
