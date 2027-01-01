@@ -77,7 +77,7 @@ internal static class SuggestCommands
         return true;
     }
 
-    private static byte[] ReadBytes(string path)
+    internal static byte[] ReadBytes(string path)
     {
         using var stream = File.OpenRead(path);
         if (stream.Length > MaxJsonBytes) throw new ArgumentException("JSON exceeds the size limit.");
