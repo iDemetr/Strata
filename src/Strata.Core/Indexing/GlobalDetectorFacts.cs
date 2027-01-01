@@ -18,7 +18,6 @@ internal sealed class GlobalDetectorFactLookup
     internal GlobalDetectorFact this[string path] { set => stored[path] = value; }
 
     internal GlobalDetectorFactLookup(SpecializedEvidence evidence, SpecializedDetector[] detectors, Entity[] hosts, DateTimeOffset time)
-
     {
         this.evidence = evidence;
         this.detectors = detectors;
@@ -88,7 +87,7 @@ internal static class GlobalDetectorFacts
                 return false;
             }
             foreach (var entry in read())
-                if (!entry.IsDirectory) context.Observe(entry.Path, Historical(entry));
+                if (!entry.IsDirectory) context.Observe(entry.Path, Historical(entry), entry.SizeBytes);
         }
         var origin = new Evidence("Index", header.RefreshedUtc, "", "CandidateOnly", "Recorded installation.");
         var hosts = (catalog?.Entries ?? []).Select(c => new Entity($"copy:{c.Id:N}", "Installation", c.DetectedName, origin,

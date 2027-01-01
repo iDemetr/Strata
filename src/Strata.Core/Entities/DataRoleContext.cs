@@ -6,6 +6,18 @@ namespace CORE.Entities;
 /// <summary>Shared contextual role hints. These describe purpose only and never establish ownership.</summary>
 internal static class DataRoleContext
 {
+    private static bool SampleName(string name, bool folder)
+    {
+        if (!new[] { "template", "tutorial", "sample" }.Any(t => name.Contains(t, StringComparison.OrdinalIgnoreCase))) return false;
+        var tokens = System.Text.RegularExpressions.Regex.Split(name, @"(?<=[a-z])(?=[A-Z])|[^A-Za-z]+");
+        return tokens.Any(t => new[] { "template", "templates", "tutorial", "tutorials" }
+            .Contains(t, StringComparer.OrdinalIgnoreCase) || folder &&
+            new[] { "sample", "samples" }.Contains(t, StringComparer.OrdinalIgnoreCase));
+    }
+
+    internal static bool SampleFolderName(string name) => SampleName(name, true);
+    internal static bool SampleFileName(string stem) => SampleName(stem, false);
+
     public static string[] Roles(string path, string kind, string[] roles, bool repositoryContext,
         StorageRoleSettings? rules = null)
     {

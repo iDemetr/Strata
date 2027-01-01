@@ -223,3 +223,79 @@ public sealed class SpecializedProgressExclusionTests
         Assert.Contains("GameProgress", Assert.Single(files, f => f.Path.EndsWith(paths[4])).Roles);
     }
 }
+
+public sealed class SpecializedValueSeparationTests
+{
+    [Fact]
+    public void SaveSamplesDoNotHideUnrelatedPersonalNotes()
+    {
+        var time = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Documents";
+        var paths = new[] { root + @"\CustomTemplates\alpha_template.sav",
+            root + @"\CustomTemplates\Template01.sav", root + @"\CustomTemplates\notes.txt",
+            root + @"\Game\save03\empty", root + @"\Game\save03\world.bin" };
+        var index = new PathIndexDocument(1, [root], paths.Select((p, i) =>
+            new IndexEntry(p, false, time, time, false, i == 3 ? 0 : 1)).ToArray(), [], time);
+        var modules = ModuleRegistry.CreateBundled();
+        var files = PathIndex.DiscoverDataFiles(index, modules).Files;
+        foreach (var path in paths.Take(2))
+            Assert.DoesNotContain(Assert.Single(files, f => f.Path == path).Assessments,
+                a => a.Recommendation == "Review for backup");
+        Assert.Contains(Assert.Single(files, f => f.Path == paths[2]).Assessments,
+            a => a.Recommendation == "Review for backup");
+        Assert.DoesNotContain(files, f => f.Path == paths[3] && f.Roles.Contains("GameProgress"));
+        Assert.Contains("GameProgress", Assert.Single(files, f => f.Path == paths[4]).Roles);
+        var groups = PathIndex.DiscoverData(index, modules).Groups;
+        Assert.DoesNotContain(groups.Where(g => g.Path.EndsWith("CustomTemplates") && g.Role == "Save")
+            .SelectMany(g => g.Assessments), a => a.Recommendation == "Review for backup");
+    }
+
+    [Fact]
+    public void WeakModificationHintsDoNotEstablishValue()
+    {
+        var modules = ModuleRegistry.CreateBundled();
+        foreach (var enabled in new[] { true, false })
+        {
+            modules.SetEnabled("game-mods", enabled);
+            var assessments = modules.AssessData(@"Q:\Documents\Mods\Fog\payload.bin", "File",
+                ["Personal", "Modification"], ObservationState.Fresh);
+            Assert.DoesNotContain(assessments, a => a.Recommendation == "Review for backup");
+            var personal = modules.AssessData(@"Q:\Documents\Mods\Fog\Documents\notes.txt", "File",
+                ["Personal", "Modification"], ObservationState.Fresh);
+            Assert.Contains(personal, a => a.Recommendation == "Review for backup");
+            var settings = modules.AssessData(@"Q:\Documents\Mods\Fog\settings\user.ini", "File",
+                ["Personal", "Settings"], ObservationState.Fresh);
+            Assert.Contains(settings, a => a.Recommendation == "Review for backup");
+        }
+    }
+}
+
+public sealed class SpecializedDisabledValueTests
+{
+    [Fact]
+    public void PackageContextAndPrivateSettingsRemainSeparateWhenDisabled()
+    {
+        var time = DateTimeOffset.UnixEpoch;
+        const string root = @"Q:\Documents";
+        const string payload = root + @"\Mods\Fog\payload.opaque";
+        const string settings = root + @"\Mods\Fog\settings\user.ini";
+        const string notes = root + @"\Mods\Fog\Documents\notes.txt";
+        var paths = new[] { payload, settings, notes, root + @"\Mods\Fog\README.txt", root + @"\Mods\Fog\manifest.json" };
+        var index = new PathIndexDocument(1, [root], paths.Select(p =>
+            new IndexEntry(p, false, time, time, false, 1)).ToArray(), [], time);
+        var modules = ModuleRegistry.CreateBundled();
+        foreach (var enabled in new[] { true, false })
+        {
+            modules.SetEnabled("game-mods", enabled);
+            var files = PathIndex.DiscoverDataFiles(index, modules).Files;
+            Assert.DoesNotContain(Assert.Single(files, f => f.Path == payload).Assessments,
+                a => a.Recommendation == "Review for backup");
+            Assert.Contains(Assert.Single(files, f => f.Path == settings).Assessments,
+                a => a.Recommendation == "Review for backup");
+            Assert.Contains(Assert.Single(files, f => f.Path == notes).Assessments,
+                a => a.Recommendation == "Review for backup");
+            Assert.DoesNotContain(PathIndex.DiscoverData(index, modules).Groups.Where(g => g.Path == Path.GetDirectoryName(payload))
+                .SelectMany(g => g.Assessments), a => a.Recommendation == "Review for backup");
+        }
+    }
+}

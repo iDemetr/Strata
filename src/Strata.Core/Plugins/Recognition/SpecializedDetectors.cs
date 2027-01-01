@@ -13,6 +13,7 @@ internal sealed class SpecializedEvidence
     }
 
     private readonly Dictionary<string, Package> packages = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> emptyFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> remoteFiles = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
     { "test", "tests", "fixtures", "testdata", "__tests__", "templates", "template", "tutorial", "tutorials", "settings", "config", "configs", "cloud", ".cache", "generated", "node_modules" };
@@ -68,13 +69,12 @@ internal sealed class SpecializedEvidence
         var name = parts[^1];
         var ext = Path.GetExtension(name);
         var stem = Path.GetFileNameWithoutExtension(name);
-        if (Auxiliary(name) || new[] { "template", "tutorial", "sample" }.Any(p =>
-            stem.StartsWith(p, StringComparison.OrdinalIgnoreCase))) return false;
+        if (Auxiliary(name) || DataRoleContext.SampleFileName(stem) ||
+            parts[..^1].Any(DataRoleContext.SampleFolderName)) return false;
         bool inSave = parts[..^1].Any(SaveFolders.Contains);
         bool slot = Slot(stem);
         if (slot && (ext.Length == 0 && inSave || SaveExtensions.Contains(ext))) return true;
         if (inSave && SaveExtensions.Contains(ext)) return true;
-        if (Auxiliary(name)) return false;
         // A numbered slot directory can contain several opaque files.
         for (int i = 0; i < parts.Length - 1; i++)
             if (Slot(parts[i]) && (parts[i].StartsWith("save", StringComparison.OrdinalIgnoreCase) ||
@@ -116,8 +116,9 @@ internal sealed class SpecializedEvidence
         _ => false
     };
 
-    internal void Observe(string path, bool stale = false)
+    internal void Observe(string path, bool stale = false, long? size = null)
     {
+        if (size == 0 && !SaveExtensions.Contains(Path.GetExtension(path))) emptyFiles.Add(path);
         var name = Path.GetFileName(path);
         if (RemoteRoot(path) is { } remote && (Slot(Path.GetFileNameWithoutExtension(name)) || SaveExtensions.Contains(Path.GetExtension(name))) && !Auxiliary(name))
             remoteFiles[remote] = remoteFiles.GetValueOrDefault(remote) + 1;
@@ -141,7 +142,7 @@ internal sealed class SpecializedEvidence
 
     internal IEnumerable<Candidate> Candidates(string path)
     {
-        if (Progress(path))
+        if (!emptyFiles.Contains(path) && Progress(path))
             yield return new("game-progress", "GameProgress", Path.GetDirectoryName(path)!, Path.GetFileName(Path.GetDirectoryName(path)) ?? "Progress",
                 "Numbered slot or save-format payload in progress context; game identity and value remain unverified.");
         var pkg = PackagePath(path);
@@ -200,7 +201,7 @@ internal sealed class SpecializedDetector(string id, string type)
     {
         var files = observations.Nodes.Values.Where(n => n.Resource is { Kind: "File" }).ToArray();
         var index = new SpecializedEvidence();
-        foreach (var file in files) index.Observe(file.Resource!.Location, file.Resource.State != ObservationState.Fresh);
+        foreach (var file in files) index.Observe(file.Resource!.Location, file.Resource.State != ObservationState.Fresh, file.Resource.LogicalBytes);
         var groups = new Dictionary<string, (SpecializedEvidence.Candidate Candidate, List<string> Members, List<(string, string)> Roles)>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files)
         {

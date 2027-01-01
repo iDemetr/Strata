@@ -60,7 +60,12 @@ internal sealed class StandardDataValueAssessor : IContextualDataValueAssessor
         bool packageNotes = addon && new[] { ".txt", ".md", ".rst", ".pdf", ".html" }.Contains(ext, StringComparer.OrdinalIgnoreCase) &&
             (new[] { "readme", "install", "installation", "instructions", "license", "changelog", "credits" }.Contains(stem, StringComparer.OrdinalIgnoreCase) ||
              Folder("docs", "documentation"));
-        bool sample = Folder("tests", "test", "fixtures", "testdata", "__tests__", "templates", "template", "tutorial", "tutorials");
+        bool saveSample = Role("Save", "GameProgress") &&
+            (folders.Any(DataRoleContext.SampleFolderName) || DataRoleContext.SampleFileName(stem));
+        bool sample = Folder("tests", "test", "fixtures", "testdata", "__tests__") || saveSample;
+        int addonIndex = Array.FindLastIndex(folders, p => new[] { "mods", "modifications", "plugins", "extensions" }.Contains(p, StringComparer.OrdinalIgnoreCase));
+        bool privateAddon = addonIndex >= 0 && folders.Skip(addonIndex + 1).Any(p =>
+            new[] { "documents", "personal", "userdata", "user-data", "settings", "config", "configs", "saves", "savegames" }.Contains(p, StringComparer.OrdinalIgnoreCase));
         bool marker = new[] { ".upload", ".marker" }.Contains(ext, StringComparer.OrdinalIgnoreCase) ||
             fileName.Contains("_autocloud", StringComparison.OrdinalIgnoreCase);
         bool packageContent = Role("PackageContent") || context.ModificationPayload && !Role("Settings", "Save", "GameProgress");
@@ -73,9 +78,9 @@ internal sealed class StandardDataValueAssessor : IContextualDataValueAssessor
             Operational(context.Fixture ? "Test or fixture structure suggests sample data." :
                 Role("ModificationDocumentation") ? "Documentation accompanies a modification package." : "Package or resource structure suggests supplied content.", "Review manually",
                 "Local changes and the availability of another copy are unknown; file role hints may conflict.");
-        if (!packageContent && !packageNotes && !marker && !Folder("templates", "template", "tutorial", "tutorials") &&
-            (Role("Settings") || Role("Personal") && !Role("ModificationDocumentation") || !context.Fixture && Role("Save", "GameProgress") ||
-            !context.Fixture && !context.Bundled && !Role("ModificationDocumentation", "Plugin", "Extension") && Role("Modification", "Content")))
+        if (!packageContent && !packageNotes && !marker && !saveSample &&
+            (Role("Settings") || Role("Personal") && (!addon || privateAddon) && !Role("ModificationDocumentation") || !context.Fixture && Role("Save", "GameProgress") ||
+            !addon && !context.Fixture && !context.Bundled && !Role("ModificationDocumentation", "Plugin", "Extension") && Role("Content")))
             Add("PotentialUserValue", "Unknown", "Review for backup",
                 "Role hints indicate user-created or user-specific content.",
                 "Purpose and ownership are unverified.");
