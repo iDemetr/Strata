@@ -132,6 +132,11 @@ Assess value and reproducibility separately from association and protection. Sta
 unavailable observations remain incomplete, and missing observations do not prove deletion.
 Provide an independently disableable value assessor. Disabling it must preserve
 resource discovery and association evidence.
+Use neighboring indexed files to qualify fixture, bundled resource and modification
+hypotheses. Preserve role hints when context suggests a different value. Report
+the supporting structure and its limits. Group context does not establish purpose,
+ownership or permission to act. A modification package must not confer its
+context on unrelated sibling packages.
 Verify the fictional game, application profile, shared repository and unrelated lookalike
 with the journal disabled. Pass only explicitly chosen resources to the shared selection
 contract. Discovery and value assessments grant no action authorization.
@@ -139,6 +144,7 @@ contract. Discovery and value assessments grant no action authorization.
 ## Evidence
 
 [GlobalDataTests](../../tests/Strata.Core.Tests/GlobalDataTests.cs),
+[GroupContextTests](../../tests/Strata.Core.Tests/GroupContextTests.cs),
 [DataAssociationTests](../../tests/Strata.Core.Tests/DataAssociationTests.cs) and
 [GlobalDetectorTests](../../tests/Strata.Core.Tests/GlobalDetectorTests.cs) target
 cross-index discovery, associations and detector contributions for SEM-07.

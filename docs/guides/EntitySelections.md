@@ -30,6 +30,11 @@ Executable metadata or installation layout and application-data context can sugg
 an association. A matching name elsewhere alone does not establish one. Shared
 projects can retain several associations. The `data-value` module reports value
 and reproducibility separately from association. Disable it with `--disable data-value`.
+Read `GroupContext` sources alongside file roles. Neighboring indexed files can
+suggest fixture, bundled resource or modification context. A save-like file in
+a test structure can retain its role while receiving a different value assessment.
+The structure does not prove purpose or ownership. Disabling `data-value` keeps
+discovery and modification role hints available.
 Optional `--catalog`, `--evidence`, `--selections` and `--history` supply recorded
 copies, evidence, user choices and passports. `--installation` filters by an
 association ID such as `evidence:<id>` or `copy:<id>`.
