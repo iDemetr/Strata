@@ -61,3 +61,11 @@ an unavailable source must fail the whole backup. Decide explicit exclusions bef
 fixing the selection, preserve prior copies and report the failure. A partial archive
 must never count as full coverage for deletion.
 See the [backup plan](../../docs/plans/BackupPlan.md#first-delivery).
+
+## P8 High save-path overlap can hide entirely missed games
+
+Large games can dominate path totals while others have no matches.
+Folder hints, test-only `.sav` files and markers can also make detection look stronger than it is.
+Compare unhinted index output separately from unlabeled replay.
+Review per-game coverage and gaps alongside unique paths under
+[COV-7](../../docs/specifications/CoverageSpecification.md#cov-7-compare-data-recognition-against-an-external-reference).

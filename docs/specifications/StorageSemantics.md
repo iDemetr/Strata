@@ -141,6 +141,30 @@ Verify the fictional game, application profile, shared repository and unrelated 
 with the journal disabled. Pass only explicitly chosen resources to the shared selection
 contract. Discovery and value assessments grant no action authorization.
 
+## SEM-08 Distinguish progress from other data
+
+Evaluate save candidates using evidence of game progress separately from user-created
+content, settings, service markers and test fixtures. Preserve competing roles and
+their sources when evidence is inconclusive. A save under a cache remains a candidate,
+while a fixture with a save-like name alone must not establish progress.
+Report uncertainty and leave selection to the user. Assess value independently of
+association and protection, including when observations are stale or unavailable.
+See [COV-7](CoverageSpecification.md#cov-7-compare-data-recognition-against-an-external-reference)
+for independent comparison and [#66](https://github.com/iDemetr/Strata/issues/66) for implementation.
+
+## SEM-09 Present detected add-ons for review
+
+Expose detected mods, plugins and extensions in the associated game or application
+passport with evidence and uncertainty. Let users choose whether to retain a list of
+names or select files. Do not select add-on files by default or assume they can be
+downloaded again. Accompanying instructions alone do not establish independent user
+value. Protect private or modified data and preserve unresolved associations.
+Detection grants no permission to copy or remove files.
+See [#67](https://github.com/iDemetr/Strata/issues/67) for detectors and
+[#68](https://github.com/iDemetr/Strata/issues/68) for passport selection of names or files.
+
+See [D17](../decisions/D17.md) for the detector boundaries.
+
 ## Evidence
 
 [GlobalDataTests](../../tests/Strata.Core.Tests/GlobalDataTests.cs),

@@ -139,6 +139,36 @@ See [D7](../decisions/D7.md),
 and [D13](../decisions/D13.md)
 for the selected-root, coverage and tracking decisions.
 
+## COV-7 Compare data recognition against an external reference
+
+Compare save detection with Ludusavi manifest paths as an imperfect external reference.
+Strata runtime discovery MUST remain independent of Ludusavi and manual hints.
+The comparison does not authorize actions or establish ownership or data value.
+
+Keep the experiments separate.
+
+- Run recognition on an unchanged real index without hints, then compare its output with the reference.
+- Replay only paths and sizes without labels as a separate experiment.
+  Do not treat replay results as evidence of live discovery.
+
+Report the comparable scope, unique paths and games, and counts of fully, partially and
+never matched games.
+Per-game macro coverage is the unweighted mean of each game's matched fraction of comparable
+reference paths.
+State denominators, duplicate handling, observation times and gaps.
+Keep unmatched or unavailable reference paths distinct from confirmed misses.
+Review apparent extras and misses manually.
+Do not report precision without labeled negatives.
+A replay containing every manifest path and no unrelated neighbors cannot measure false positives.
+Use [#65](https://github.com/iDemetr/Strata/issues/65) to track repeatable measurement.
+
+A Save role, a recommendation, an ownership relationship and a completed backup are separate
+claims requiring separate evidence.
+High overlap does not establish complete detection for each game.
+The local private comparison at b4e2547 is recorded in
+`docs/reports/ludusavi-b4e2547.md`.
+Its private inventory and measurements are excluded here.
+
 ## Evidence
 
 [VolumeCoverageTests](../../tests/Strata.Core.Tests/VolumeCoverageTests.cs) targets
