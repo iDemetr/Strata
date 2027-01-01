@@ -10,9 +10,10 @@ internal static class PassportCommands
         AllowDuplicateProperties = false
     };
 
-    internal const string Help = """
+    internal static readonly string Help = $"""
       passport list <history>
       passport show <history> <id>
+      {AddonPassportCommands.Help}
       passport relate <history> <from-id> <to-id> <Uses|Distributes|ChildOf|PossibleDuplicate> <source> <evidence> [--disputed] --confirm
       passport add <history> <id> <shortcut|registry> <reference> <evidence> --confirm
       passport installer <history> <id> --confirm < report.json
@@ -25,6 +26,7 @@ internal static class PassportCommands
     internal static bool Run(string[] args, TextReader input)
     {
         if (args.Length == 0 || args[0] != "passport") return false;
+        if (AddonPassportCommands.Run(args)) return true;
         switch (args)
         {
             case ["passport", "list", var history]:

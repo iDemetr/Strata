@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CORE.Entities;
 using CORE.Library;
 
 namespace CORE.History;
@@ -21,6 +22,7 @@ public sealed record InstallationPassport(Guid Id, string ObservationId, string?
 {
     public PassportChange[] ConfirmedChanges { get; init; } = [];
     public PassportInstallerEvidence[] InstallerEvidence { get; init; } = [];
+    public PassportAddonNameList[] AddonNameLists { get; init; } = [];
 }
 
 public static partial class CollectionHistory
@@ -108,6 +110,10 @@ public static partial class CollectionHistory
                 string.IsNullOrWhiteSpace(p.Name) || p.LastSeenUtc == default ||
                 p.CatalogId != null && (!Guid.TryParseExact(p.CatalogId, "N", out var id) || id != p.Id) ||
                 p.Observations is not { Length: > 0 } || p.Associations == null || p.ConfirmedChanges == null ||
+                p.AddonNameLists == null || p.AddonNameLists.Any(list => list == null || list.RecordedUtc == default ||
+                    list.Names == null || list.Names.Length == 0 || list.Names.Any(n => n == null ||
+                        n.Kind is not ("Mod" or "Plugin" or "Extension") || string.IsNullOrWhiteSpace(n.Name) ||
+                        n.Sources == null || n.Sources.Length == 0 || n.Sources.Any(string.IsNullOrWhiteSpace))) ||
                 p.ConfirmedChanges.Any(c => c == null || c.ObservedUtc == default ||
                     string.IsNullOrWhiteSpace(c.Kind) || string.IsNullOrWhiteSpace(c.Previous) || string.IsNullOrWhiteSpace(c.Current)) ||
                 p.CatalogId == null && p.ConfirmedChanges.Length != 0 ||
@@ -137,6 +143,29 @@ public static partial class CollectionHistory
     public static InstallationPassport ShowPassport(string historyPath, Guid id) =>
         ListPassports(historyPath).SingleOrDefault(p => p.Id == id) ??
         throw new ArgumentException("Unknown passport ID.");
+
+    public static void SaveAddonNames(string historyPath, Guid id, EntityGraph graph, bool confirmed)
+    {
+        if (!confirmed) throw new ArgumentException("Explicit confirmation is required.");
+        ChangePassports(historyPath, history => RecordAddonNames(history, id, graph));
+    }
+
+    internal static void RecordAddonNames(HistoryFile history, Guid id, EntityGraph graph)
+    {
+        if (!AddonPassport.HostObserved(graph, id))
+            throw new InvalidOperationException("The selected host is not currently observed in the index.");
+        var names = AddonPassport.CaptureNames(AddonPassport.Project(graph, id));
+        if (names.Length == 0) throw new InvalidOperationException("No associated add-on names to retain.");
+        var index = history.Passports.FindIndex(p => p.Id == id);
+        if (index < 0) throw new ArgumentException("Unknown passport ID.");
+        var passport = history.Passports[index];
+        if (passport.CatalogId == null || !passport.InLatestSnapshot)
+            throw new InvalidOperationException("Retaining names requires a currently observed catalog copy.");
+        history.Passports[index] = passport with
+        {
+            AddonNameLists = [.. passport.AddonNameLists, new(DateTimeOffset.UtcNow, names)]
+        };
+    }
 
     public static void AddPassportAssociation(string historyPath, Guid id, string source,
         string reference, string evidence, bool confirmed)

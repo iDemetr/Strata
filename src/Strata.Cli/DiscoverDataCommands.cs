@@ -9,7 +9,7 @@ using CORE.Modules;
 internal static class DiscoverDataCommands
 {
     internal const string Help = "index discover-data <index> [--catalog <json>] [--evidence <json>] [--selections <json>] [--history <json>] [--installation <id>] [--limit N] [--offset N] [--files] [--pick <absolute-file> ...] [--disable <id> ...]";
-    internal static bool Run(string[] args)
+    internal static bool Run(string[] args, TextWriter? output = null)
     {
         if (args.Length < 2 || args[0] != "index" || args[1] != "discover-data") return false;
         if (args.Length < 3) throw new ArgumentException(Help);
@@ -49,7 +49,7 @@ internal static class DiscoverDataCommands
         else
             result = PathIndex.DiscoverData(args[2], modules, cards, supplied, selected, installation, limit, offset, passports);
         var options = new JsonSerializerOptions { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
-        Console.WriteLine(JsonSerializer.Serialize(result, options));
+        (output ?? Console.Out).WriteLine(JsonSerializer.Serialize(result, options));
         return true;
     }
 }
